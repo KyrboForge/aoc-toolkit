@@ -3,9 +3,9 @@ macro_rules! year {
     ($year:literal, $($n:literal => $module:ident),* $(,)?) => {
         $(mod $module;)*
 
-        pub static DAYS: &[$crate::RegisteredDay] = &[
+        pub static DAYS: &[$crate::core::RegisteredDay] = &[
             $(
-                $crate::RegisteredDay::new::<$module::Solver>($year, $n)
+                $crate::core::RegisteredDay::new::<$module::Solver>($year, $n)
             ),*
         ];
     };

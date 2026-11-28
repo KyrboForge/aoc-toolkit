@@ -108,8 +108,11 @@ impl Run {
         let previous_hook = std::panic::take_hook();
 
         std::panic::set_hook(Box::new(|_| {}));
+        let result = std::panic::catch_unwind(|| day.run(input, part));
 
-        let result = std::panic::catch_unwind(|| day.run(input, part)).map_err(|payload| {
+        std::panic::set_hook(previous_hook);
+
+        result.map_err(|payload| {
             let message = if let Some(message) = payload.downcast_ref::<String>() {
                 message.clone()
             } else if let Some(message) = payload.downcast_ref::<&str>() {
@@ -117,12 +120,7 @@ impl Run {
             } else {
                 "Unknown panic payload".to_owned()
             };
-
             DayError::Panic(message)
-        })?;
-
-        std::panic::set_hook(previous_hook);
-
-        Ok(result)
+        })
     }
 }

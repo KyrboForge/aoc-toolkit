@@ -17,16 +17,31 @@ clippy = {
 [[bin]]
 name = "aoc"
 path = "src/main.rs"
+required-features = ["cli"]
 
 [features]
-default = ["runner"]
+default = ["runner", "cli"]
 
 client = ["dep:reqwest", "dep:dotenvy"]
-runner = ["client", "dep:clap", "dep:thiserror"]
+
+runner = [
+    "client",
+    "dep:clap",
+    "dep:thiserror"
+]
+
+cli = [
+    "dep:clap",
+    "dep:thiserror",
+    "dep:serde",
+    "dep:toml"
+]
 
 [dependencies]
 reqwest = { version = "0.13", features = ["blocking"], optional = true }
 dotenvy = { version = "0.15", optional = true }
 clap = { version = "4", features = ["derive"], optional = true }
 thiserror = { version = "2", optional = true }
+serde = { version = "1.0.229", features = ["derive"], optional = true }
+toml = { version = "1.2.3", optional = true }
 

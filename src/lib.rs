@@ -5,3 +5,12 @@ mod client;
 
 #[cfg(feature = "runner")]
 pub mod runner;
+
+#[cfg(feature = "cli")]
+pub mod project;
+
+#[cfg(feature = "cli")]
+pub mod application;
+
+#[cfg(feature = "cli")]
+pub mod adapters;
