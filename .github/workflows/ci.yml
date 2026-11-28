@@ -13,7 +13,7 @@ permissions:
 jobs:
   quality:
     name: Quality / ${{ matrix.check }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -28,7 +28,7 @@ jobs:
 
   features:
     name: Features / ${{ matrix.features }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -76,7 +76,7 @@ jobs:
 
   package:
     name: Package verification
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
