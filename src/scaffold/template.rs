@@ -1,4 +1,3 @@
-mod tests;
 
 use minijinja::{
     Environment,

@@ -1,5 +1,3 @@
-#[cfg(test)]
-mod tests {
     use serde::Serialize;
     use crate::scaffold::template::TemplateEngine;
 
@@ -126,4 +124,3 @@ mod tests {
 
         assert!(result.is_empty());
     }
-}

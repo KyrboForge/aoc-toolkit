@@ -1,5 +1,3 @@
-#[cfg(test)]
-mod tests {
     use crate::scaffold::error::ScaffoldError;
     use std::fs;
     use tempfile::tempdir;
@@ -239,4 +237,3 @@ mod tests {
 
         assert!(!outside.path().join("file.txt").exists());
     }
-}
