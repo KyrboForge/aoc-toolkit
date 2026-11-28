@@ -1,4 +1,3 @@
-
 use crate::scaffold::error::ScaffoldError;
 use crate::scaffold::filesystem::ScaffoldPlan;
 use std::fs;

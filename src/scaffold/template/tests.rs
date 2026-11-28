@@ -1,4 +1,3 @@
-
 use crate::scaffold::template::TemplateEngine;
 use serde::Serialize;
 
