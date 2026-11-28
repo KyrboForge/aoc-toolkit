@@ -3,7 +3,6 @@ name: Release
 on:
   push:
     tags: ['v*']
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,22 +13,10 @@ concurrency:
 
 jobs:
   validate:
-    name: Authorize release and validate tag
+    name: Validate protected release tag
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Authorize release initiator and rerun initiator
-        env:
-          RELEASE_ACTORS: ${{ vars.RELEASE_ACTORS }}
-          RELEASE_ACTOR: ${{ github.actor }}
-          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          jq -e --arg actor "$RELEASE_ACTOR" --arg triggering "$TRIGGERING_ACTOR" 'type == "array" and index($actor) != null and index($triggering) != null' <<< "$RELEASE_ACTORS" >/dev/null || {
-            echo "Release denied: configure RELEASE_ACTORS and use an authorized account."
-            exit 1
-          }
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
