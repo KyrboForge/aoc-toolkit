@@ -1,0 +1,11 @@
+[package]
+name = "aoc-toolkit-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
