@@ -20,7 +20,7 @@ path = "src/main.rs"
 required-features = ["cli"]
 
 [features]
-default = ["runner", "cli"]
+default = ["cli"]
 
 client = ["dep:reqwest", "dep:dotenvy"]
 

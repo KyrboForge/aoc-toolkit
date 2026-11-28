@@ -14,3 +14,6 @@ pub mod application;
 
 #[cfg(feature = "cli")]
 pub mod adapters;
+
+#[cfg(feature = "cli")]
+pub mod cli;

@@ -22,13 +22,13 @@ pub fn run(
         .arg("--profile")
         .arg(&project.config.runner.profile)
         .arg("--manifest-path")
-        .arg(project.manifest_path())
-        .arg("--")
-        .arg("run");
+        .arg(project.manifest_path());
 
     if let Some(binary) = &project.config.runner.binary {
         command.arg("--bin").arg(binary);
     }
+
+    command.arg("--").arg("run");
 
     if let Some(year) = options.year {
         command.arg("--year").arg(year.to_string());
