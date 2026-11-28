@@ -25,17 +25,18 @@ impl ScaffoldPlan {
         let path = path.into();
 
         if path.as_os_str().is_empty()
-            || !path.components().all(|component| {
-            matches!(component, Component::Normal(_))
-        })
+            || !path
+                .components()
+                .all(|component| matches!(component, Component::Normal(_)))
         {
             return Err(ScaffoldError::InvalidPath(path));
         }
 
-        if self.files.iter().any(|file| {
-            file.path.starts_with(&path)
-                || path.starts_with(&file.path)
-        }) {
+        if self
+            .files
+            .iter()
+            .any(|file| file.path.starts_with(&path) || path.starts_with(&file.path))
+        {
             return Err(ScaffoldError::PathConflict(path));
         }
 
@@ -52,24 +53,17 @@ impl ScaffoldPlan {
         &self.files
     }
 
-    pub fn validate(
-        &self,
-        root: &Path,
-    ) -> Result<(), ScaffoldError> {
+    pub fn validate(&self, root: &Path) -> Result<(), ScaffoldError> {
         for file in &self.files {
             let destination = root.join(&file.path);
 
             match destination.symlink_metadata() {
                 Ok(_) => {
-                    return Err(
-                        ScaffoldError::FileExists(destination)
-                    );
+                    return Err(ScaffoldError::FileExists(destination));
                 }
-                Err(error)
-                if error.kind() == std::io::ErrorKind::NotFound =>
-                    {
-                        // File does not exist.
-                    }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    // File does not exist.
+                }
                 Err(source) => {
                     return Err(ScaffoldError::Io {
                         path: destination,
@@ -87,21 +81,14 @@ impl ScaffoldPlan {
                     match current.symlink_metadata() {
                         Ok(metadata) => {
                             if metadata.file_type().is_symlink() {
-                                return Err(
-                                    ScaffoldError::SymbolicLink(current)
-                                );
+                                return Err(ScaffoldError::SymbolicLink(current));
                             }
 
                             if !metadata.is_dir() {
-                                return Err(
-                                    ScaffoldError::NotDirectory(current)
-                                );
+                                return Err(ScaffoldError::NotDirectory(current));
                             }
                         }
-                        Err(error)
-                        if error.kind()
-                            == std::io::ErrorKind::NotFound =>
-                            {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                         Err(source) => {
                             return Err(ScaffoldError::Io {
                                 path: current,
@@ -116,10 +103,7 @@ impl ScaffoldPlan {
         Ok(())
     }
 
-    pub fn apply(
-        &self,
-        root: &Path,
-    ) -> Result<Vec<PathBuf>, ScaffoldError> {
+    pub fn apply(&self, root: &Path) -> Result<Vec<PathBuf>, ScaffoldError> {
         self.validate(root)?;
 
         let mut created = Vec::new();
@@ -128,11 +112,9 @@ impl ScaffoldPlan {
             let destination = root.join(&file.path);
 
             if let Some(parent) = destination.parent() {
-                fs::create_dir_all(parent).map_err(|source| {
-                    ScaffoldError::Io {
-                        path: parent.to_path_buf(),
-                        source,
-                    }
+                fs::create_dir_all(parent).map_err(|source| ScaffoldError::Io {
+                    path: parent.to_path_buf(),
+                    source,
                 })?;
             }
 

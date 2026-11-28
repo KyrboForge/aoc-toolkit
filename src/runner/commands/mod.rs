@@ -2,7 +2,6 @@ use crate::runner::commands::result::CommandOutput;
 use crate::runner::context::CommandContext;
 use crate::runner::error::CommandError;
 
-pub mod new;
 pub mod result;
 pub mod run;
 

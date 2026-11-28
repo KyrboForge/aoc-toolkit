@@ -1,0 +1,12 @@
+[alias]
+fmt-check = "fmt --all -- --check"
+lint = "clippy --locked --all-targets --all-features -- -D warnings"
+lint-core = "clippy --locked --lib --no-default-features -- -D warnings"
+test-all = "test --locked --all-features"
+test-core = "test --locked --no-default-features"
+test-client = "test --locked --no-default-features --features client"
+test-runner = "test --locked --no-default-features --features runner"
+test-cli = "test --locked --no-default-features --features cli"
+test-scaffold = "test --locked --features cli scaffold::"
+check-all = "check --locked --all-targets --all-features"
+build-release = "build --locked --release --bin aoc"

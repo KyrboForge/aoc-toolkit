@@ -27,9 +27,7 @@ impl Project {
 
     #[must_use]
     pub fn year_dir(&self, year: usize) -> PathBuf {
-        self.solutions_dir().join(format!(
-            "{}{year}",
-            self.config.project.year_prefix
-        ))
+        self.solutions_dir()
+            .join(format!("{}{year}", self.config.project.year_prefix))
     }
 }

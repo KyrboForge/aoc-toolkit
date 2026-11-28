@@ -1,6 +1,5 @@
 mod error;
 mod execution;
-mod scaffold;
 
 use crate::runner::commands::result::CommandOutput;
 pub use error::print_error;
