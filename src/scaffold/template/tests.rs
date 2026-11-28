@@ -100,5 +100,5 @@ fn omits_optional_value_when_absent() {
         .render("config", OptionalContext { binary: None })
         .unwrap();
 
-    assert!(result.is_empty());
+    assert_eq!(result, "");
 }

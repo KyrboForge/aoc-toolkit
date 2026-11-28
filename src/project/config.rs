@@ -20,7 +20,7 @@ pub struct ProjectSettings {
 }
 
 fn default_year_prefix() -> String {
-    "".to_owned()
+    String::new()
 }
 
 #[derive(Debug, Deserialize)]
