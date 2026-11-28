@@ -1,55 +1,15 @@
-# {{ package_name }}
+schema_version = 1
 
-My Advent of Code solutions, powered by
-[AOC Toolkit](https://github.com/KyrboForge/aoc-toolkit).
+[project]
+language = "{{ language }}"
+solutions = "{{ solutions_dir }}"
+{% if year_prefix %}
+year_prefix = "{{ year_prefix }}"
+{% endif %}
 
-## Getting started
-
-Install AOC Toolkit and the required language toolchain.
-
-## Usage
-
-Run the latest registered solution:
-
-```sh
-aoc run
-```
-
-Run a specific year and day:
-
-```sh
-aoc run --year 2026 --day 1
-```
-
-Run a specific part:
-
-```sh
-aoc run --year 2026 --day 1 --part 2
-```
-
-Run all registered solutions:
-
-```sh
-aoc run --all
-```
-
-## Project structure
-
-- Solution files are organized by year and day.
-- Reusable utilities belong in the common module.
-- Puzzle inputs are downloaded on demand and ignored by Git.
-- Project configuration is stored in `aoc.toml`.
-
-## Learning philosophy
-
-All puzzle solutions are implemented independently.
-
-AI assistance is limited to conceptual hints, explanations,
-code review and explicitly requested infrastructure work.
-
-See [AGENTS.md](AGENTS.md) for detailed guidelines.
-
-## Resources
-
-- [Advent of Code](https://adventofcode.com/)
-- [AOC Toolkit](https://github.com/KyrboForge/aoc-toolkit)
+[runner]
+manifest = "{{ manifest }}"
+profile = "{{ profile }}"
+{% if binary %}
+binary = "{{ binary }}"
+{% endif %}

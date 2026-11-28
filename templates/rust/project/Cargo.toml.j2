@@ -5,7 +5,11 @@ edition = "2024"
 publish = false
 
 [dependencies.aoc-toolkit]
+{% if toolkit_git_rev %}
 git = "https://github.com/KyrboForge/aoc-toolkit"
 rev = "{{ toolkit_git_rev }}"
+{% else %}
+version = "={{ toolkit_version }}"
+{% endif %}
 default-features = false
 features = ["runner"]
