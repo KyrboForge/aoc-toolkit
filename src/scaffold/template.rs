@@ -1,4 +1,10 @@
-use minijinja::{Environment, Error, UndefinedBehavior};
+use minijinja::{
+    Environment,
+    Error,
+    UndefinedBehavior,
+    syntax::SyntaxConfig,
+    value::Serde,
+};
 use serde::Serialize;
 
 pub struct TemplateEngine {
@@ -14,7 +20,12 @@ impl TemplateEngine {
             UndefinedBehavior::Strict,
         );
 
-        environment.set_keep_trailing_newline(true);
+        environment.set_syntax(
+            SyntaxConfig::builder()
+                .keep_trailing_newline(true)
+                .build()
+                .expect("Default template syntax must be valid"),
+        );
 
         Self { environment }
     }
@@ -40,7 +51,7 @@ impl TemplateEngine {
     ) -> Result<String, Error> {
         self.environment
             .get_template(name)?
-            .render(context)
+            .render(Serde(&context))
     }
 }
 

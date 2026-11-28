@@ -14,6 +14,13 @@ pub struct ProjectConfig {
 pub struct ProjectSettings {
     pub language: Language,
     pub solutions: PathBuf,
+
+    #[serde(default = "default_year_prefix")]
+    pub year_prefix: String,
+}
+
+fn default_year_prefix() -> String {
+    "".to_owned()
 }
 
 #[derive(Debug, Deserialize)]

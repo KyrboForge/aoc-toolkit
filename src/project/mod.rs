@@ -24,4 +24,12 @@ impl Project {
     pub fn manifest_path(&self) -> PathBuf {
         self.root.join(&self.config.runner.manifest)
     }
+
+    #[must_use]
+    pub fn year_dir(&self, year: usize) -> PathBuf {
+        self.solutions_dir().join(format!(
+            "{}{year}",
+            self.config.project.year_prefix
+        ))
+    }
 }
