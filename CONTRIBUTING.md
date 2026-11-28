@@ -8,14 +8,18 @@ Use a current stable Rust toolchain, with rustfmt and Clippy installed. Keep the
 
 Run the relevant checks locally:
 
-    cargo fmt --all -- --check
-    cargo clippy --locked --all-targets --all-features -- -D warnings
-    cargo check --locked --lib --no-default-features
-    cargo check --locked --no-default-features --features client
-    cargo check --locked --no-default-features --features runner
-    cargo check --locked --no-default-features --features cli
-    cargo test --locked --all-features
+    cargo fmt-check
+    cargo lint
+    cargo lint-core
+    cargo test-core
+    cargo test-client
+    cargo test-runner
+    cargo test-cli
+    cargo test-all
+    cargo check-all
     cargo package --locked
+
+Cargo aliases live in .cargo/config.toml and are shared with CI. Use cargo test-scaffold to focus on internal scaffold tests and cargo build-release to build the executable.
 
 Add unit and integration tests for new behavior. Test generated projects in temporary directories, using synthetic inputs and mocked HTTP; never require a real Advent of Code session for CI. Do not commit inputs, answers or credentials. Keep the CLI and future TUI separate from application logic.
 

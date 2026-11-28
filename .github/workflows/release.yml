@@ -1,8 +1,9 @@
 name: Release
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -92,8 +93,8 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  upload-release:
-    name: Attach assets to published release
+  publish-release:
+    name: Create draft and publish release
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -109,12 +110,25 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          for checksum in *.sha256; do sha256sum --check "$checksum"; done
-      - name: Upload release assets
+          shopt -s nullglob
+          checksums=(*.sha256)
+          archives=(*.tar.gz *.zip)
+          [[ ${#checksums[@]} -eq 5 && ${#archives[@]} -eq 5 ]] || { echo 'Expected five archives and five checksums'; exit 1; }
+          for checksum in "${checksums[@]}"; do sha256sum --check "$checksum"; done
+      - name: Create draft, attach assets and publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
-          gh release upload "$GITHUB_REF_NAME" dist/*
+          # Fail closed if a release already exists; never overwrite published assets.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release already exists; inspect it before retrying."
+            exit 1
+          fi
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --draft --generate-notes --title "$GITHUB_REF_NAME" "${flags[@]}"
+          gh release view "$GITHUB_REF_NAME" --json isDraft,assets --jq 'if .isDraft and (.assets | length == 10) and all(.assets[]; .state == "uploaded") then true else false end' | grep -Fx true
+          gh release edit "$GITHUB_REF_NAME" --draft=false
