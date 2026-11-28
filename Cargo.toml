@@ -1,8 +1,5 @@
-[workspace]
-members = ["crates/*"]
-resolver = "3"
-
-[workspace.package]
+[package]
+name = "aoc-toolkit"
 version = "0.1.0"
 edition = "2024"
 authors = ["Kacper 'Obryk' Obrycki"]
@@ -10,15 +7,26 @@ description = "A toolkit for solving Advent of Code problems"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/KyrboForge/aoc-toolkit"
 
-
-[workspace.dependencies]
-aoc-toolkit-core = { path = "crates/core" }
-aoc-toolkit-client = { path = "crates/client" }
-aoc-toolkit-runner = { path = "crates/runner" }
-
-[workspace.lints]
+[lints]
 rust = { unsafe_code = "forbid" }
 clippy = {
     all = { level = "warn", priority = -1 },
     pedantic = { level = "warn", priority = -1 }
 }
+
+[[bin]]
+name = "aoc"
+path = "src/main.rs"
+
+[features]
+default = ["runner"]
+
+client = ["dep:reqwest", "dep:dotenvy"]
+runner = ["client", "dep:clap", "dep:thiserror"]
+
+[dependencies]
+reqwest = { version = "0.13", features = ["blocking"], optional = true }
+dotenvy = { version = "0.15", optional = true }
+clap = { version = "4", features = ["derive"], optional = true }
+thiserror = { version = "2", optional = true }
+

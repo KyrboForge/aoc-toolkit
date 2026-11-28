@@ -55,27 +55,10 @@ dependencies = [
 [[package]]
 name = "aoc-toolkit"
 version = "0.1.0"
-
-[[package]]
-name = "aoc-toolkit-client"
-version = "0.1.0"
 dependencies = [
- "dotenvy",
- "reqwest",
-]
-
-[[package]]
-name = "aoc-toolkit-core"
-version = "0.1.0"
-
-[[package]]
-name = "aoc-toolkit-runner"
-version = "0.1.0"
-dependencies = [
- "aoc-toolkit-client",
- "aoc-toolkit-core",
  "clap",
  "dotenvy",
+ "reqwest",
  "thiserror",
 ]
 
