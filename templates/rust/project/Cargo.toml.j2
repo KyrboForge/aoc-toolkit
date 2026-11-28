@@ -1,0 +1,11 @@
+[package]
+name = "{{ package_name }}"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies.aoc-toolkit]
+git = "https://github.com/KyrboForge/aoc-toolkit"
+rev = "{{ toolkit_git_rev }}"
+default-features = false
+features = ["runner"]

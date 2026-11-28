@@ -1,1 +1,7 @@
-aoc aoc-toolkit cli toolkit rust developer-tools automation benchmarking language-agnostic
+use aoc_toolkit::year;
+
+year!({{ year }},
+{% for day in days %}
+    {{ day }} => day{{ day }},
+{% endfor %}
+);

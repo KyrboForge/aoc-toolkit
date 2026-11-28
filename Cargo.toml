@@ -47,3 +47,6 @@ serde = { version = "1.0.229", features = ["derive"], optional = true }
 toml = { version = "1.2.3", optional = true }
 minijinja = { version = "3.1.0", optional = true, features = ["serde"] }
 
+[dev-dependencies]
+tempfile = "3.27.0"
+
