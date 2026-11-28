@@ -1,9 +1,8 @@
 name: Release
 
 on:
-  push:
-    tags: ['v*']
-  workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -93,8 +92,8 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  draft-release:
-    name: Create draft GitHub release
+  upload-release:
+    name: Attach assets to published release
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -111,11 +110,11 @@ jobs:
           set -euo pipefail
           cd dist
           for checksum in *.sha256; do sha256sum --check "$checksum"; done
-      - name: Create draft
+      - name: Upload release assets
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --draft --generate-notes --title "$GITHUB_REF_NAME"
+          gh release upload "$GITHUB_REF_NAME" dist/*

@@ -22,7 +22,7 @@ The global CLI discovers a project through aoc.toml and invokes its configured l
 - Do not use shell string interpolation to invoke project runners; pass arguments as separate values.
 - Treat project configuration and templates as potentially untrusted inputs; prevent accidental overwrites and directory traversal.
 - Keep puzzle input private, cache it, and avoid unnecessary network requests. Future network clients must identify themselves and respect service limits.
-- Do not assume macOS for authentication or filesystem paths. Credentials belong in OS-backed secure storage where available (macOS Keychain, Windows Credential Manager, Linux Secret Service or equivalent). Headless environments need an explicit secret-injection option; do not silently fall back to plaintext. Never log the session cookie.
+- Do not assume macOS for authentication or filesystem paths. Credentials belong in OS-backed secure storage where available (macOS Keychain, Windows Credential Manager, Linux Secret Service or equivalent). Desktop macOS, Windows and Linux are the authentication support targets. Headless servers are not a supported target; an explicit environment-variable override may be retained for development and CI. Do not silently fall back to plaintext. Never log the session cookie.
 - Generated AGENTS.md and CLAUDE.md apply to consumer projects, not the toolkit repository.
 
 The process protocol, authentication backend and TUI are not yet finalized. This document states design boundaries, not claims that planned features already exist.
