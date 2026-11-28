@@ -1,15 +1,10 @@
 mod config;
-mod error;
 mod discovery;
+mod error;
 
 use std::path::PathBuf;
 
-pub use config::{
-    Language,
-    ProjectConfig,
-    ProjectSettings,
-    RunnerConfig,
-};
+pub use config::{Language, ProjectConfig, ProjectSettings, RunnerConfig};
 
 pub use error::ProjectError;
 

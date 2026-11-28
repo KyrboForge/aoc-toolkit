@@ -6,9 +6,7 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum ProjectError {
     #[error("No aoc.toml found in {start:?} or its ancestors")]
-    NotFound {
-        start: PathBuf,
-    },
+    NotFound { start: PathBuf },
 
     #[error("Cannot access directory {path:?}: {source}")]
     InvalidStartDirectory {
@@ -18,9 +16,7 @@ pub enum ProjectError {
     },
 
     #[error("Path is not a directory: {path:?}")]
-    NotDirectory {
-        path: PathBuf,
-    },
+    NotDirectory { path: PathBuf },
 
     #[error("Failed to read configuration {path:?}: {source}")]
     ReadConfig {
@@ -40,8 +36,5 @@ pub enum ProjectError {
         "Unsupported configuration schema version: \
          {found}. Expected {expected}."
     )]
-    UnsupportedSchemaVersion {
-        found: u32,
-        expected: u32,
-    },
+    UnsupportedSchemaVersion { found: u32, expected: u32 },
 }

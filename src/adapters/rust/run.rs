@@ -10,15 +10,13 @@ use crate::project::Project;
 ///
 /// Returns an error if Cargo cannot be started
 /// or the child process cannot be awaited.
-pub fn run(
-    project: &Project,
-    options: &RunOptions,
-) -> io::Result<ExitStatus> {
+pub fn run(project: &Project, options: &RunOptions) -> io::Result<ExitStatus> {
     let mut command = Command::new("cargo");
 
     command
         .current_dir(&project.root)
         .arg("run")
+        .arg("--quiet")
         .arg("--profile")
         .arg(&project.config.runner.profile)
         .arg("--manifest-path")

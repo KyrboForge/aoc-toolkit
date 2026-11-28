@@ -16,17 +16,15 @@ impl Project {
     /// no configuration is found, or the configuration
     /// cannot be read, parsed, or has an unsupported version.
     pub fn discover(start: &Path) -> Result<Self, ProjectError> {
-        let start = start.canonicalize().map_err(|source| {
-            ProjectError::InvalidStartDirectory {
+        let start = start
+            .canonicalize()
+            .map_err(|source| ProjectError::InvalidStartDirectory {
                 path: start.to_path_buf(),
                 source,
-            }
-        })?;
+            })?;
 
         if !start.is_dir() {
-            return Err(ProjectError::NotDirectory {
-                path: start,
-            });
+            return Err(ProjectError::NotDirectory { path: start });
         }
 
         for directory in start.ancestors() {
@@ -48,11 +46,9 @@ impl Project {
             };
 
             let config: ProjectConfig =
-                toml::from_str(&content).map_err(|source| {
-                    ProjectError::ParseConfig {
-                        path: config_path,
-                        source,
-                    }
+                toml::from_str(&content).map_err(|source| ProjectError::ParseConfig {
+                    path: config_path,
+                    source,
                 })?;
 
             if config.schema_version != SCHEMA_VERSION {

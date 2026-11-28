@@ -17,3 +17,5 @@ pub mod adapters;
 
 #[cfg(feature = "cli")]
 pub mod cli;
+
+mod scaffold;

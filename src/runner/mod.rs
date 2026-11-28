@@ -4,7 +4,6 @@ mod context;
 mod error;
 mod output;
 mod report;
-mod scaffold;
 
 use crate::core::Registry;
 use crate::runner::cli::Cli;

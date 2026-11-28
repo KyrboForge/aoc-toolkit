@@ -31,7 +31,9 @@ pub fn print_day(year: usize, day: usize, results: &[PartResult]) {
     for result in results {
         println!(
             "  Part {} │ {:<24} │ {:>12.3?}",
-            result.part, result.answer, result.duration,
+            result.part,
+            result.answer,
+            result.duration,
         );
     }
 
