@@ -1,0 +1,15 @@
+schema_version = 1
+
+[project]
+language = "{{ language }}"
+solutions = "{{ solutions_dir }}"
+{% if year_prefix %}
+year_prefix = "{{ year_prefix }}"
+{% endif %}
+
+[runner]
+manifest = "{{ manifest }}"
+profile = "{{ profile }}"
+{% if binary %}
+binary = "{{ binary }}"
+{% endif %}

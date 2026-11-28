@@ -1,4 +1,4 @@
-use minijinja::{Environment, Error, UndefinedBehavior};
+use minijinja::{Environment, Error, UndefinedBehavior, syntax::SyntaxConfig, value::Serde};
 use serde::Serialize;
 
 pub struct TemplateEngine {
@@ -10,11 +10,14 @@ impl TemplateEngine {
     pub fn new() -> Self {
         let mut environment = Environment::new();
 
-        environment.set_undefined_behavior(
-            UndefinedBehavior::Strict,
-        );
+        environment.set_undefined_behavior(UndefinedBehavior::Strict);
 
-        environment.set_keep_trailing_newline(true);
+        environment.set_syntax(
+            SyntaxConfig::builder()
+                .keep_trailing_newline(true)
+                .build()
+                .expect("Default template syntax must be valid"),
+        );
 
         Self { environment }
     }
@@ -22,25 +25,15 @@ impl TemplateEngine {
     /// # Errors
     ///
     /// Returns an error if the template is invalid.
-    pub fn register(
-        &mut self,
-        name: &'static str,
-        source: &'static str,
-    ) -> Result<(), Error> {
+    pub fn register(&mut self, name: &'static str, source: &'static str) -> Result<(), Error> {
         self.environment.add_template(name, source)
     }
 
     /// # Errors
     ///
     /// Returns an error if the template cannot be rendered.
-    pub fn render<T: Serialize>(
-        &self,
-        name: &str,
-        context: T,
-    ) -> Result<String, Error> {
-        self.environment
-            .get_template(name)?
-            .render(context)
+    pub fn render<T: Serialize>(&self, name: &str, context: T) -> Result<String, Error> {
+        self.environment.get_template(name)?.render(Serde(&context))
     }
 }
 
@@ -49,3 +42,6 @@ impl Default for TemplateEngine {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests;
