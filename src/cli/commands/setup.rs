@@ -4,8 +4,9 @@ use crate::application::auth::{self, AuthStatus};
 use crate::cli::error::CliError;
 
 #[derive(Debug, Args)]
+#[command(after_help = super::auth::MANUAL_LOGIN_HELP)]
 pub struct SetupArgs {
-    /// Skip opening the browser
+    /// Authenticate manually without opening the browser
     #[arg(long)]
     manual: bool,
 }

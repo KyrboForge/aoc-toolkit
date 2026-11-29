@@ -22,6 +22,39 @@ aoc --help
 aoc --version
 ```
 
+## Getting started
+
+After installing AOC Toolkit, run:
+
+```sh
+aoc setup
+```
+
+To authenticate without automatically opening your browser:
+
+```sh
+aoc setup --manual
+```
+
+For manual authentication instructions, run:
+
+```sh
+aoc auth login --help
+```
+
+Your Advent of Code session is stored in the system
+credential store.
+
+Check or remove your stored session:
+
+```sh
+aoc auth status
+aoc auth logout
+```
+
+Browser extension integration is currently experimental
+and is not required to use AOC Toolkit.
+
 ## Using an existing Rust project
 
 The global CLI searches the current directory and its ancestors for an `aoc.toml` file. Configure a Rust project that exposes a local runner binary.

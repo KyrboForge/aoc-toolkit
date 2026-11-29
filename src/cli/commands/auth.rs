@@ -12,8 +12,9 @@ pub struct AuthArgs {
 #[derive(Debug, Subcommand)]
 enum AuthCommand {
     /// Authenticate with Advent of Code
+    #[command(after_help = MANUAL_LOGIN_HELP)]
     Login {
-        /// Enter a session token manually
+        /// Enter a session token without opening the browser
         #[arg(long)]
         manual: bool,
     },
@@ -67,6 +68,9 @@ pub(super) fn login(manual: bool) -> Result<(), CliError> {
         SystemBrowser::open_login()?;
     }
 
+    println!("{MANUAL_LOGIN_HELP}");
+    println!();
+
     let token =
         rpassword::prompt_password("Advent of Code session: ").map_err(CliError::ReadSession)?;
 
@@ -76,3 +80,15 @@ pub(super) fn login(manual: bool) -> Result<(), CliError> {
 
     Ok(())
 }
+
+pub(super) const MANUAL_LOGIN_HELP: &str = "\
+Manual authentication:
+  1. Open https://adventofcode.com and sign in to your account.
+  2. Open your browser's developer tools.
+  3. Locate cookies for adventofcode.com
+     (Application in Chromium, Storage in Firefox).
+  4. Copy the value of your own session cookie.
+  5. Paste it into the secure terminal prompt.
+
+Never share your session token or commit it to version control.
+The token is stored in your system credential store.";
