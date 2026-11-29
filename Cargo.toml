@@ -48,9 +48,6 @@ cli = [
     "dep:webbrowser",
     "dep:tiny_http",
     "dep:uuid"
-
-
-
 ]
 
 [dependencies]
