@@ -108,7 +108,7 @@ impl ScaffoldPlan {
 
         let mut created = Vec::new();
 
-        for file in &self.files {
+        for file in self.files() {
             let destination = root.join(&file.path);
 
             if let Some(parent) = destination.parent() {

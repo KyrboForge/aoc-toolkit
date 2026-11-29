@@ -1,11 +1,11 @@
-use serde::Serialize;
 use crate::application::init::InitOptions;
 use crate::scaffold::{
     error::ScaffoldError,
     filesystem::ScaffoldPlan,
     template::TemplateEngine,
-    templates::{TemplateDefinition, SHARED_PROJECT_TEMPLATES},
+    templates::{SHARED_PROJECT_TEMPLATES, TemplateDefinition},
 };
+use serde::Serialize;
 
 #[derive(Debug, Serialize)]
 struct ProjectTemplateContext<'a> {
@@ -20,7 +20,6 @@ struct ProjectTemplateContext<'a> {
     profile: &'static str,
     binary: Option<&'a str>,
 }
-
 
 const PROJECT_TEMPLATES: &[TemplateDefinition] = &[
     (
@@ -44,7 +43,6 @@ const PROJECT_TEMPLATES: &[TemplateDefinition] = &[
         include_str!("../../../templates/rust/project/common.rs.j2"),
     ),
 ];
-
 
 /// Builds a scaffold plan for a new Rust project.
 ///
@@ -73,18 +71,16 @@ pub(crate) fn build_init_plan(options: &InitOptions) -> Result<ScaffoldPlan, Sca
     let mut engine = TemplateEngine::new();
     let mut plan = ScaffoldPlan::default();
 
-    let templates = SHARED_PROJECT_TEMPLATES
-        .iter()
-        .chain(PROJECT_TEMPLATES);
+    let templates = SHARED_PROJECT_TEMPLATES.iter().chain(PROJECT_TEMPLATES);
 
     for &(path, source) in templates.clone() {
         engine.register(path, source)?;
     }
 
     for &(path, _) in templates {
-        let content = engine.render(path, &context)?;
+        let rendered = engine.render(path, &context)?;
 
-        plan.add_file(path, content)?;
+        plan.add_file(path, rendered)?;
     }
 
     Ok(plan)

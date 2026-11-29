@@ -19,9 +19,4 @@ pub mod adapters;
 pub mod cli;
 
 #[cfg(feature = "cli")]
-// Remove this expectation when the init command uses the scaffold module.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Scaffolding is not wired into init yet")
-)]
 mod scaffold;

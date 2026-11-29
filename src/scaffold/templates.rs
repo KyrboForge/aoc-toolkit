@@ -1,4 +1,3 @@
-
 pub(crate) type TemplateDefinition = (&'static str, &'static str);
 
 pub(crate) const SHARED_PROJECT_TEMPLATES: &[TemplateDefinition] = &[
