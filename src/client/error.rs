@@ -42,18 +42,6 @@ pub enum ClientError {
     #[error("Cannot start browser login. Try `aoc auth login --manual`")]
     BrowserUnavailable,
 
-    #[error("Browser login failed or the browser was closed")]
-    BrowserLoginFailed,
-
-    #[error("Browser login timed out")]
-    LoginTimeout,
-
-    #[error("Login cancelled")]
-    LoginCancelled,
-
-    #[error("Cannot clean up the temporary browser profile")]
-    BrowserCleanup,
-
     #[error("Cannot initialize the local browser bridge")]
     BridgeUnavailable,
 

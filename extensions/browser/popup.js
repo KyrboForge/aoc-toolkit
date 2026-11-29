@@ -1,14 +1,25 @@
-const form = document.querySelector("#pairing-form");
-const portInput = document.querySelector("#port");
-const codeInput = document.querySelector("#pairing-code");
+const api = globalThis.browser ?? globalThis.chrome;
+
+const description = document.querySelector("#description");
 const status = document.querySelector("#status");
 const submit = document.querySelector("#submit");
 
-form.addEventListener("submit", async (event) => {
-    event.preventDefault();
+function parsePairingUrl(value) {
+    const url = new URL(value);
 
-    const port = Number(portInput.value);
-    const code = codeInput.value.trim();
+    if (
+        url.protocol !== "http:" ||
+        url.hostname !== "127.0.0.1" ||
+        url.pathname !== "/pair" ||
+        url.username ||
+        url.password ||
+        url.search
+    ) {
+        return null;
+    }
+
+    const port = Number(url.port);
+    const code = url.hash.slice(1);
 
     if (
         !Number.isInteger(port) ||
@@ -16,38 +27,75 @@ form.addEventListener("submit", async (event) => {
         port > 65535 ||
         !/^[a-f0-9]{32}$/.test(code)
     ) {
-        status.textContent = "Invalid pairing details.";
-        return;
+        return null;
     }
 
-    submit.disabled = true;
-    status.textContent = "Connecting...";
+    return { port, code };
+}
 
+async function initialize() {
     try {
-        const response = await fetch(
-            `http://127.0.0.1:${port}/probe`,
-            {
-                method: "POST",
-                headers: {
-                    "X-Aoc-Pairing": code
-                },
-                credentials: "omit",
-                redirect: "error",
-                cache: "no-store",
-                signal: AbortSignal.timeout(5000)
-            }
-        );
+        const [tab] = await api.tabs.query({
+            active: true,
+            currentWindow: true
+        });
 
-        if (response.status !== 204) {
-            throw new Error("Pairing rejected");
+        const pairing = tab?.url
+            ? parsePairingUrl(tab.url)
+            : null;
+
+        if (!pairing) {
+            description.textContent =
+                "No active AOC Toolkit pairing session.";
+
+            return;
         }
 
-        status.textContent = "Successfully paired!";
-        codeInput.value = "";
-    } catch {
-        status.textContent =
-            "Pairing failed. Check the CLI and try again.";
-    } finally {
+        description.textContent =
+            "AOC Toolkit pairing session detected.";
+
         submit.disabled = false;
+
+        submit.addEventListener("click", async () => {
+            submit.disabled = true;
+
+            status.textContent = "Connecting...";
+
+            try {
+                const response = await fetch(
+                    `http://127.0.0.1:${pairing.port}/probe`,
+                    {
+                        method: "POST",
+                        headers: {
+                            "X-Aoc-Pairing": pairing.code
+                        },
+                        credentials: "omit",
+                        redirect: "error",
+                        cache: "no-store",
+                        signal: AbortSignal.timeout(5000)
+                    }
+                );
+
+                if (response.status !== 204) {
+                    throw new Error("Pairing rejected");
+                }
+
+                status.textContent =
+                    "Successfully paired!";
+
+                description.textContent =
+                    "You can return to your terminal.";
+            } catch {
+                status.textContent =
+                    "Pairing failed.";
+
+                submit.disabled = false;
+            }
+        });
+    } catch {
+        description.textContent =
+            "Cannot access the pairing page.";
     }
-});
+}
+
+initialize();

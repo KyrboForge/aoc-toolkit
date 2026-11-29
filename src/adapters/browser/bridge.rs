@@ -1,27 +1,35 @@
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use tiny_http::{Method, Request, Response, Server};
+use tiny_http::{Header, Method, Request, Response, Server};
 use uuid::Uuid;
 
 use crate::client::error::ClientError;
 
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BridgeState {
-    WaitingForPairing,
-    Paired,
-    Completed,
-}
+const PAIRING_PAGE: &str = include_str!("pairing.html");
 
 pub(crate) struct BrowserBridge {
     server: Server,
     address: SocketAddr,
     pairing_code: String,
-    state: BridgeState,
 }
 
 impl BrowserBridge {
+    pub(crate) fn pairing_url(&self) -> String {
+        format!(
+            "http://127.0.0.1:{}/pair#{}",
+            self.port(),
+            self.pairing_code()
+        )
+    }
+
+    fn is_pairing_page(&self, request: &Request) -> bool {
+        let host = self.address.to_string();
+
+        request.method() == &Method::Get
+            && request.url() == "/pair"
+            && header(request, "Host") == Some(host.as_str())
+    }
     pub(crate) fn start() -> Result<Self, ClientError> {
         let server = Server::http(("127.0.0.1", 0)).map_err(|_| ClientError::BridgeUnavailable)?;
 
@@ -63,6 +71,14 @@ impl BrowserBridge {
                 .map_err(|_| ClientError::BridgeUnavailable)?
                 .ok_or(ClientError::BridgeTimeout)?;
 
+            if self.is_pairing_page(&request) {
+                request
+                    .respond(pairing_page())
+                    .map_err(|_| ClientError::BridgeUnavailable)?;
+
+                continue;
+            }
+
             if self.accepts(&request) {
                 request
                     .respond(Response::empty(204))
@@ -80,7 +96,7 @@ impl BrowserBridge {
 
         request.method() == &Method::Post
             && request.url() == "/probe"
-            && request.body_length() == Some(0)
+            && has_empty_body(request)
             && header(request, "Host") == Some(host.as_str())
             && header(request, "X-Aoc-Pairing") == Some(self.pairing_code.as_str())
     }
@@ -99,6 +115,43 @@ fn header<'a>(request: &'a Request, name: &'static str) -> Option<&'a str> {
     }
 
     Some(value)
+}
+
+fn has_empty_body(request: &Request) -> bool {
+    if request
+        .headers()
+        .iter()
+        .any(|header| header.field.equiv("Transfer-Encoding"))
+    {
+        return false;
+    }
+
+    match request.body_length() {
+        Some(0) => true,
+        None => !request
+            .headers()
+            .iter()
+            .any(|header| header.field.equiv("Content-Length")),
+        Some(_) => false,
+    }
+}
+fn pairing_page() -> Response<std::io::Cursor<Vec<u8>>> {
+    Response::from_string(PAIRING_PAGE)
+        .with_header(
+            Header::from_bytes("Content-Type", "text/html; charset=utf-8")
+                .expect("Valid static header"),
+        )
+        .with_header(Header::from_bytes("Cache-Control", "no-store").expect("Valid static header"))
+        .with_header(
+            Header::from_bytes("Referrer-Policy", "no-referrer").expect("Valid static header"),
+        )
+        .with_header(
+            Header::from_bytes(
+                "Content-Security-Policy",
+                "default-src 'none'; frame-ancestors 'none'",
+            )
+            .expect("Valid static header"),
+        )
 }
 
 #[cfg(test)]

@@ -75,9 +75,10 @@ pub(crate) fn execute(args: &AuthArgs) -> Result<(), CliError> {
         AuthCommand::BridgeProbe => {
             let bridge = BrowserBridge::start()?;
 
-            println!("Browser bridge started.");
-            println!("Port: {}", bridge.port());
-            println!("Pairing code: {}", bridge.pairing_code());
+            println!("Opening browser pairing page...");
+
+            SystemBrowser::open(&bridge.pairing_url())?;
+
             println!("Waiting for browser extension...");
 
             bridge.wait(Duration::from_secs(300))?;

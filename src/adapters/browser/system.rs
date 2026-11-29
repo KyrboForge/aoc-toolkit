@@ -5,7 +5,11 @@ const LOGIN_URL: &str = "https://adventofcode.com/auth/login";
 pub(crate) struct SystemBrowser;
 
 impl SystemBrowser {
+    pub(crate) fn open(url: &str) -> Result<(), ClientError> {
+        webbrowser::open(url).map_err(|_| ClientError::BrowserUnavailable)
+    }
+
     pub(crate) fn open_login() -> Result<(), ClientError> {
-        webbrowser::open(LOGIN_URL).map_err(|_| ClientError::BrowserUnavailable)
+        Self::open(LOGIN_URL)
     }
 }
