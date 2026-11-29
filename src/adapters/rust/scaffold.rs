@@ -1,4 +1,11 @@
 use serde::Serialize;
+use crate::application::init::InitOptions;
+use crate::scaffold::{
+    error::ScaffoldError,
+    filesystem::ScaffoldPlan,
+    template::TemplateEngine,
+    templates::{TemplateDefinition, SHARED_PROJECT_TEMPLATES},
+};
 
 #[derive(Debug, Serialize)]
 struct ProjectTemplateContext<'a> {
@@ -14,7 +21,8 @@ struct ProjectTemplateContext<'a> {
     binary: Option<&'a str>,
 }
 
-const PROJECT_TEMPLATES: &[(&str, &str)] = &[
+
+const PROJECT_TEMPLATES: &[TemplateDefinition] = &[
     (
         "Cargo.toml",
         include_str!("../../../templates/rust/project/Cargo.toml.j2"),
@@ -35,28 +43,8 @@ const PROJECT_TEMPLATES: &[(&str, &str)] = &[
         "src/common/mod.rs",
         include_str!("../../../templates/rust/project/common.rs.j2"),
     ),
-    (
-        "aoc.toml",
-        include_str!("../../../templates/shared/aoc.toml.j2"),
-    ),
-    (
-        "README.md",
-        include_str!("../../../templates/shared/README.md.j2"),
-    ),
-    (
-        "AGENTS.md",
-        include_str!("../../../templates/shared/AGENTS.md.j2"),
-    ),
-    (
-        "CLAUDE.md",
-        include_str!("../../../templates/shared/CLAUDE.md.j2"),
-    ),
 ];
 
-use crate::application::init::InitOptions;
-use crate::scaffold::error::ScaffoldError;
-use crate::scaffold::filesystem::ScaffoldPlan;
-use crate::scaffold::template::TemplateEngine;
 
 /// Builds a scaffold plan for a new Rust project.
 ///
@@ -85,11 +73,15 @@ pub(crate) fn build_init_plan(options: &InitOptions) -> Result<ScaffoldPlan, Sca
     let mut engine = TemplateEngine::new();
     let mut plan = ScaffoldPlan::default();
 
-    for &(path, source) in PROJECT_TEMPLATES {
+    let templates = SHARED_PROJECT_TEMPLATES
+        .iter()
+        .chain(PROJECT_TEMPLATES);
+
+    for &(path, source) in templates.clone() {
         engine.register(path, source)?;
     }
 
-    for &(path, _) in PROJECT_TEMPLATES {
+    for &(path, _) in templates {
         let content = engine.render(path, &context)?;
 
         plan.add_file(path, content)?;
