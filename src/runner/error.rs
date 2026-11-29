@@ -1,3 +1,4 @@
+use crate::client::error::ClientError;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -13,12 +14,15 @@ pub enum CommandError {
 
     #[error("Invalid part number: {0}. Expected 1 or 2.")]
     InvalidPart(u8),
+
+    #[error("Cannot determine current directory: {0}")]
+    CurrentDirectory(#[source] std::io::Error),
 }
 
 #[derive(Debug, Error)]
 pub enum DayError {
     #[error("Failed to load puzzle input: {0}")]
-    Input(#[source] Box<dyn std::error::Error>),
+    Input(#[source] ClientError),
 
     #[error("Solver panicked: {0}")]
     Panic(String),

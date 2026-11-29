@@ -17,38 +17,53 @@ const USER_AGENT: &str = concat!(
     " (https://github.com/KyrboForge/aoc-toolkit/issues)"
 );
 
-pub(super) fn fetch_input(year: usize, day: usize, session: &str) -> Result<String, ClientError> {
-    let cookie = session_cookie(session)?;
+pub(super) struct AocHttpClient {
+    client: Client,
+}
 
-    let client = Client::builder()
-        .user_agent(USER_AGENT)
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
-        .redirect(Policy::none())
-        .build()?;
+impl AocHttpClient {
+    pub(super) fn new() -> Result<Self, ClientError> {
+        let client = Client::builder()
+            .user_agent(USER_AGENT)
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(30))
+            .redirect(Policy::none())
+            .build()?;
 
-    let url = format!("{BASE_URL}/{year}/day/{day}/input");
-
-    let response = client.get(url).header(COOKIE, cookie).send()?;
-
-    validate_status(response.status())?;
-
-    let content_type = response
-        .headers()
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok());
-
-    validate_content_type(content_type)?;
-
-    let bytes = response.bytes()?;
-
-    let input = String::from_utf8(bytes.to_vec()).map_err(|_| ClientError::InvalidResponse)?;
-
-    if input.trim().is_empty() {
-        return Err(ClientError::InvalidResponse);
+        Ok(Self { client })
     }
 
-    Ok(input)
+    pub(super) fn fetch_input(
+        &self,
+        year: usize,
+        day: usize,
+        session: &str,
+    ) -> Result<String, ClientError> {
+        let cookie = session_cookie(session)?;
+
+        let url = format!("{BASE_URL}/{year}/day/{day}/input");
+
+        let response = self.client.get(url).header(COOKIE, cookie).send()?;
+
+        validate_status(response.status())?;
+
+        let content_type = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok());
+
+        validate_content_type(content_type)?;
+
+        let bytes = response.bytes()?;
+
+        let input = String::from_utf8(bytes.to_vec()).map_err(|_| ClientError::InvalidResponse)?;
+
+        if input.trim().is_empty() {
+            return Err(ClientError::InvalidResponse);
+        }
+
+        Ok(input)
+    }
 }
 
 fn session_cookie(session: &str) -> Result<HeaderValue, ClientError> {

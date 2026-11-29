@@ -55,3 +55,5 @@ tempfile = { version = "3.27.0", optional = true }
 minijinja = { version = "3.1.0", optional = true, features = ["serde"] }
 chrono = { version = "0.4.45", default-features = false, features = ["now"], optional = true }
 
+[dev-dependencies]
+tempfile = "3.27.0"

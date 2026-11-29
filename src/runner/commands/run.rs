@@ -1,4 +1,4 @@
-use crate::client::inputs::get_day_input;
+use crate::client::inputs::InputStore;
 use crate::core::{Part, PartResult, RegisteredDay, Registry};
 use crate::runner::commands::result::CommandOutput;
 use crate::runner::commands::{Command, CommandResult};
@@ -35,12 +35,16 @@ impl Command for Run {
 
         let days = self.resolve_days(ctx.registry)?;
 
+        let root = std::env::current_dir().map_err(CommandError::CurrentDirectory)?;
+
+        let mut inputs = InputStore::new(root.join("inputs"));
+
         let results = days
             .into_iter()
             .map(|day| DayReport {
                 year: day.year,
                 day: day.day,
-                outcome: Self::execute_day(day, part),
+                outcome: Self::execute_day(&mut inputs, day, part),
             })
             .collect();
 
@@ -102,8 +106,12 @@ impl Run {
         Ok(vec![day])
     }
 
-    fn execute_day(day: &RegisteredDay, part: Option<Part>) -> Result<Vec<PartResult>, DayError> {
-        let input = get_day_input(day.year, day.day).map_err(DayError::Input)?;
+    fn execute_day(
+        inputs: &mut InputStore,
+        day: &RegisteredDay,
+        part: Option<Part>,
+    ) -> Result<Vec<PartResult>, DayError> {
+        let input = inputs.get(day.year, day.day).map_err(DayError::Input)?;
 
         let previous_hook = std::panic::take_hook();
 

@@ -1,4 +1,6 @@
 use reqwest::StatusCode;
+use std::io;
+use std::path::PathBuf;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -26,4 +28,11 @@ pub enum ClientError {
 
     #[error("Advent of Code HTTP request failed")]
     Http(#[from] reqwest::Error),
+
+    #[error("Filesystem operation failed for {path:?}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
 }
