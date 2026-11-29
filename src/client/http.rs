@@ -85,12 +85,26 @@ impl AocHttpClient {
 
         let body = response.text()?;
 
-        if !body.contains("href=\"/auth/logout\"") {
+        if !has_logout_link(&body) {
             return Err(ClientError::InvalidResponse);
         }
 
         Ok(())
     }
+}
+
+#[cfg(feature = "cli")]
+fn has_logout_link(body: &str) -> bool {
+    body.split("href=\"")
+        .skip(1)
+        .filter_map(|value| value.split('"').next())
+        .any(|path| {
+            path == "/auth/logout"
+                || path
+                    .strip_prefix('/')
+                    .and_then(|path| path.strip_suffix("/auth/logout"))
+                    .is_some_and(|year| year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit()))
+        })
 }
 
 pub(super) fn session_cookie(session: &str) -> Result<HeaderValue, ClientError> {

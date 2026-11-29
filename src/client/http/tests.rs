@@ -70,3 +70,29 @@ fn rejects_missing_content_type() {
         Err(ClientError::InvalidResponse)
     ));
 }
+
+#[cfg(feature = "cli")]
+#[test]
+fn detects_logout_link() {
+    for path in [
+        "/auth/logout",
+        "/2025/auth/logout",
+        "/2026/auth/logout",
+        "/2027/auth/logout",
+    ] {
+        assert!(has_logout_link(&format!(r#"<a href="{path}">Log Out</a>"#)));
+    }
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn rejects_missing_logout_link() {
+    for body in [
+        "",
+        r#"<a href="/auth/login">Log In</a>"#,
+        r#"<a href="/invalid/auth/logout">Log Out</a>"#,
+        r#"<a href="https://example.com/auth/logout">Log Out</a>"#,
+    ] {
+        assert!(!has_logout_link(body));
+    }
+}
