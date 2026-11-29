@@ -3,7 +3,9 @@ const api = globalThis.browser ?? globalThis.chrome;
 const description = document.querySelector("#description");
 const status = document.querySelector("#status");
 const submit = document.querySelector("#submit");
+const nativeProbe = document.querySelector("#native-probe");
 
+const NATIVE_HOST = "dev.kyrboforge.aoc_toolkit";
 function parsePairingUrl(value) {
     const url = new URL(value);
 
@@ -97,5 +99,33 @@ async function initialize() {
             "Cannot access the pairing page.";
     }
 }
+async function probeNativeConnection() {
+    nativeProbe.disabled = true;
 
+    status.textContent = "Testing native connection...";
+
+    try {
+        const response = await api.runtime.sendNativeMessage(
+            NATIVE_HOST,
+            { type: "ping" }
+        );
+
+        if (
+            response?.type !== "pong" ||
+            response?.protocol_version !== 1
+        ) {
+            throw new Error("Unexpected native host response");
+        }
+
+        status.textContent =
+            "Native connection established. Protocol v1.";
+    } catch (error) {
+        status.textContent =
+            `Native connection failed: ${error.message}`;
+    } finally {
+        nativeProbe.disabled = false;
+    }
+}
+
+nativeProbe.addEventListener("click", probeNativeConnection);
 initialize();
