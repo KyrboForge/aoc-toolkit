@@ -23,6 +23,7 @@ fn creates_complete_project_plan() {
         "CLAUDE.md",
         ".gitignore",
         "src/lib.rs",
+        "src/registry.rs",
         "src/main.rs",
         "src/common/mod.rs",
     ];

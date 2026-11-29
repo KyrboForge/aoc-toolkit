@@ -6,6 +6,9 @@ use crate::scaffold::{
     templates::{SHARED_PROJECT_TEMPLATES, TemplateDefinition},
 };
 use serde::Serialize;
+use std::collections::BTreeSet;
+
+use super::registry::render_registry;
 
 #[derive(Debug, Serialize)]
 struct ProjectTemplateContext<'a> {
@@ -82,6 +85,10 @@ pub(crate) fn build_init_plan(options: &InitOptions) -> Result<ScaffoldPlan, Sca
 
         plan.add_file(path, rendered)?;
     }
+
+    let registry = render_registry(&BTreeSet::new(), context.year_prefix)?;
+
+    plan.add_file("src/registry.rs", registry)?;
 
     Ok(plan)
 }

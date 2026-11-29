@@ -1,19 +1,33 @@
 use std::fs;
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 
 use super::error::ScaffoldError;
 
 #[derive(Debug)]
+pub enum FileOperation {
+    Create,
+    Update { expected: String },
+}
+
+#[derive(Debug)]
 pub struct PlannedFile {
     pub path: PathBuf,
     pub content: String,
+    pub operation: FileOperation,
 }
 
 #[derive(Debug, Default)]
 pub struct ScaffoldPlan {
     files: Vec<PlannedFile>,
+}
+
+#[derive(Debug, Default)]
+pub struct ScaffoldReport {
+    pub created: Vec<PathBuf>,
+    pub updated: Vec<PathBuf>,
 }
 
 impl ScaffoldPlan {
@@ -22,8 +36,30 @@ impl ScaffoldPlan {
         path: impl Into<PathBuf>,
         content: impl Into<String>,
     ) -> Result<(), ScaffoldError> {
-        let path = path.into();
+        self.add_operation(path.into(), content.into(), FileOperation::Create)
+    }
 
+    pub fn update_file(
+        &mut self,
+        path: impl Into<PathBuf>,
+        expected: impl Into<String>,
+        content: impl Into<String>,
+    ) -> Result<(), ScaffoldError> {
+        self.add_operation(
+            path.into(),
+            content.into(),
+            FileOperation::Update {
+                expected: expected.into(),
+            },
+        )
+    }
+
+    fn add_operation(
+        &mut self,
+        path: PathBuf,
+        content: String,
+        operation: FileOperation,
+    ) -> Result<(), ScaffoldError> {
         if path.as_os_str().is_empty()
             || !path
                 .components()
@@ -42,7 +78,8 @@ impl ScaffoldPlan {
 
         self.files.push(PlannedFile {
             path,
-            content: content.into(),
+            content,
+            operation,
         });
 
         Ok(())
@@ -54,91 +91,173 @@ impl ScaffoldPlan {
     }
 
     pub fn validate(&self, root: &Path) -> Result<(), ScaffoldError> {
-        for file in &self.files {
+        for file in self.files() {
+            validate_parents(root, &file.path)?;
+
             let destination = root.join(&file.path);
 
-            match destination.symlink_metadata() {
-                Ok(_) => {
-                    return Err(ScaffoldError::FileExists(destination));
+            match &file.operation {
+                FileOperation::Create => {
+                    validate_new_file(&destination)?;
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    // File does not exist.
-                }
-                Err(source) => {
-                    return Err(ScaffoldError::Io {
-                        path: destination,
-                        source,
-                    });
-                }
-            }
-
-            let mut current = root.to_path_buf();
-
-            if let Some(parent) = file.path.parent() {
-                for component in parent.components() {
-                    current.push(component.as_os_str());
-
-                    match current.symlink_metadata() {
-                        Ok(metadata) => {
-                            if metadata.file_type().is_symlink() {
-                                return Err(ScaffoldError::SymbolicLink(current));
-                            }
-
-                            if !metadata.is_dir() {
-                                return Err(ScaffoldError::NotDirectory(current));
-                            }
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(source) => {
-                            return Err(ScaffoldError::Io {
-                                path: current,
-                                source,
-                            });
-                        }
-                    }
+                FileOperation::Update { expected } => {
+                    validate_existing_file(&destination, expected)?;
                 }
             }
         }
 
         Ok(())
     }
-
-    pub fn apply(&self, root: &Path) -> Result<Vec<PathBuf>, ScaffoldError> {
+    pub fn apply(&self, root: &Path) -> Result<ScaffoldReport, ScaffoldError> {
         self.validate(root)?;
 
-        let mut created = Vec::new();
+        let mut report = ScaffoldReport::default();
 
         for file in self.files() {
+            validate_parents(root, &file.path)?;
+
             let destination = root.join(&file.path);
 
-            if let Some(parent) = destination.parent() {
-                fs::create_dir_all(parent).map_err(|source| ScaffoldError::Io {
-                    path: parent.to_path_buf(),
-                    source,
-                })?;
+            match &file.operation {
+                FileOperation::Create => {
+                    create_file(&destination, &file.content)?;
+                    report.created.push(destination);
+                }
+
+                FileOperation::Update { expected } => {
+                    replace_file(&destination, expected, &file.content)?;
+
+                    report.updated.push(destination);
+                }
             }
-
-            let mut output = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&destination)
-                .map_err(|source| ScaffoldError::Io {
-                    path: destination.clone(),
-                    source,
-                })?;
-
-            output
-                .write_all(file.content.as_bytes())
-                .map_err(|source| ScaffoldError::Io {
-                    path: destination.clone(),
-                    source,
-                })?;
-
-            created.push(destination);
         }
 
-        Ok(created)
+        Ok(report)
     }
+}
+
+fn io_error(path: &Path, source: io::Error) -> ScaffoldError {
+    ScaffoldError::Io {
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+fn validate_new_file(path: &Path) -> Result<(), ScaffoldError> {
+    match path.symlink_metadata() {
+        Ok(_) => Err(ScaffoldError::FileExists(path.to_path_buf())),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(io_error(path, source)),
+    }
+}
+
+fn validate_existing_file(path: &Path, expected: &str) -> Result<fs::Metadata, ScaffoldError> {
+    let metadata = match path.symlink_metadata() {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Err(ScaffoldError::FileNotFound(path.to_path_buf()));
+        }
+        Err(source) => return Err(io_error(path, source)),
+    };
+
+    if metadata.file_type().is_symlink() {
+        return Err(ScaffoldError::SymbolicLink(path.to_path_buf()));
+    }
+
+    if !metadata.is_file() {
+        return Err(ScaffoldError::NotFile(path.to_path_buf()));
+    }
+
+    let actual = fs::read_to_string(path).map_err(|source| io_error(path, source))?;
+
+    if actual != expected {
+        return Err(ScaffoldError::FileChanged(path.to_path_buf()));
+    }
+
+    Ok(metadata)
+}
+
+fn validate_directory(path: &Path) -> Result<(), ScaffoldError> {
+    match path.symlink_metadata() {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() {
+                return Err(ScaffoldError::SymbolicLink(path.to_path_buf()));
+            }
+
+            if !metadata.is_dir() {
+                return Err(ScaffoldError::NotDirectory(path.to_path_buf()));
+            }
+
+            Ok(())
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(io_error(path, source)),
+    }
+}
+
+fn validate_parents(root: &Path, relative: &Path) -> Result<(), ScaffoldError> {
+    validate_directory(root)?;
+
+    let mut current = root.to_path_buf();
+
+    if let Some(parent) = relative.parent() {
+        for component in parent.components() {
+            current.push(component.as_os_str());
+
+            validate_directory(&current)?;
+        }
+    }
+
+    Ok(())
+}
+
+fn create_file(path: &Path, content: &str) -> Result<(), ScaffoldError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|source| io_error(parent, source))?;
+    }
+
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|source| io_error(path, source))?;
+
+    output
+        .write_all(content.as_bytes())
+        .map_err(|source| io_error(path, source))
+}
+
+fn replace_file(path: &Path, expected: &str, content: &str) -> Result<(), ScaffoldError> {
+    let metadata = validate_existing_file(path, expected)?;
+
+    let parent = path
+        .parent()
+        .ok_or_else(|| ScaffoldError::InvalidPath(path.to_path_buf()))?;
+
+    let mut temporary =
+        tempfile::NamedTempFile::new_in(parent).map_err(|source| io_error(parent, source))?;
+
+    temporary
+        .write_all(content.as_bytes())
+        .map_err(|source| io_error(path, source))?;
+
+    temporary
+        .as_file()
+        .set_permissions(metadata.permissions())
+        .map_err(|source| io_error(path, source))?;
+
+    temporary
+        .as_file()
+        .sync_all()
+        .map_err(|source| io_error(path, source))?;
+
+    validate_existing_file(path, expected)?;
+
+    temporary
+        .persist(path)
+        .map_err(|error| io_error(path, error.error))?;
+
+    Ok(())
 }
 
 #[cfg(test)]

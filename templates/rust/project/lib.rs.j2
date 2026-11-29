@@ -1,5 +1,5 @@
 pub mod common;
 
-use aoc_toolkit::core::Registry;
+mod registry;
 
-pub static REGISTRY: Registry = Registry::new(&[]);
+pub use registry::REGISTRY;

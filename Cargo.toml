@@ -35,7 +35,8 @@ cli = [
     "dep:thiserror",
     "dep:serde",
     "dep:toml",
-    "dep:minijinja"
+    "dep:minijinja",
+    "dep:tempfile"
 ]
 
 [dependencies]
@@ -45,8 +46,6 @@ clap = { version = "4", features = ["derive"], optional = true }
 thiserror = { version = "2", optional = true }
 serde = { version = "1.0.229", features = ["derive"], optional = true }
 toml = { version = "1.2.3", optional = true }
+tempfile = { version = "3.27.0", optional = true }
 minijinja = { version = "3.1.0", optional = true, features = ["serde"] }
-
-[dev-dependencies]
-tempfile = "3.27.0"
 

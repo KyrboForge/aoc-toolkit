@@ -1,0 +1,12 @@
+// Managed by AOC Toolkit. Do not edit manually.
+// aoc-toolkit: years={{ years_csv }}
+
+use aoc_toolkit::core::Registry;
+
+{% for year in years %}#[path = "{{ year_prefix }}{{ year }}/mod.rs"]
+mod y{{ year }};
+
+{% endfor %}#[rustfmt::skip]
+pub static REGISTRY: Registry = Registry::new(&[
+{% for year in years %}    y{{ year }}::DAYS,
+{% endfor %}]);

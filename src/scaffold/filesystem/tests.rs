@@ -1,6 +1,7 @@
 use crate::scaffold::error::ScaffoldError;
 use crate::scaffold::filesystem::ScaffoldPlan;
 use std::fs;
+use std::path::PathBuf;
 use tempfile::tempdir;
 
 #[test]
@@ -10,12 +11,12 @@ fn creates_file_with_expected_content() {
 
     plan.add_file("hello.txt", "Hello world").unwrap();
 
-    let created = plan.apply(directory.path()).unwrap();
+    let report = plan.apply(directory.path()).unwrap();
 
     let expected = directory.path().join("hello.txt");
 
-    assert_eq!(created, vec![expected.clone()]);
-    assert_eq!(fs::read_to_string(expected).unwrap(), "Hello world");
+    assert_eq!(report.created, vec![expected.clone()]);
+    assert_eq!(report.updated, Vec::<PathBuf>::new());
 }
 
 #[test]
@@ -184,4 +185,129 @@ fn rejects_symbolic_link_as_parent_directory() {
     assert!(matches!(result, Err(ScaffoldError::SymbolicLink(_))));
 
     assert!(!outside.path().join("file.txt").exists());
+}
+
+#[test]
+fn updates_existing_file() {
+    let directory = tempdir().unwrap();
+    let destination = directory.path().join("registry.rs");
+
+    fs::write(&destination, "original").unwrap();
+
+    let mut plan = ScaffoldPlan::default();
+
+    plan.update_file("registry.rs", "original", "updated")
+        .unwrap();
+
+    let report = plan.apply(directory.path()).unwrap();
+
+    assert_eq!(report.created, Vec::<PathBuf>::new());
+    assert_eq!(report.updated, vec![destination.clone()]);
+    assert_eq!(fs::read_to_string(destination).unwrap(), "updated");
+}
+
+#[test]
+fn rejects_update_of_missing_file() {
+    let directory = tempdir().unwrap();
+    let mut plan = ScaffoldPlan::default();
+
+    plan.update_file("registry.rs", "original", "updated")
+        .unwrap();
+
+    assert!(matches!(
+        plan.apply(directory.path()),
+        Err(ScaffoldError::FileNotFound(_))
+    ));
+
+    assert!(!directory.path().join("registry.rs").exists());
+}
+
+#[test]
+fn rejects_unexpected_file_content() {
+    let directory = tempdir().unwrap();
+    let destination = directory.path().join("registry.rs");
+
+    fs::write(&destination, "modified by user").unwrap();
+
+    let mut plan = ScaffoldPlan::default();
+
+    plan.update_file("registry.rs", "original", "updated")
+        .unwrap();
+
+    assert!(matches!(
+        plan.apply(directory.path()),
+        Err(ScaffoldError::FileChanged(_))
+    ));
+
+    assert_eq!(fs::read_to_string(destination).unwrap(), "modified by user");
+}
+
+#[test]
+fn creates_and_updates_files_in_one_plan() {
+    let directory = tempdir().unwrap();
+    let destination = directory.path().join("registry.rs");
+
+    fs::write(&destination, "original").unwrap();
+
+    let mut plan = ScaffoldPlan::default();
+
+    plan.add_file("day1.rs", "solver").unwrap();
+
+    plan.update_file("registry.rs", "original", "updated")
+        .unwrap();
+
+    let report = plan.apply(directory.path()).unwrap();
+
+    assert_eq!(report.created, vec![directory.path().join("day1.rs")]);
+    assert_eq!(report.updated, vec![destination]);
+}
+
+#[test]
+fn rejects_entire_plan_when_update_conflicts() {
+    let directory = tempdir().unwrap();
+    let destination = directory.path().join("registry.rs");
+
+    fs::write(&destination, "modified by user").unwrap();
+
+    let mut plan = ScaffoldPlan::default();
+
+    plan.add_file("day1.rs", "solver").unwrap();
+
+    plan.update_file("registry.rs", "original", "updated")
+        .unwrap();
+
+    assert!(matches!(
+        plan.apply(directory.path()),
+        Err(ScaffoldError::FileChanged(_))
+    ));
+
+    assert!(!directory.path().join("day1.rs").exists());
+
+    assert_eq!(fs::read_to_string(destination).unwrap(), "modified by user");
+}
+
+#[cfg(unix)]
+#[test]
+fn rejects_update_of_symbolic_link() {
+    use std::os::unix::fs::symlink;
+
+    let directory = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    let original = outside.path().join("original.txt");
+
+    fs::write(&original, "original").unwrap();
+
+    symlink(&original, directory.path().join("registry.rs")).unwrap();
+
+    let mut plan = ScaffoldPlan::default();
+
+    plan.update_file("registry.rs", "original", "updated")
+        .unwrap();
+
+    assert!(matches!(
+        plan.apply(directory.path()),
+        Err(ScaffoldError::SymbolicLink(_))
+    ));
+
+    assert_eq!(fs::read_to_string(original).unwrap(), "original");
 }

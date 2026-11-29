@@ -46,12 +46,12 @@ pub fn execute(options: InitOptions) -> Result<InitReport, InitError> {
         Language::Rust => rust::build_init_plan(&options)?,
     };
 
-    let created_files = plan.apply(&root)?;
+    let report = plan.apply(&root)?;
 
     Ok(InitReport {
         root,
         package_name: options.package_name,
-        created_files,
+        created_files: report.created,
     })
 }
 

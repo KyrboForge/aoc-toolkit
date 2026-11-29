@@ -29,4 +29,19 @@ pub enum ScaffoldError {
 
     #[error(transparent)]
     Template(#[from] minijinja::Error),
+
+    #[error("File does not exist: {0:?}")]
+    FileNotFound(PathBuf),
+
+    #[error("Expected a regular file: {0:?}")]
+    NotFile(PathBuf),
+
+    #[error("File changed since the scaffold plan was created: {0:?}")]
+    FileChanged(PathBuf),
+
+    #[error("Unsupported or modified managed file: {0:?}")]
+    InvalidManagedFile(PathBuf),
+
+    #[error("Invalid year directory prefix: {0:?}")]
+    InvalidYearPrefix(String),
 }

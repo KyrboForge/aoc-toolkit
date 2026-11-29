@@ -20,7 +20,7 @@ fn initializes_new_project() {
 
     assert_eq!(report.root, destination);
     assert_eq!(report.package_name, "my-advent-of-code");
-    assert_eq!(report.created_files.len(), 9);
+    assert_eq!(report.created_files.len(), 10);
 
     for file in &report.created_files {
         assert!(file.is_file());
@@ -39,7 +39,7 @@ fn initializes_existing_directory() {
     let report = execute(options(directory.path().to_path_buf())).unwrap();
 
     assert_eq!(report.root, directory.path());
-    assert_eq!(report.created_files.len(), 9);
+    assert_eq!(report.created_files.len(), 10);
 }
 
 #[test]
