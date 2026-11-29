@@ -44,4 +44,7 @@ pub enum ScaffoldError {
 
     #[error("Invalid year directory prefix: {0:?}")]
     InvalidYearPrefix(String),
+
+    #[error("Day {day} of year {year} is already registered")]
+    DayAlreadyRegistered { year: usize, day: usize },
 }

@@ -1,0 +1,132 @@
+use super::*;
+
+use std::fs;
+
+use tempfile::{TempDir, tempdir};
+
+use crate::application::init::{self, InitOptions};
+
+fn fixture() -> (TempDir, Project) {
+    let directory = tempdir().unwrap();
+
+    let report = init::execute(InitOptions {
+        destination: directory.path().to_path_buf(),
+        package_name: "test-aoc".to_owned(),
+        language: Language::Rust,
+    })
+    .unwrap();
+
+    let project = Project::discover(&report.root).unwrap();
+
+    (directory, project)
+}
+
+fn add_day(project: &Project, year: usize, day: usize) -> NewReport {
+    execute(project, &NewOptions { year, day }).unwrap()
+}
+
+#[test]
+fn creates_first_day_of_new_year() {
+    let (_directory, project) = fixture();
+
+    let report = add_day(&project, 2026, 1);
+
+    assert_eq!(report.created_files.len(), 2);
+    assert_eq!(report.updated_files.len(), 1);
+
+    assert!(project.year_dir(2026).join("day1.rs").is_file());
+    assert!(project.year_dir(2026).join("mod.rs").is_file());
+
+    let registry = fs::read_to_string(project.solutions_dir().join("registry.rs")).unwrap();
+
+    assert!(registry.contains("y2026::DAYS"));
+}
+
+#[test]
+fn adds_day_to_existing_year() {
+    let (_directory, project) = fixture();
+
+    add_day(&project, 2026, 1);
+
+    let report = add_day(&project, 2026, 2);
+
+    assert_eq!(report.created_files.len(), 1);
+    assert_eq!(report.updated_files.len(), 1);
+
+    let source = fs::read_to_string(project.year_dir(2026).join("mod.rs")).unwrap();
+
+    assert!(source.contains("1 => day1"));
+    assert!(source.contains("2 => day2"));
+}
+
+#[test]
+fn preserves_existing_solver() {
+    let (_directory, project) = fixture();
+
+    add_day(&project, 2026, 1);
+
+    let solver = project.year_dir(2026).join("day1.rs");
+
+    fs::write(&solver, "// User-written solution").unwrap();
+
+    add_day(&project, 2026, 2);
+
+    assert_eq!(
+        fs::read_to_string(solver).unwrap(),
+        "// User-written solution"
+    );
+}
+
+#[test]
+fn rejects_duplicate_day() {
+    let (_directory, project) = fixture();
+
+    add_day(&project, 2026, 1);
+
+    let result = execute(&project, &NewOptions { year: 2026, day: 1 });
+
+    assert!(matches!(
+        result,
+        Err(NewError::Scaffold(ScaffoldError::DayAlreadyRegistered {
+            year: 2026,
+            day: 1,
+        }))
+    ));
+}
+
+#[test]
+fn registers_multiple_years_in_order() {
+    let (_directory, project) = fixture();
+
+    add_day(&project, 2026, 1);
+    add_day(&project, 2024, 5);
+    add_day(&project, 2025, 3);
+
+    let source = fs::read_to_string(project.solutions_dir().join("registry.rs")).unwrap();
+
+    assert!(source.contains("// aoc-toolkit: years=2024,2025,2026"));
+}
+
+#[test]
+fn rejects_modified_registry_without_creating_solver() {
+    let (_directory, project) = fixture();
+
+    let registry = project.solutions_dir().join("registry.rs");
+
+    let mut source = fs::read_to_string(&registry).unwrap();
+
+    source.push_str("\npub mod custom;\n");
+
+    fs::write(&registry, &source).unwrap();
+
+    let result = execute(&project, &NewOptions { year: 2026, day: 1 });
+
+    assert!(matches!(
+        result,
+        Err(NewError::Scaffold(ScaffoldError::InvalidManagedFile(_)))
+    ));
+
+    assert!(!project.year_dir(2026).exists());
+
+    assert_eq!(fs::read_to_string(registry).unwrap(), source);
+}

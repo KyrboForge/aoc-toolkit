@@ -8,7 +8,10 @@ use crate::scaffold::{
 use serde::Serialize;
 use std::collections::BTreeSet;
 
-use super::registry::render_registry;
+use crate::project::Project;
+use crate::scaffold::filesystem::read_file;
+
+use super::registry::{parse_registry, parse_year, render_registry, render_year};
 
 #[derive(Debug, Serialize)]
 struct ProjectTemplateContext<'a> {
@@ -22,6 +25,14 @@ struct ProjectTemplateContext<'a> {
     manifest: &'static str,
     profile: &'static str,
     binary: Option<&'a str>,
+}
+
+const DAY_TEMPLATE: &str = include_str!("../../../templates/rust/puzzle/day.rs.j2");
+
+#[derive(Debug, Serialize)]
+struct DayTemplateContext {
+    year: usize,
+    day: usize,
 }
 
 const PROJECT_TEMPLATES: &[TemplateDefinition] = &[
@@ -91,6 +102,73 @@ pub(crate) fn build_init_plan(options: &InitOptions) -> Result<ScaffoldPlan, Sca
     plan.add_file("src/registry.rs", registry)?;
 
     Ok(plan)
+}
+
+/// Builds a scaffold plan for a new puzzle solver.
+///
+/// The year and day must be validated by the application layer.
+///
+/// # Errors
+///
+/// Returns an error if the managed registry is invalid,
+/// the day is already registered or a template cannot be rendered.
+pub(crate) fn build_new_plan(
+    project: &Project,
+    year: usize,
+    day: usize,
+) -> Result<ScaffoldPlan, ScaffoldError> {
+    let settings = &project.config.project;
+
+    let registry_path = settings.solutions.join("registry.rs");
+
+    let registry_source = read_file(&project.root, &registry_path)?;
+
+    let mut years = parse_registry(&registry_source, &settings.year_prefix, &registry_path)?;
+
+    let year_dir = settings
+        .solutions
+        .join(format!("{}{year}", settings.year_prefix));
+
+    let year_path = year_dir.join("mod.rs");
+    let day_path = year_dir.join(format!("day{day}.rs"));
+
+    let mut plan = ScaffoldPlan::default();
+
+    if years.insert(year) {
+        let days = BTreeSet::from([day]);
+
+        plan.add_file(day_path, render_day(year, day)?)?;
+
+        plan.add_file(year_path, render_year(year, &days)?)?;
+
+        plan.update_file(
+            registry_path,
+            registry_source,
+            render_registry(&years, &settings.year_prefix)?,
+        )?;
+    } else {
+        let year_source = read_file(&project.root, &year_path)?;
+
+        let mut days = parse_year(&year_source, year, &year_path)?;
+
+        if !days.insert(day) {
+            return Err(ScaffoldError::DayAlreadyRegistered { year, day });
+        }
+
+        plan.add_file(day_path, render_day(year, day)?)?;
+
+        plan.update_file(year_path, year_source, render_year(year, &days)?)?;
+    }
+
+    Ok(plan)
+}
+
+fn render_day(year: usize, day: usize) -> Result<String, ScaffoldError> {
+    let mut engine = TemplateEngine::new();
+
+    engine.register("day", DAY_TEMPLATE)?;
+
+    Ok(engine.render("day", DayTemplateContext { year, day })?)
 }
 
 #[cfg(test)]

@@ -60,13 +60,7 @@ impl ScaffoldPlan {
         content: String,
         operation: FileOperation,
     ) -> Result<(), ScaffoldError> {
-        if path.as_os_str().is_empty()
-            || !path
-                .components()
-                .all(|component| matches!(component, Component::Normal(_)))
-        {
-            return Err(ScaffoldError::InvalidPath(path));
-        }
+        validate_relative_path(&path)?;
 
         if self
             .files
@@ -152,6 +146,18 @@ fn validate_new_file(path: &Path) -> Result<(), ScaffoldError> {
 }
 
 fn validate_existing_file(path: &Path, expected: &str) -> Result<fs::Metadata, ScaffoldError> {
+    let metadata = regular_file_metadata(path)?;
+
+    let actual = fs::read_to_string(path).map_err(|source| io_error(path, source))?;
+
+    if actual != expected {
+        return Err(ScaffoldError::FileChanged(path.to_path_buf()));
+    }
+
+    Ok(metadata)
+}
+
+fn regular_file_metadata(path: &Path) -> Result<fs::Metadata, ScaffoldError> {
     let metadata = match path.symlink_metadata() {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == ErrorKind::NotFound => {
@@ -166,12 +172,6 @@ fn validate_existing_file(path: &Path, expected: &str) -> Result<fs::Metadata, S
 
     if !metadata.is_file() {
         return Err(ScaffoldError::NotFile(path.to_path_buf()));
-    }
-
-    let actual = fs::read_to_string(path).map_err(|source| io_error(path, source))?;
-
-    if actual != expected {
-        return Err(ScaffoldError::FileChanged(path.to_path_buf()));
     }
 
     Ok(metadata)
@@ -258,6 +258,29 @@ fn replace_file(path: &Path, expected: &str, content: &str) -> Result<(), Scaffo
         .map_err(|error| io_error(path, error.error))?;
 
     Ok(())
+}
+
+fn validate_relative_path(path: &Path) -> Result<(), ScaffoldError> {
+    if path.as_os_str().is_empty()
+        || !path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return Err(ScaffoldError::InvalidPath(path.to_path_buf()));
+    }
+
+    Ok(())
+}
+
+pub(crate) fn read_file(root: &Path, relative: &Path) -> Result<String, ScaffoldError> {
+    validate_relative_path(relative)?;
+    validate_parents(root, relative)?;
+
+    let destination = root.join(relative);
+
+    regular_file_metadata(&destination)?;
+
+    fs::read_to_string(&destination).map_err(|source| io_error(&destination, source))
 }
 
 #[cfg(test)]
