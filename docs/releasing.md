@@ -24,7 +24,7 @@ Do not put real credentials in the repository or workflow logs.
 
 ## Release procedure
 
-1. Update Cargo.toml, Cargo.lock and CHANGELOG.md; review and merge through the normal PR flow.
+1. Update Cargo.toml and Cargo.lock, and update README.md or other documentation when user-facing behavior changes. Review and merge through the normal PR flow. GitHub Releases is the source of release history; release notes are generated automatically. Use descriptive PR titles.
 2. Run CI and review package contents and dependency audit.
 3. An authorized maintainer creates and pushes a version tag on the reviewed main commit.
 4. The workflow validates the protected tag, runs CI, builds five native binaries and verifies the archives and SHA-256 checksums.
