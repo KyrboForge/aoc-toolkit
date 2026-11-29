@@ -36,15 +36,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          CURRENT_VERSION="$(cargo +stable metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "aoc-toolkit") | .version')"
+          export CURRENT_VERSION
           python3 - <<'PY'
           import os
           import re
-          import tomllib
           from pathlib import Path
 
           path = Path("Cargo.toml")
           original = path.read_text()
-          current = tomllib.loads(original)["package"]["version"]
+          current = os.environ["CURRENT_VERSION"]
           requested = os.environ["RELEASE_VERSION"]
           pattern = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(alpha|beta|rc)\.(0|[1-9][0-9]*))?"
 
@@ -65,7 +66,7 @@ jobs:
               original,
               flags=re.MULTILINE,
           )
-          if count != 1 or tomllib.loads(updated)["package"]["version"] != requested:
+          if count != 1:
               raise SystemExit("Could not uniquely update package version")
           path.write_text(updated)
           PY
