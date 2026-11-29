@@ -22,7 +22,11 @@ required-features = ["cli"]
 [features]
 default = ["cli"]
 
-client = ["dep:reqwest", "dep:dotenvy"]
+client = [
+    "dep:reqwest",
+    "dep:dotenvy",
+    "dep:thiserror"
+]
 
 runner = [
     "client",

@@ -1,0 +1,29 @@
+use reqwest::StatusCode;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum ClientError {
+    #[error("No Advent of Code session configured")]
+    MissingSession,
+
+    #[error("Invalid Advent of Code session token")]
+    InvalidSession,
+
+    #[error("Advent of Code rejected the session")]
+    Unauthorized,
+
+    #[error("The requested puzzle input is unavailable")]
+    InputUnavailable,
+
+    #[error("Advent of Code request rate limit exceeded")]
+    RateLimited,
+
+    #[error("Unexpected HTTP status: {0}")]
+    UnexpectedStatus(StatusCode),
+
+    #[error("Unexpected response from Advent of Code")]
+    InvalidResponse,
+
+    #[error("Advent of Code HTTP request failed")]
+    Http(#[from] reqwest::Error),
+}

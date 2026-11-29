@@ -1,20 +1,12 @@
-use dotenvy::var;
 use std::error::Error;
 use std::fs;
 
-use reqwest::blocking::Client;
-fn read_day_input(year: usize, day: usize) -> Result<String, Box<dyn Error>> {
-    let client = Client::new();
-    let uri = format!("https://adventofcode.com/{year}/day/{day}/input");
-    let session_id =
-        var("SESSION_ID").map_err(|_| "SESSION_ID not set — copy .env.example to .env")?;
-    let res = client
-        .get(uri)
-        .header("cookie", format!("session={session_id}"))
-        .send()?
-        .error_for_status()?;
+use super::{http, session};
 
-    Ok(res.text()?)
+fn read_day_input(year: usize, day: usize) -> Result<String, Box<dyn std::error::Error>> {
+    let token = session::get_session()?;
+
+    Ok(http::fetch_input(year, day, &token)?)
 }
 
 pub fn get_day_input(year: usize, day: usize) -> Result<String, Box<dyn Error>> {
