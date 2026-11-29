@@ -126,13 +126,26 @@ fn has_empty_body(request: &Request) -> bool {
         return false;
     }
 
-    match request.body_length() {
-        Some(0) => true,
-        None => !request
-            .headers()
-            .iter()
-            .any(|header| header.field.equiv("Content-Length")),
-        Some(_) => false,
+    let mut lengths = request
+        .headers()
+        .iter()
+        .filter(|header| header.field.equiv("Content-Length"));
+
+    let length = lengths.next();
+
+    if lengths.next().is_some() {
+        return false;
+    }
+
+    match length {
+        None => matches!(request.body_length(), None | Some(0)),
+        Some(header) => {
+            let value = header.value.as_str();
+
+            !value.is_empty()
+                && value.bytes().all(|byte| byte == b'0')
+                && request.body_length() == Some(0)
+        }
     }
 }
 fn pairing_page() -> Response<std::io::Cursor<Vec<u8>>> {
