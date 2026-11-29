@@ -91,17 +91,15 @@ jobs:
 
       - name: Create narrowly scoped release token
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: KyrboForge/actions/release-token@442d528ca1396d7c52127e49d56742b0b3d16bc7
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          permission-contents: write
 
       - name: Commit and atomically push main and release tag
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           set -euo pipefail
           gh auth setup-git
@@ -109,9 +107,8 @@ jobs:
           [[ "$remote_sha" == "$GITHUB_SHA" ]] || { echo "main has advanced; rerun from its new tip"; exit 1; }
           git diff --exit-code -- . ':!Cargo.toml' ':!Cargo.lock'
           [[ -z "$(git ls-files --others --exclude-standard)" ]] || { echo "Unexpected untracked files"; exit 1; }
-          bot_id="$(gh api "/users/${APP_SLUG}[bot]" --jq .id)"
-          git config user.name "${APP_SLUG}[bot]"
-          git config user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -- Cargo.toml Cargo.lock
           git commit -m "chore(release): v$RELEASE_VERSION"
           git tag "v$RELEASE_VERSION"
