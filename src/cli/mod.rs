@@ -1,6 +1,7 @@
 mod args;
 mod commands;
 mod error;
+
 pub mod output;
 
 use std::env;
@@ -18,7 +19,7 @@ pub fn run() -> ExitCode {
     let cli = Cli::parse();
 
     match execute(cli.command) {
-        Ok(status) => process_exit_code(status),
+        Ok(code) => code,
         Err(error) => {
             eprintln!("✗ {error}");
             ExitCode::FAILURE
@@ -26,8 +27,14 @@ pub fn run() -> ExitCode {
     }
 }
 
-fn execute(command: Commands) -> Result<ExitStatus, CliError> {
+fn execute(command: Commands) -> Result<ExitCode, CliError> {
     match command {
+        Commands::Init(args) => {
+            commands::init::execute(args)?;
+
+            Ok(ExitCode::SUCCESS)
+        }
+
         Commands::Run(args) => {
             let options = RunOptions::from(args);
 
@@ -41,7 +48,9 @@ fn execute(command: Commands) -> Result<ExitStatus, CliError> {
 
             let project = Project::discover(&cwd)?;
 
-            Ok(run::execute(&project, &options)?)
+            let status = run::execute(&project, &options)?;
+
+            Ok(process_exit_code(status))
         }
     }
 }

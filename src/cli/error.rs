@@ -1,3 +1,6 @@
+use std::path::PathBuf;
+
+use crate::application::init::InitError;
 use crate::application::run::RunError;
 use crate::project::ProjectError;
 
@@ -6,9 +9,22 @@ pub enum CliError {
     #[error("Cannot determine current directory: {0}")]
     CurrentDirectory(#[source] std::io::Error),
 
+    #[error("Cannot resolve destination {path:?}: {source}")]
+    ResolveDestination {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("Cannot infer package name from {0:?}; use --name")]
+    MissingPackageName(PathBuf),
+
     #[error(transparent)]
     Project(#[from] ProjectError),
 
     #[error(transparent)]
     Run(#[from] RunError),
+
+    #[error(transparent)]
+    Init(#[from] InitError),
 }
