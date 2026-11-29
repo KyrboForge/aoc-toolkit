@@ -46,7 +46,6 @@ cli = [
     "dep:chrono",
     "dep:rpassword",
     "dep:webbrowser",
-    "dep:uuid",
     "dep:serde_json",
 ]
 
@@ -64,7 +63,6 @@ chrono = { version = "0.4.45", default-features = false, features = ["now"], opt
 keyring = { version = "4.2", optional = true }
 rpassword = { version = "7", optional = true }
 webbrowser = { version = "1.2.8", optional = true }
-uuid = { version = "1", features = ["v4"], optional = true }
 
 [dev-dependencies]
 tempfile = "3.27.0"

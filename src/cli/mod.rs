@@ -71,6 +71,11 @@ fn execute(command: Commands) -> Result<ExitCode, CliError> {
 
             Ok(ExitCode::SUCCESS)
         }
+        Commands::Browser(args) => {
+            commands::browser::execute(&args)?;
+
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }
 

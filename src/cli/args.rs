@@ -1,4 +1,5 @@
 use super::commands::{auth::AuthArgs, init::InitArgs, run::RunArgs};
+use crate::cli::commands::browser::BrowserArgs;
 use crate::cli::commands::new::NewArgs;
 use clap::{Parser, Subcommand};
 
@@ -22,4 +23,7 @@ pub enum Commands {
 
     /// Manage Advent of Code authentication
     Auth(AuthArgs),
+
+    /// Manage browser integration
+    Browser(BrowserArgs),
 }

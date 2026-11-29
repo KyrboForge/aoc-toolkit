@@ -38,4 +38,7 @@ pub enum CliError {
 
     #[error(transparent)]
     Auth(#[from] ClientError),
+
+    #[error("Browser registration failed: {0}")]
+    BrowserRegistration(#[source] std::io::Error),
 }
