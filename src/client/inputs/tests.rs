@@ -71,3 +71,35 @@ fn reports_invalid_cached_content() {
         Err(ClientError::Io { .. })
     ));
 }
+
+#[test]
+fn replaces_existing_cached_input() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("2026/1.txt");
+
+    InputStore::store(&path, "old-input\n").unwrap();
+    InputStore::store(&path, "new-input\n").unwrap();
+
+    assert_eq!(fs::read_to_string(path).unwrap(), "new-input\n");
+}
+
+#[test]
+fn preserves_input_bytes() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("2026/1.txt");
+    let input = "first\r\nsecond\n\n";
+
+    InputStore::store(&path, input).unwrap();
+
+    assert_eq!(fs::read(path).unwrap(), input.as_bytes());
+}
+
+#[test]
+fn does_not_leave_temporary_files_after_store() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("1.txt");
+
+    InputStore::store(&path, "input\n").unwrap();
+
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+}

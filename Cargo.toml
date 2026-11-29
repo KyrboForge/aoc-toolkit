@@ -26,6 +26,7 @@ client = [
     "dep:reqwest",
     "dep:dotenvy",
     "dep:thiserror",
+    "dep:tempfile",
     "dep:keyring"
 ]
 
@@ -42,7 +43,6 @@ cli = [
     "dep:serde",
     "dep:toml",
     "dep:minijinja",
-    "dep:tempfile",
     "dep:chrono",
     "dep:rpassword",
     "dep:webbrowser",
