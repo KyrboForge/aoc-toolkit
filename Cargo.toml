@@ -47,8 +47,13 @@ cli = [
     "dep:rpassword",
     "dep:webbrowser",
     "dep:tiny_http",
-    "dep:uuid"
+    "dep:uuid",
+    "dep:serde_json",
 ]
+
+[[example]]
+name = "native_probe"
+required-features = ["cli"]
 
 [dependencies]
 reqwest = { version = "0.13", features = ["blocking"], optional = true }
@@ -56,6 +61,7 @@ dotenvy = { version = "0.15", optional = true }
 clap = { version = "4", features = ["derive"], optional = true }
 thiserror = { version = "2", optional = true }
 serde = { version = "1.0.229", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
 toml = { version = "1.2.3", optional = true }
 tempfile = { version = "3.27.0", optional = true }
 minijinja = { version = "3.1.0", optional = true, features = ["serde"] }
