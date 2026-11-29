@@ -66,7 +66,7 @@ impl AocHttpClient {
     }
 }
 
-fn session_cookie(session: &str) -> Result<HeaderValue, ClientError> {
+pub(super) fn session_cookie(session: &str) -> Result<HeaderValue, ClientError> {
     if session.is_empty()
         || !session.bytes().all(|byte| {
             matches!(

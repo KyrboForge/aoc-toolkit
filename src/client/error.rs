@@ -35,4 +35,7 @@ pub enum ClientError {
         #[source]
         source: io::Error,
     },
+
+    #[error("Cannot access the system credential store")]
+    CredentialStore,
 }

@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use crate::application::auth::ClientError;
 use crate::application::init::InitError;
 use crate::application::new::NewError;
 use crate::application::run::RunError;
@@ -31,4 +32,10 @@ pub enum CliError {
 
     #[error(transparent)]
     New(#[from] NewError),
+
+    #[error("Cannot read session from terminal: {0}")]
+    ReadSession(#[source] std::io::Error),
+
+    #[error(transparent)]
+    Auth(#[from] ClientError),
 }

@@ -57,6 +57,11 @@ fn execute(command: Commands) -> Result<ExitCode, CliError> {
 
             Ok(ExitCode::SUCCESS)
         }
+        Commands::Auth(args) => {
+            commands::auth::execute(&args)?;
+
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }
 

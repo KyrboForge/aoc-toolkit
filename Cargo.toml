@@ -25,7 +25,8 @@ default = ["cli"]
 client = [
     "dep:reqwest",
     "dep:dotenvy",
-    "dep:thiserror"
+    "dep:thiserror",
+    "dep:keyring"
 ]
 
 runner = [
@@ -35,13 +36,15 @@ runner = [
 ]
 
 cli = [
+    "client",
     "dep:clap",
     "dep:thiserror",
     "dep:serde",
     "dep:toml",
     "dep:minijinja",
     "dep:tempfile",
-    "dep:chrono"
+    "dep:chrono",
+    "dep:rpassword"
 ]
 
 [dependencies]
@@ -54,6 +57,8 @@ toml = { version = "1.2.3", optional = true }
 tempfile = { version = "3.27.0", optional = true }
 minijinja = { version = "3.1.0", optional = true, features = ["serde"] }
 chrono = { version = "0.4.45", default-features = false, features = ["now"], optional = true }
+keyring = { version = "4.2", optional = true }
+rpassword = { version = "7", optional = true }
 
 [dev-dependencies]
 tempfile = "3.27.0"

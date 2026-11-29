@@ -1,4 +1,4 @@
-use super::commands::{init::InitArgs, run::RunArgs};
+use super::commands::{auth::AuthArgs, init::InitArgs, run::RunArgs};
 use crate::cli::commands::new::NewArgs;
 use clap::{Parser, Subcommand};
 
@@ -19,4 +19,7 @@ pub enum Commands {
 
     /// Generate and register a new puzzle solver
     New(NewArgs),
+
+    /// Manage Advent of Code authentication
+    Auth(AuthArgs),
 }
