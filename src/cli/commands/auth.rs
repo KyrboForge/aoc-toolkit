@@ -1,8 +1,7 @@
-use crate::adapters::browser::{BrowserBridge, SystemBrowser};
+use crate::adapters::browser::SystemBrowser;
 use crate::application::auth::{self, AuthStatus};
 use crate::cli::error::CliError;
 use clap::{Args, Subcommand};
-use std::time::Duration;
 
 #[derive(Debug, Args)]
 pub struct AuthArgs {
@@ -24,10 +23,6 @@ enum AuthCommand {
 
     /// Remove the stored session
     Logout,
-
-    /// Test the local browser bridge
-    #[command(hide = true)]
-    BridgeProbe,
 }
 
 pub(crate) fn execute(args: &AuthArgs) -> Result<(), CliError> {
@@ -70,20 +65,6 @@ pub(crate) fn execute(args: &AuthArgs) -> Result<(), CliError> {
 
             println!("✓ Stored session removed.");
             println!("SESSION_ID overrides are not affected.");
-        }
-
-        AuthCommand::BridgeProbe => {
-            let bridge = BrowserBridge::start()?;
-
-            println!("Opening browser pairing page...");
-
-            SystemBrowser::open(&bridge.pairing_url())?;
-
-            println!("Waiting for browser extension...");
-
-            bridge.wait(Duration::from_secs(300))?;
-
-            println!("✓ Browser successfully paired.");
         }
     }
 

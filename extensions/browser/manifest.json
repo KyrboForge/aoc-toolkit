@@ -4,11 +4,7 @@
   "version": "0.1.0",
   "description": "Browser integration for AOC Toolkit",
   "permissions": [
-    "activeTab",
     "nativeMessaging"
-  ],
-  "host_permissions": [
-    "http://127.0.0.1/*"
   ],
   "action": {
     "default_title": "AOC Toolkit",

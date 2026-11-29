@@ -12,10 +12,19 @@ use clap::{CommandFactory, Parser, error::ErrorKind};
 use crate::application::run::{self, RunOptions};
 use crate::project::Project;
 
+use crate::adapters::browser::{is_native_origin, run_native_host};
 use args::{Cli, Commands};
 use error::CliError;
 
 pub fn run() -> ExitCode {
+    if env::args_os()
+        .nth(1)
+        .and_then(|arg| arg.into_string().ok())
+        .is_some_and(|arg| is_native_origin(&arg))
+    {
+        return run_native_host();
+    }
+
     let cli = Cli::parse();
 
     match execute(cli.command) {

@@ -46,14 +46,9 @@ cli = [
     "dep:chrono",
     "dep:rpassword",
     "dep:webbrowser",
-    "dep:tiny_http",
     "dep:uuid",
     "dep:serde_json",
 ]
-
-[[example]]
-name = "native_probe"
-required-features = ["cli"]
 
 [dependencies]
 reqwest = { version = "0.13", features = ["blocking"], optional = true }
@@ -69,7 +64,6 @@ chrono = { version = "0.4.45", default-features = false, features = ["now"], opt
 keyring = { version = "4.2", optional = true }
 rpassword = { version = "7", optional = true }
 webbrowser = { version = "1.2.8", optional = true }
-tiny_http = { version = "0.12", optional = true }
 uuid = { version = "1", features = ["v4"], optional = true }
 
 [dev-dependencies]
