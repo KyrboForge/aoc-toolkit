@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use crate::application::init::InitError;
+use crate::application::new::NewError;
 use crate::application::run::RunError;
 use crate::project::ProjectError;
 
@@ -27,4 +28,7 @@ pub enum CliError {
 
     #[error(transparent)]
     Init(#[from] InitError),
+
+    #[error(transparent)]
+    New(#[from] NewError),
 }

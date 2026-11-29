@@ -130,3 +130,49 @@ fn rejects_modified_registry_without_creating_solver() {
 
     assert_eq!(fs::read_to_string(registry).unwrap(), source);
 }
+
+fn december() -> CalendarDate {
+    CalendarDate {
+        year: 2026,
+        month: 12,
+        day: 5,
+    }
+}
+
+#[test]
+fn resolves_current_year_and_day() {
+    let options = NewOptions::resolve_at(None, None, december()).unwrap();
+
+    assert_eq!(options.year, 2026);
+    assert_eq!(options.day, 5);
+}
+
+#[test]
+fn resolves_explicit_day() {
+    let options = NewOptions::resolve_at(None, Some(1), december()).unwrap();
+
+    assert_eq!(options.year, 2026);
+    assert_eq!(options.day, 1);
+}
+
+#[test]
+fn rejects_missing_day_for_previous_year() {
+    let result = NewOptions::resolve_at(Some(2024), None, december());
+
+    assert!(matches!(result, Err(NewError::MissingDay)));
+}
+
+#[test]
+fn rejects_missing_day_outside_december() {
+    let result = NewOptions::resolve_at(
+        None,
+        None,
+        CalendarDate {
+            year: 2026,
+            month: 11,
+            day: 29,
+        },
+    );
+
+    assert!(matches!(result, Err(NewError::MissingDay)));
+}

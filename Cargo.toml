@@ -36,7 +36,8 @@ cli = [
     "dep:serde",
     "dep:toml",
     "dep:minijinja",
-    "dep:tempfile"
+    "dep:tempfile",
+    "dep:chrono"
 ]
 
 [dependencies]
@@ -48,4 +49,5 @@ serde = { version = "1.0.229", features = ["derive"], optional = true }
 toml = { version = "1.2.3", optional = true }
 tempfile = { version = "3.27.0", optional = true }
 minijinja = { version = "3.1.0", optional = true, features = ["serde"] }
+chrono = { version = "0.4.45", default-features = false, features = ["now"], optional = true }
 

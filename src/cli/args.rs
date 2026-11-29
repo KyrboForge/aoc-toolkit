@@ -1,6 +1,6 @@
-use clap::{Parser, Subcommand};
-
 use super::commands::{init::InitArgs, run::RunArgs};
+use crate::cli::commands::new::NewArgs;
+use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
 #[command(name = "aoc", version, about)]
@@ -16,4 +16,7 @@ pub enum Commands {
 
     /// Run Advent of Code solutions
     Run(RunArgs),
+
+    /// Generate and register a new puzzle solver
+    New(NewArgs),
 }

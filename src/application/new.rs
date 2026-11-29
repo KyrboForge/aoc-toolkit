@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+use super::calendar::CalendarDate;
 use crate::adapters::rust;
 use crate::project::{Language, Project};
 
@@ -32,6 +33,9 @@ pub enum NewError {
 
     #[error(transparent)]
     Scaffold(#[from] ScaffoldError),
+
+    #[error("Cannot infer puzzle day; specify --day")]
+    MissingDay,
 }
 
 impl NewOptions {
@@ -51,6 +55,38 @@ impl NewOptions {
         }
 
         Ok(())
+    }
+
+    /// Resolves missing year and day from the current AoC date.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a day cannot be inferred
+    /// or the resolved options are invalid.
+    pub fn resolve(year: Option<usize>, day: Option<usize>) -> Result<Self, NewError> {
+        Self::resolve_at(year, day, CalendarDate::today())
+    }
+
+    fn resolve_at(
+        year: Option<usize>,
+        day: Option<usize>,
+        today: CalendarDate,
+    ) -> Result<Self, NewError> {
+        let year = year.unwrap_or(today.year);
+
+        let day = match day {
+            Some(day) => day,
+            None if year == today.year && today.month == 12 && (1..=25).contains(&today.day) => {
+                today.day
+            }
+            None => return Err(NewError::MissingDay),
+        };
+
+        let options = Self { year, day };
+
+        options.validate()?;
+
+        Ok(options)
     }
 }
 
