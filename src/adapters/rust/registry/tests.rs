@@ -94,7 +94,10 @@ fn rejects_modified_year_registry() {
 fn supports_windows_line_endings() {
     let years = BTreeSet::from([2026]);
 
-    let rendered = render_registry(&years, "").unwrap().replace('\n', "\r\n");
+    let rendered = render_registry(&years, "")
+        .unwrap()
+        .replace("\r\n", "\n")
+        .replace('\n', "\r\n");
 
     let parsed = parse_registry(&rendered, "", Path::new("registry.rs")).unwrap();
 
