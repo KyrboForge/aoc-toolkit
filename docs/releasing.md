@@ -14,11 +14,20 @@ In GitHub repository settings:
 
 The repository settings are not applied by this workflow.
 
-## First crate publication
+## Crates.io Trusted Publishing
 
-Trusted Publishing cannot create a new crate. Verify the crate name is available and the intended owner is correct before the first release. An individual crates.io owner is sufficient; organization teams are optional. To bootstrap through CI, create a crates.io API token with the minimum permissions supported for initial publication. Store it ONLY as the **release** environment secret CRATES_IO_BOOTSTRAP_TOKEN and set environment variable CRATES_IO_BOOTSTRAP to true.
+The crate has been bootstrapped. All subsequent publications use Trusted Publishing (OIDC); the release workflow has no long-lived API token fallback.
 
-After the first successful publication, configure Trusted Publishing in the crate's settings: GitHub owner KyrboForge, repository aoc-toolkit, workflow release.yml, environment release. Revoke the bootstrap token, delete the secret and remove CRATES_IO_BOOTSTRAP. Subsequent runs authenticate using OIDC via rust-lang/crates-io-auth-action. Consider enforcing Trusted Publishing in crates.io settings after setup is verified.
+Configure the trusted publisher in the crate's settings:
+
+- GitHub repository owner: KyrboForge
+- Repository: aoc-toolkit
+- Workflow filename: release.yml
+- Environment: release
+
+Require Trusted Publishing in the crate's settings to prevent publication using ordinary API tokens. Revoke any obsolete bootstrap token and remove its environment secret and variable if still present.
+
+The protected release job has `id-token: write` and obtains a short-lived registry token through `rust-lang/crates-io-auth-action`. Cargo receives this token only during the publish step. If OIDC authentication fails, publication stops; investigate the publisher configuration and environment protection rather than adding an API token fallback.
 
 Do not put real credentials in the repository or workflow logs.
 
