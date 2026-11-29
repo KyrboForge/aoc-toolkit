@@ -65,6 +65,7 @@ impl AocHttpClient {
         Ok(input)
     }
 
+    #[cfg(feature = "cli")]
     pub(crate) fn verify_session(&self, session: &str) -> Result<(), ClientError> {
         let cookie = session_cookie(session)?;
 

@@ -21,6 +21,7 @@ impl SessionStore {
         }
     }
 
+    #[cfg(feature = "cli")]
     pub(crate) fn save(token: &str) -> Result<(), ClientError> {
         session_cookie(token)?;
 
@@ -29,6 +30,7 @@ impl SessionStore {
             .map_err(|_| ClientError::CredentialStore)
     }
 
+    #[cfg(feature = "cli")]
     pub(crate) fn delete() -> Result<(), ClientError> {
         match Self::entry()?.delete_credential() {
             Ok(()) | Err(Error::NoEntry) => Ok(()),

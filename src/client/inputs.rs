@@ -20,6 +20,12 @@ impl InputStore {
         }
     }
 
+    /// Returns cached puzzle input or downloads it from Advent of Code.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the input cannot be read,
+    /// downloaded, or stored in the local cache.
     pub fn get(&mut self, year: usize, day: usize) -> Result<String, ClientError> {
         let path = self.input_path(year, day);
 

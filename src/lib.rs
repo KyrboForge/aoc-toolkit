@@ -1,6 +1,9 @@
 pub mod core;
 
 #[cfg(feature = "client")]
+pub use client::{error::ClientError, inputs::InputStore};
+
+#[cfg(feature = "client")]
 mod client;
 
 #[cfg(feature = "runner")]

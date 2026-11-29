@@ -1,7 +1,7 @@
 mod protocol;
 mod registration;
 
-pub(crate) use registration::install;
+pub(crate) use registration::{RegistrationStatus, install, status, uninstall};
 
 use std::io;
 use std::process::ExitCode;

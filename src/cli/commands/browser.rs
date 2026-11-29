@@ -1,6 +1,8 @@
 use clap::{Args, Subcommand};
 
-use crate::adapters::browser::install_native_host;
+use crate::adapters::browser::{
+    RegistrationStatus, install_native_host, native_host_status, uninstall_native_host,
+};
 use crate::cli::error::CliError;
 
 #[derive(Debug, Args)]
@@ -17,6 +19,12 @@ enum BrowserCommand {
         #[arg(long)]
         extension_id: String,
     },
+
+    /// Check the native messaging host registration
+    Status,
+
+    /// Remove the native messaging host registration
+    Uninstall,
 }
 
 pub(crate) fn execute(args: &BrowserArgs) -> Result<(), CliError> {
@@ -26,6 +34,28 @@ pub(crate) fn execute(args: &BrowserArgs) -> Result<(), CliError> {
 
             println!("✓ Native messaging host registered.");
             println!("Manifest: {}", path.display());
+        }
+        BrowserCommand::Status => {
+            match native_host_status().map_err(CliError::BrowserRegistration)? {
+                RegistrationStatus::Missing => {
+                    println!("Native messaging host is not registered.");
+                }
+                RegistrationStatus::Registered => {
+                    println!("✓ Native messaging host is registered.");
+                }
+                RegistrationStatus::Stale => {
+                    println!("✗ Native messaging registration is stale.");
+                }
+            }
+        }
+        BrowserCommand::Uninstall => {
+            let removed = uninstall_native_host().map_err(CliError::BrowserRegistration)?;
+
+            if removed {
+                println!("✓ Native messaging host unregistered.");
+            } else {
+                println!("Native messaging host is not registered.");
+            }
         }
     }
 
