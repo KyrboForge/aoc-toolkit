@@ -53,7 +53,7 @@ fn execute(command: Commands) -> Result<ExitCode, CliError> {
             Ok(process_exit_code(status))
         }
         Commands::New(args) => {
-            commands::new::execute(args)?;
+            commands::new::execute(&args)?;
 
             Ok(ExitCode::SUCCESS)
         }

@@ -22,7 +22,7 @@ pub struct NewArgs {
     day: Option<u8>,
 }
 
-pub(crate) fn execute(args: NewArgs) -> Result<(), CliError> {
+pub(crate) fn execute(args: &NewArgs) -> Result<(), CliError> {
     let options = NewOptions::resolve(args.year, args.day.map(usize::from))?;
 
     let cwd = env::current_dir().map_err(CliError::CurrentDirectory)?;

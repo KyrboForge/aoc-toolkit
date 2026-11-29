@@ -11,7 +11,7 @@ pub(crate) fn print_init_report(report: &InitReport) {
 }
 
 pub(crate) fn print_new_report(report: &NewReport) {
-    println!("✓ Created solver for {} day {}", report.year, report.day,);
+    println!("✓ Created solver for {} day {}", report.year, report.day);
 
     print_files(&report.root, &report.created_files, "Created files", "+");
 

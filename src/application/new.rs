@@ -57,7 +57,7 @@ impl NewOptions {
         Ok(())
     }
 
-    /// Resolves missing year and day from the current AoC date.
+    /// Resolves missing year and day from the current `AoC` date.
     ///
     /// # Errors
     ///
