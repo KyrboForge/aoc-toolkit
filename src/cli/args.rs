@@ -1,6 +1,7 @@
 use super::commands::{auth::AuthArgs, init::InitArgs, run::RunArgs};
 use crate::cli::commands::browser::BrowserArgs;
 use crate::cli::commands::new::NewArgs;
+use crate::cli::commands::setup::SetupArgs;
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
@@ -26,4 +27,7 @@ pub enum Commands {
 
     /// Manage browser integration
     Browser(BrowserArgs),
+
+    /// Set up AOC Toolkit
+    Setup(SetupArgs),
 }

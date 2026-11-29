@@ -76,6 +76,11 @@ fn execute(command: Commands) -> Result<ExitCode, CliError> {
 
             Ok(ExitCode::SUCCESS)
         }
+        Commands::Setup(args) => {
+            commands::setup::execute(&args)?;
+
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }
 

@@ -28,16 +28,7 @@ enum AuthCommand {
 pub(crate) fn execute(args: &AuthArgs) -> Result<(), CliError> {
     match args.command {
         AuthCommand::Login { manual } => {
-            if !manual {
-                SystemBrowser::open_login()?;
-            }
-
-            let token = rpassword::prompt_password("Advent of Code session: ")
-                .map_err(CliError::ReadSession)?;
-
-            auth::login(token.trim())?;
-
-            println!("✓ Session stored securely.");
+            login(manual)?;
         }
 
         AuthCommand::Status => {
@@ -67,6 +58,21 @@ pub(crate) fn execute(args: &AuthArgs) -> Result<(), CliError> {
             println!("SESSION_ID overrides are not affected.");
         }
     }
+
+    Ok(())
+}
+
+pub(super) fn login(manual: bool) -> Result<(), CliError> {
+    if !manual {
+        SystemBrowser::open_login()?;
+    }
+
+    let token =
+        rpassword::prompt_password("Advent of Code session: ").map_err(CliError::ReadSession)?;
+
+    auth::login(token.trim())?;
+
+    println!("✓ Session stored securely.");
 
     Ok(())
 }
