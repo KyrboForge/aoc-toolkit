@@ -17,12 +17,12 @@ const USER_AGENT: &str = concat!(
     " (https://github.com/KyrboForge/aoc-toolkit/issues)"
 );
 
-pub(super) struct AocHttpClient {
+pub(crate) struct AocHttpClient {
     client: Client,
 }
 
 impl AocHttpClient {
-    pub(super) fn new() -> Result<Self, ClientError> {
+    pub(crate) fn new() -> Result<Self, ClientError> {
         let client = Client::builder()
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(10))
@@ -63,6 +63,32 @@ impl AocHttpClient {
         }
 
         Ok(input)
+    }
+
+    pub(crate) fn verify_session(&self, session: &str) -> Result<(), ClientError> {
+        let cookie = session_cookie(session)?;
+
+        let response = self
+            .client
+            .get(format!("{BASE_URL}/settings"))
+            .header(COOKIE, cookie)
+            .send()?;
+
+        let status = response.status();
+
+        if status.is_redirection() {
+            return Err(ClientError::Unauthorized);
+        }
+
+        validate_status(status)?;
+
+        let body = response.text()?;
+
+        if !body.contains("href=\"/auth/logout\"") {
+            return Err(ClientError::InvalidResponse);
+        }
+
+        Ok(())
     }
 }
 

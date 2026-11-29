@@ -1,32 +1,44 @@
+use crate::client::http::AocHttpClient;
 use crate::client::session::SessionStore;
 
 pub use crate::client::error::ClientError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthStatus {
-    Configured,
+    Authenticated,
+    Expired,
     Missing,
 }
 
-/// Stores the session in the system credential store.
+/// Verifies and securely stores an Advent of Code session.
 ///
 /// # Errors
 ///
-/// Returns an error if the token format is invalid
-/// or the credential store cannot be accessed.
+/// Returns an error if the session cannot be verified
+/// or stored in the credential store.
 pub fn login(token: &str) -> Result<(), ClientError> {
+    AocHttpClient::new()?.verify_session(token)?;
+
     SessionStore::save(token)
 }
 
-/// Checks whether a stored session exists.
+/// Verifies the stored Advent of Code session.
 ///
 /// # Errors
 ///
-/// Returns an error if the credential store cannot be accessed.
+/// Returns an error if the credential store or
+/// Advent of Code cannot be reached.
 pub fn status() -> Result<AuthStatus, ClientError> {
-    match SessionStore::load()? {
-        Some(_) => Ok(AuthStatus::Configured),
-        None => Ok(AuthStatus::Missing),
+    let Some(token) = SessionStore::load()? else {
+        return Ok(AuthStatus::Missing);
+    };
+
+    match AocHttpClient::new()?.verify_session(&token) {
+        Ok(()) => Ok(AuthStatus::Authenticated),
+
+        Err(ClientError::Unauthorized) => Ok(AuthStatus::Expired),
+
+        Err(error) => Err(error),
     }
 }
 
