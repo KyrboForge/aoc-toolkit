@@ -66,7 +66,7 @@ impl AocHttpClient {
     }
 
     #[cfg(feature = "cli")]
-    pub(crate) fn verify_session(&self, session: &str) -> Result<(), ClientError> {
+    pub(crate) fn verify_session(&self, session: &str) -> Result<u64, ClientError> {
         let cookie = session_cookie(session)?;
 
         let response = self
@@ -89,8 +89,39 @@ impl AocHttpClient {
             return Err(ClientError::InvalidResponse);
         }
 
-        Ok(())
+        parse_account_id(&body).ok_or(ClientError::AccountIdentityUnavailable)
     }
+}
+
+#[cfg(feature = "cli")]
+fn parse_account_id(body: &str) -> Option<u64> {
+    let mut account_id = None;
+
+    for fragment in body.split("(anonymous user #").skip(1) {
+        let Some((value, _)) = fragment.split_once(')') else {
+            continue;
+        };
+
+        if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
+
+        let Ok(id) = value.parse::<u64>() else {
+            continue;
+        };
+
+        if id == 0 {
+            continue;
+        }
+
+        if account_id.is_some_and(|existing| existing != id) {
+            return None;
+        }
+
+        account_id = Some(id);
+    }
+
+    account_id
 }
 
 #[cfg(feature = "cli")]

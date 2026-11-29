@@ -20,7 +20,7 @@ fn returns_cached_input_without_http_client() {
 
     let path = store.input_path(2026, 1);
 
-    InputStore::store(&path, "cached-input\n").unwrap();
+    cache::store(&path, "cached-input\n").unwrap();
 
     let input = store.get(2026, 1).unwrap();
 
@@ -54,7 +54,7 @@ fn creates_cache_directories() {
 
     let path = store.input_path(2026, 5);
 
-    InputStore::store(&path, "input").unwrap();
+    cache::store(&path, "input").unwrap();
 
     assert_eq!(fs::read_to_string(path).unwrap(), "input",);
 }
@@ -77,8 +77,8 @@ fn replaces_existing_cached_input() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("2026/1.txt");
 
-    InputStore::store(&path, "old-input\n").unwrap();
-    InputStore::store(&path, "new-input\n").unwrap();
+    cache::store(&path, "old-input\n").unwrap();
+    cache::store(&path, "new-input\n").unwrap();
 
     assert_eq!(fs::read_to_string(path).unwrap(), "new-input\n");
 }
@@ -89,7 +89,7 @@ fn preserves_input_bytes() {
     let path = directory.path().join("2026/1.txt");
     let input = "first\r\nsecond\n\n";
 
-    InputStore::store(&path, input).unwrap();
+    cache::store(&path, input).unwrap();
 
     assert_eq!(fs::read(path).unwrap(), input.as_bytes());
 }
@@ -99,7 +99,25 @@ fn does_not_leave_temporary_files_after_store() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("1.txt");
 
-    InputStore::store(&path, "input\n").unwrap();
+    cache::store(&path, "input\n").unwrap();
 
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn resolves_platform_global_cache_root() {
+    match dirs::cache_dir() {
+        Some(root) => {
+            assert_eq!(
+                InputStore::global_cache_root().unwrap(),
+                root.join("kyrboforge").join("aoc-toolkit").join("inputs")
+            );
+        }
+        None => {
+            assert!(matches!(
+                InputStore::global_cache_root(),
+                Err(ClientError::CacheDirectoryUnavailable)
+            ));
+        }
+    }
 }

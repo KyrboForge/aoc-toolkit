@@ -2,6 +2,11 @@ use keyring::v1::{Entry, Error};
 
 use super::error::ClientError;
 use super::http::session_cookie;
+#[cfg(feature = "cli")]
+use sha2::{Digest, Sha256};
+
+#[cfg(feature = "cli")]
+use super::cache;
 
 const SERVICE: &str = "dev.kyrboforge.aoc-toolkit";
 const ACCOUNT: &str = "adventofcode.com";
@@ -36,6 +41,17 @@ impl SessionStore {
             Ok(()) | Err(Error::NoEntry) => Ok(()),
             Err(_) => Err(ClientError::CredentialStore),
         }
+    }
+
+    #[cfg(feature = "cli")]
+    pub(crate) fn remember_account(token: &str, account_id: u64) -> Result<(), ClientError> {
+        let fingerprint = format!("{:x}", Sha256::digest(token.as_bytes()));
+
+        let path = cache::root()?
+            .join("sessions")
+            .join(format!("{fingerprint}.txt"));
+
+        cache::store(&path, &account_id.to_string())
     }
 }
 

@@ -41,4 +41,10 @@ pub enum ClientError {
 
     #[error("Cannot start browser login. Try `aoc auth login --manual`")]
     BrowserUnavailable,
+
+    #[error("Cannot determine the system cache directory")]
+    CacheDirectoryUnavailable,
+
+    #[error("Cannot determine the Advent of Code account identity")]
+    AccountIdentityUnavailable,
 }

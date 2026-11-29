@@ -17,7 +17,9 @@ pub enum AuthStatus {
 /// Returns an error if the session cannot be verified
 /// or stored in the credential store.
 pub fn login(token: &str) -> Result<(), ClientError> {
-    AocHttpClient::new()?.verify_session(token)?;
+    let account_id = AocHttpClient::new()?.verify_session(token)?;
+
+    SessionStore::remember_account(token, account_id)?;
 
     SessionStore::save(token)
 }
@@ -34,7 +36,11 @@ pub fn status() -> Result<AuthStatus, ClientError> {
     };
 
     match AocHttpClient::new()?.verify_session(&token) {
-        Ok(()) => Ok(AuthStatus::Authenticated),
+        Ok(account_id) => {
+            SessionStore::remember_account(&token, account_id)?;
+
+            Ok(AuthStatus::Authenticated)
+        }
 
         Err(ClientError::Unauthorized) => Ok(AuthStatus::Expired),
 

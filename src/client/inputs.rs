@@ -1,10 +1,9 @@
 use super::error::ClientError;
 use super::http::AocHttpClient;
-use super::session;
+use super::{cache, session};
 use std::fs;
-use std::io::{self, ErrorKind, Write};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use tempfile::NamedTempFile;
 
 pub struct InputStore {
     root: PathBuf,
@@ -35,9 +34,19 @@ impl InputStore {
 
         let input = self.download(year, day)?;
 
-        Self::store(&path, &input)?;
+        cache::store(&path, &input)?;
 
         Ok(input)
+    }
+
+    /// Returns the platform-specific global input cache directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the system cache directory
+    /// cannot be determined.
+    pub fn global_cache_root() -> Result<PathBuf, ClientError> {
+        Ok(cache::root()?.join("inputs"))
     }
 
     fn input_path(&self, year: usize, day: usize) -> PathBuf {
@@ -52,7 +61,7 @@ impl InputStore {
 
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
 
-            Err(source) => Err(Self::io_error(path, source)),
+            Err(source) => Err(cache::io_error(path, source)),
         }
     }
 
@@ -65,40 +74,6 @@ impl InputStore {
         };
 
         http.fetch_input(year, day, &token)
-    }
-
-    fn store(path: &Path, input: &str) -> Result<(), ClientError> {
-        let parent = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-
-        fs::create_dir_all(parent).map_err(|source| Self::io_error(parent, source))?;
-
-        let mut temporary =
-            NamedTempFile::new_in(parent).map_err(|source| Self::io_error(parent, source))?;
-
-        temporary
-            .write_all(input.as_bytes())
-            .map_err(|source| Self::io_error(path, source))?;
-
-        temporary
-            .as_file()
-            .sync_all()
-            .map_err(|source| Self::io_error(path, source))?;
-
-        temporary
-            .persist(path)
-            .map_err(|error| Self::io_error(path, error.error))?;
-
-        Ok(())
-    }
-
-    fn io_error(path: &Path, source: io::Error) -> ClientError {
-        ClientError::Io {
-            path: path.to_path_buf(),
-            source,
-        }
     }
 }
 

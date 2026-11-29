@@ -1,0 +1,46 @@
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use tempfile::NamedTempFile;
+
+use super::error::ClientError;
+
+pub(super) fn root() -> Result<PathBuf, ClientError> {
+    dirs::cache_dir()
+        .map(|root| root.join("kyrboforge").join("aoc-toolkit"))
+        .ok_or(ClientError::CacheDirectoryUnavailable)
+}
+
+pub(super) fn store(path: &Path, content: &str) -> Result<(), ClientError> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    fs::create_dir_all(parent).map_err(|source| io_error(parent, source))?;
+
+    let mut temporary = NamedTempFile::new_in(parent).map_err(|source| io_error(parent, source))?;
+
+    temporary
+        .write_all(content.as_bytes())
+        .map_err(|source| io_error(path, source))?;
+
+    temporary
+        .as_file()
+        .sync_all()
+        .map_err(|source| io_error(path, source))?;
+
+    temporary
+        .persist(path)
+        .map_err(|error| io_error(path, error.error))?;
+
+    Ok(())
+}
+
+pub(super) fn io_error(path: &Path, source: io::Error) -> ClientError {
+    ClientError::Io {
+        path: path.to_path_buf(),
+        source,
+    }
+}

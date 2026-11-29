@@ -96,3 +96,46 @@ fn rejects_missing_logout_link() {
         assert!(!has_logout_link(body));
     }
 }
+
+#[cfg(feature = "cli")]
+#[test]
+fn extracts_account_identity() {
+    assert_eq!(
+        parse_account_id("<label>(anonymous user #123456)</label>"),
+        Some(123_456)
+    );
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn rejects_missing_account_identity() {
+    assert_eq!(parse_account_id("<html></html>"), None);
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn rejects_invalid_account_identity() {
+    for value in ["", "abc", "0", "../123", "-123"] {
+        let body = format!("(anonymous user #{value})");
+
+        assert_eq!(parse_account_id(&body), None);
+    }
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn rejects_ambiguous_account_identity() {
+    assert_eq!(
+        parse_account_id("(anonymous user #123) (anonymous user #456)"),
+        None
+    );
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn accepts_repeated_account_identity() {
+    assert_eq!(
+        parse_account_id("(anonymous user #123) (anonymous user #123)"),
+        Some(123)
+    );
+}
