@@ -1,0 +1,95 @@
+use super::build_init_plan;
+use crate::application::init::InitOptions;
+use crate::project::{Language, ProjectConfig};
+use std::path::{Path, PathBuf};
+
+fn options() -> InitOptions {
+    InitOptions {
+        destination: PathBuf::from("my-advent-of-code"),
+        package_name: "my-advent-of-code".to_owned(),
+        language: Language::Rust,
+    }
+}
+
+#[test]
+fn creates_complete_project_plan() {
+    let plan = build_init_plan(&options()).unwrap();
+
+    let expected = [
+        "Cargo.toml",
+        "aoc.toml",
+        "README.md",
+        "AGENTS.md",
+        "CLAUDE.md",
+        ".gitignore",
+        "src/lib.rs",
+        "src/main.rs",
+        "src/common/mod.rs",
+    ];
+
+    assert_eq!(plan.files().len(), expected.len());
+
+    for path in expected {
+        assert!(
+            plan.files().iter().any(|file| file.path == Path::new(path)),
+            "Missing planned file: {path}"
+        );
+    }
+}
+
+#[test]
+fn generates_valid_project_configuration() {
+    let plan = build_init_plan(&options()).unwrap();
+
+    let file = plan
+        .files()
+        .iter()
+        .find(|file| file.path == Path::new("aoc.toml"))
+        .unwrap();
+
+    let config: ProjectConfig = toml::from_str(&file.content).unwrap();
+
+    assert_eq!(config.schema_version, 1);
+    assert_eq!(config.project.language, Language::Rust);
+    assert_eq!(config.project.solutions, Path::new("src"));
+    assert_eq!(config.project.year_prefix, "");
+    assert_eq!(config.runner.manifest, Path::new("Cargo.toml"));
+    assert_eq!(config.runner.profile, "release");
+    assert_eq!(config.runner.binary, None);
+}
+
+#[test]
+fn converts_package_name_to_crate_name() {
+    let plan = build_init_plan(&options()).unwrap();
+
+    let file = plan
+        .files()
+        .iter()
+        .find(|file| file.path == Path::new("src/main.rs"))
+        .unwrap();
+
+    assert!(file.content.contains("use my_advent_of_code::REGISTRY;"));
+}
+
+#[test]
+fn generates_manifest_with_current_toolkit_version() {
+    let plan = build_init_plan(&options()).unwrap();
+
+    let file = plan
+        .files()
+        .iter()
+        .find(|file| file.path == Path::new("Cargo.toml"))
+        .unwrap();
+
+    let manifest: toml::Value = toml::from_str(&file.content).unwrap();
+
+    let dependency = &manifest["dependencies"]["aoc-toolkit"];
+
+    let version = format!("={}", env!("CARGO_PKG_VERSION"));
+
+    assert_eq!(dependency["version"].as_str(), Some(version.as_str()));
+
+    assert_eq!(dependency["default-features"].as_bool(), Some(false));
+
+    assert!(dependency.get("git").is_none());
+}

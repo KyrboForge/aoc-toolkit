@@ -1,3 +1,3 @@
 pub mod error;
 pub mod filesystem;
-mod template;
+pub(crate) mod template;
