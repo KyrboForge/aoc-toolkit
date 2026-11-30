@@ -148,6 +148,11 @@ fn initializes_registers_and_runs_solver() {
     assert!(stdout.contains("test-part-two"));
 
     assert!(
+        !root.join("inputs").exists(),
+        "Puzzle inputs must remain outside the project"
+    );
+
+    assert!(
         !root.join("inputs/2026/1.txt").exists(),
         "Puzzle input must not be stored in the project"
     );
