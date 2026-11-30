@@ -1,4 +1,5 @@
 use std::fs;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -54,3 +55,27 @@ pub(super) fn io_error(path: &Path, source: io::Error) -> ClientError {
         source,
     }
 }
+
+pub(super) fn lock(path: &Path) -> Result<File, ClientError> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    fs::create_dir_all(parent).map_err(|source| io_error(parent, source))?;
+
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|source| io_error(path, source))?;
+
+    file.lock().map_err(|source| io_error(path, source))?;
+
+    Ok(file)
+}
+
+#[cfg(test)]
+mod tests;

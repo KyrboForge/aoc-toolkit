@@ -16,18 +16,18 @@ pub enum InputSource {
 
 pub struct InputStore {
     root: PathBuf,
+    download_lock: PathBuf,
     token: String,
     http: Option<AocHttpClient>,
-    last_download: Option<Instant>,
 }
 
 impl InputStore {
     fn new(root: &Path, account_id: u64, token: String) -> Self {
         Self {
             root: root.join("inputs").join(account_id.to_string()),
+            download_lock: root.join("download.lock"),
             token,
             http: None,
-            last_download: None,
         }
     }
 
@@ -93,11 +93,27 @@ impl InputStore {
             return Ok((cached, InputSource::Cached));
         }
 
-        let input = self.download(year, day)?;
+        let _guard = cache::lock(&self.download_lock)?;
 
-        cache::store(&path, &input)?;
+        // Another process may have downloaded the input
+        // while we were waiting for the lock.
+        if let Some(cached) = Self::read_cached(&path)? {
+            return Ok((cached, InputSource::Cached));
+        }
 
-        Ok((input, InputSource::Downloaded))
+        let started = Instant::now();
+
+        let result = self.download(year, day).and_then(|input| {
+            cache::store(&path, &input)?;
+
+            Ok((input, InputSource::Downloaded))
+        });
+
+        // Keep the lock until the minimum download interval
+        // has elapsed, including failed requests.
+        thread::sleep(DOWNLOAD_INTERVAL.saturating_sub(started.elapsed()));
+
+        result
     }
 
     /// Returns the platform-specific global input cache directory.
@@ -127,16 +143,10 @@ impl InputStore {
     }
 
     fn download(&mut self, year: usize, day: usize) -> Result<String, ClientError> {
-        if let Some(previous) = self.last_download {
-            thread::sleep(DOWNLOAD_INTERVAL.saturating_sub(previous.elapsed()));
-        }
-
         let http = match &self.http {
             Some(http) => http,
             None => self.http.insert(AocHttpClient::new()?),
         };
-
-        self.last_download = Some(Instant::now());
 
         http.fetch_input(year, day, &self.token)
     }

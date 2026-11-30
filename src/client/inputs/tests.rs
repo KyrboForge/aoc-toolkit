@@ -175,3 +175,31 @@ fn remembers_account_for_session() {
         None
     );
 }
+
+#[test]
+fn cache_hits_do_not_acquire_download_lock() {
+    let directory = tempdir().unwrap();
+
+    let mut store = InputStore::new(directory.path(), 123, "test-session".to_owned());
+
+    cache::store(&store.input_path(2025, 1), "cached-input").unwrap();
+
+    let (input, source) = store.get_with_source(2025, 1).unwrap();
+
+    assert_eq!(input, "cached-input");
+    assert_eq!(source, InputSource::Cached);
+    assert!(!store.download_lock.exists());
+    assert!(store.http.is_none());
+}
+
+#[test]
+fn shares_download_lock_between_accounts() {
+    let directory = tempdir().unwrap();
+
+    let first = InputStore::new(directory.path(), 123, "first-session".to_owned());
+
+    let second = InputStore::new(directory.path(), 456, "second-session".to_owned());
+
+    assert_eq!(first.download_lock, second.download_lock);
+    assert_ne!(first.root, second.root);
+}
