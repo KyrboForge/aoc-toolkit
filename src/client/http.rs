@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use reqwest::{
     StatusCode,
-    blocking::Client,
+    blocking::{Client, ClientBuilder},
     header::{CONTENT_TYPE, COOKIE, HeaderValue},
     redirect::Policy,
 };
@@ -19,18 +19,31 @@ const USER_AGENT: &str = concat!(
 
 pub(crate) struct AocHttpClient {
     client: Client,
+    base_url: String,
 }
 
 impl AocHttpClient {
     pub(crate) fn new() -> Result<Self, ClientError> {
-        let client = Client::builder()
+        Self::build(BASE_URL, Client::builder())
+    }
+
+    fn build(base_url: &str, builder: ClientBuilder) -> Result<Self, ClientError> {
+        let client = builder
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
             .redirect(Policy::none())
             .build()?;
 
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            base_url: base_url.to_owned(),
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_test(base_url: &str) -> Result<Self, ClientError> {
+        Self::build(base_url, Client::builder().no_proxy())
     }
 
     pub(super) fn fetch_input(
@@ -41,7 +54,7 @@ impl AocHttpClient {
     ) -> Result<String, ClientError> {
         let cookie = session_cookie(session)?;
 
-        let url = format!("{BASE_URL}/{year}/day/{day}/input");
+        let url = format!("{}/{year}/day/{day}/input", self.base_url);
 
         let response = self.client.get(url).header(COOKIE, cookie).send()?;
 
@@ -70,7 +83,7 @@ impl AocHttpClient {
 
         let response = self
             .client
-            .get(format!("{BASE_URL}/settings"))
+            .get(format!("{}/settings", self.base_url))
             .header(COOKIE, cookie)
             .send()?;
 

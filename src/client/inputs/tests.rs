@@ -1,5 +1,6 @@
 use super::*;
 
+use crate::client::test_support::serve_once;
 use tempfile::tempdir;
 
 #[test]
@@ -202,4 +203,107 @@ fn shares_download_lock_between_accounts() {
 
     assert_eq!(first.download_lock, second.download_lock);
     assert_ne!(first.root, second.root);
+}
+
+#[test]
+fn downloads_and_reuses_cached_input() {
+    let directory = tempdir().unwrap();
+
+    let (url, server) = serve_once(
+        "200 OK",
+        "Content-Type: text/plain\r\n",
+        b"synthetic-input\n",
+    );
+
+    let mut store = InputStore::new(directory.path(), 123, "test-session".to_owned());
+
+    store.http = Some(AocHttpClient::for_test(&url).unwrap());
+
+    let (input, source) = store.get_with_source(2025, 1).unwrap();
+
+    assert_eq!(source, InputSource::Downloaded);
+    assert_eq!(input, "synthetic-input\n");
+
+    assert_eq!(
+        fs::read_to_string(store.input_path(2025, 1),).unwrap(),
+        input,
+    );
+
+    server.join().unwrap();
+
+    // The HTTP server is no longer available.
+    let (cached, source) = store.get_with_source(2025, 1).unwrap();
+
+    assert_eq!(source, InputSource::Cached);
+    assert_eq!(cached, input);
+}
+
+#[test]
+fn does_not_cache_failed_download() {
+    let directory = tempdir().unwrap();
+
+    let (url, server) = serve_once(
+        "429 Too Many Requests",
+        "Content-Type: text/plain\r\n",
+        b"rate-limited",
+    );
+
+    let mut store = InputStore::new(directory.path(), 123, "test-session".to_owned());
+
+    store.http = Some(AocHttpClient::for_test(&url).unwrap());
+
+    assert!(matches!(
+        store.get_with_source(2025, 1),
+        Err(ClientError::RateLimited)
+    ));
+
+    assert!(!store.input_path(2025, 1).exists());
+
+    server.join().unwrap();
+}
+
+#[test]
+fn concurrent_stores_download_input_only_once() {
+    use std::sync::Barrier;
+
+    let directory = tempdir().unwrap();
+
+    let (url, server) = serve_once("200 OK", "Content-Type: text/plain\r\n", b"shared-input\n");
+
+    let mut first = InputStore::new(directory.path(), 123, "test-session".to_owned());
+
+    let mut second = InputStore::new(directory.path(), 123, "test-session".to_owned());
+
+    first.http = Some(AocHttpClient::for_test(&url).unwrap());
+
+    second.http = Some(AocHttpClient::for_test(&url).unwrap());
+
+    let barrier = Barrier::new(2);
+
+    let (first_result, second_result) = thread::scope(|scope| {
+        let first_handle = scope.spawn(|| {
+            barrier.wait();
+
+            first.get_with_source(2025, 1).unwrap()
+        });
+
+        let second_handle = scope.spawn(|| {
+            barrier.wait();
+
+            second.get_with_source(2025, 1).unwrap()
+        });
+
+        (first_handle.join().unwrap(), second_handle.join().unwrap())
+    });
+
+    assert_eq!(first_result.0, "shared-input\n");
+    assert_eq!(second_result.0, "shared-input\n");
+
+    assert!(matches!(
+        (first_result.1, second_result.1),
+        (InputSource::Downloaded, InputSource::Cached)
+            | (InputSource::Cached, InputSource::Downloaded)
+    ));
+
+    server.join().unwrap();
 }

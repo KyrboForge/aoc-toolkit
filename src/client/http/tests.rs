@@ -1,4 +1,5 @@
 use super::*;
+use crate::client::test_support::serve_once;
 
 #[test]
 fn creates_sensitive_session_cookie() {
@@ -131,4 +132,102 @@ fn accepts_repeated_account_identity() {
         parse_account_id("(anonymous user #123) (anonymous user #123)"),
         Some(123)
     );
+}
+
+#[test]
+fn downloads_input_with_expected_headers() {
+    let (url, server) = serve_once(
+        "200 OK",
+        "Content-Type: text/plain\r\n",
+        b"synthetic-input\n",
+    );
+
+    let client = AocHttpClient::for_test(&url).unwrap();
+
+    let input = client.fetch_input(2025, 1, "test-session").unwrap();
+
+    assert_eq!(input, "synthetic-input\n");
+
+    let request = server.join().unwrap();
+
+    assert_eq!(
+        request.lines().next(),
+        Some("GET /2025/day/1/input HTTP/1.1"),
+    );
+
+    assert!(
+        request
+            .lines()
+            .any(|line| { line.eq_ignore_ascii_case("cookie: session=test-session",) })
+    );
+
+    assert!(
+        request
+            .lines()
+            .any(|line| { line.eq_ignore_ascii_case(&format!("user-agent: {USER_AGENT}"),) })
+    );
+}
+
+#[test]
+fn rejects_http_error_responses() {
+    for (status, expected) in [
+        ("403 Forbidden", ClientError::Unauthorized),
+        ("404 Not Found", ClientError::InputUnavailable),
+        ("429 Too Many Requests", ClientError::RateLimited),
+    ] {
+        let (url, server) = serve_once(status, "Content-Type: text/plain\r\n", b"error");
+
+        let client = AocHttpClient::for_test(&url).unwrap();
+
+        let error = client.fetch_input(2025, 1, "test-session").unwrap_err();
+
+        assert_eq!(
+            std::mem::discriminant(&error),
+            std::mem::discriminant(&expected),
+        );
+
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn rejects_invalid_input_responses() {
+    let cases: [(&str, &[u8]); 4] = [
+        ("text/html", b"<html>Login required</html>"),
+        ("text/plain", b""),
+        ("text/plain", b" \n"),
+        ("text/plain", &[0xff]),
+    ];
+
+    for (content_type, body) in cases {
+        let headers = match content_type {
+            "text/html" => "Content-Type: text/html\r\n",
+            _ => "Content-Type: text/plain\r\n",
+        };
+
+        let (url, server) = serve_once("200 OK", headers, body);
+
+        let client = AocHttpClient::for_test(&url).unwrap();
+
+        assert!(matches!(
+            client.fetch_input(2025, 1, "test-session"),
+            Err(ClientError::InvalidResponse)
+        ));
+
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn does_not_follow_input_redirects() {
+    let (url, server) = serve_once("302 Found", "Location: /redirected\r\n", b"");
+
+    let client = AocHttpClient::for_test(&url).unwrap();
+
+    assert!(matches!(
+        client.fetch_input(2025, 1, "test-session"),
+        Err(ClientError::UnexpectedStatus(StatusCode::FOUND))
+    ));
+
+    server.join().unwrap();
 }
