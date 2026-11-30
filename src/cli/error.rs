@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use crate::application::auth::ClientError;
+use crate::application::fetch::FetchError;
 use crate::application::init::InitError;
 use crate::application::new::NewError;
 use crate::application::run::RunError;
@@ -41,4 +42,7 @@ pub enum CliError {
 
     #[error("Browser registration failed: {0}")]
     BrowserRegistration(#[source] std::io::Error),
+
+    #[error(transparent)]
+    Fetch(#[from] FetchError),
 }

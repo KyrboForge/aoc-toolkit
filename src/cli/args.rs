@@ -1,4 +1,4 @@
-use super::commands::{auth::AuthArgs, init::InitArgs, run::RunArgs};
+use super::commands::{auth::AuthArgs, fetch::FetchArgs, init::InitArgs, run::RunArgs};
 use crate::cli::commands::browser::BrowserArgs;
 use crate::cli::commands::new::NewArgs;
 use crate::cli::commands::setup::SetupArgs;
@@ -30,4 +30,7 @@ pub enum Commands {
 
     /// Set up AOC Toolkit
     Setup(SetupArgs),
+
+    /// Fetch puzzle inputs into the global cache
+    Fetch(FetchArgs),
 }

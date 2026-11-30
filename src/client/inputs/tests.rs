@@ -24,9 +24,10 @@ fn returns_cached_input_without_http_client() {
 
     cache::store(&path, "cached-input\n").unwrap();
 
-    let input = store.get(2026, 1).unwrap();
+    let (input, source) = store.get_with_source(2026, 1).unwrap();
 
     assert_eq!(input, "cached-input\n");
+    assert_eq!(source, InputSource::Cached);
     assert!(store.http.is_none());
 }
 

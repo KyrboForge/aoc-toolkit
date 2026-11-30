@@ -1,7 +1,10 @@
 pub mod core;
 
 #[cfg(feature = "client")]
-pub use client::{error::ClientError, inputs::InputStore};
+pub use client::{
+    error::ClientError,
+    inputs::{InputSource, InputStore},
+};
 
 #[cfg(feature = "client")]
 mod client;

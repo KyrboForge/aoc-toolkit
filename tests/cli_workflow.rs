@@ -157,3 +157,34 @@ fn initializes_registers_and_runs_solver() {
         "Puzzle input must not be stored in the project"
     );
 }
+
+#[test]
+fn fetches_cached_input_without_project() {
+    let directory = tempdir().unwrap();
+
+    let root = directory.path().join("empty");
+    let cache = directory.path().join("global-cache");
+
+    fs::create_dir_all(&root).unwrap();
+
+    prepare_cache(&cache);
+
+    let inputs = cache.join("inputs/123/2025");
+
+    fs::create_dir_all(&inputs).unwrap();
+
+    fs::write(inputs.join("1.txt"), "test-input").unwrap();
+
+    let output = aoc(&root, &cache, &["fetch", "-y", "2025", "-d", "1"]);
+
+    assert_success(&output);
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    assert!(stdout.contains("Cached"));
+    assert!(stdout.contains("2025 / Day 01"));
+
+    assert!(!root.join("aoc.toml").exists());
+    assert!(!root.join("Cargo.toml").exists());
+    assert!(!root.join("inputs").exists());
+}

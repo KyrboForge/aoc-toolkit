@@ -81,6 +81,11 @@ fn execute(command: Commands) -> Result<ExitCode, CliError> {
 
             Ok(ExitCode::SUCCESS)
         }
+        Commands::Fetch(args) => {
+            commands::fetch::execute(&args)?;
+
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }
 

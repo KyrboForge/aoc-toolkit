@@ -5,6 +5,12 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputSource {
+    Cached,
+    Downloaded,
+}
+
 pub struct InputStore {
     root: PathBuf,
     token: String,
@@ -60,19 +66,33 @@ impl InputStore {
     /// # Errors
     ///
     /// Returns an error if the input cannot be read,
-    /// downloaded, or stored in the local cache.
+    /// downloaded, or stored in the cache.
     pub fn get(&mut self, year: usize, day: usize) -> Result<String, ClientError> {
+        self.get_with_source(year, day).map(|(input, _)| input)
+    }
+
+    /// Returns puzzle input together with its acquisition source.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the input cannot be read,
+    /// downloaded, or stored in the cache.
+    pub fn get_with_source(
+        &mut self,
+        year: usize,
+        day: usize,
+    ) -> Result<(String, InputSource), ClientError> {
         let path = self.input_path(year, day);
 
         if let Some(cached) = Self::read_cached(&path)? {
-            return Ok(cached);
+            return Ok((cached, InputSource::Cached));
         }
 
         let input = self.download(year, day)?;
 
         cache::store(&path, &input)?;
 
-        Ok(input)
+        Ok((input, InputSource::Downloaded))
     }
 
     /// Returns the platform-specific global input cache directory.
