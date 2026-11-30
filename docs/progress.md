@@ -10,7 +10,7 @@ The shared calendar used by `aoc fetch` classifies days as unlocked, locked, or 
 
 The core solver execution path emits each completed part as it finishes. The Rust runner retains and displays completed parts when a later part panics. The affected day is still reported as failed. The runner identifies the active part when it panics and reports panics outside part execution at the day level. Generated-project integration tests cover a panic in part two and a panic during input parsing.
 
-The Rust runner can write an optional schema-versioned JSON report to a new file. It contains per-part outcomes and day-level error categories, including for runs that exit with a solver failure. The global CLI will consume this report for local progress tracking. Progress records will contain no puzzle answers, puzzle inputs, or session tokens.
+The Rust runner can write an optional schema-versioned JSON report to a new file. It contains per-part outcomes and day-level error categories, including for runs that exit with a solver failure. The runner accepts the report path through an internal environment variable or an explicit flag, with the flag taking precedence. The global CLI will consume this report for local progress tracking. Progress records will contain no puzzle answers, puzzle inputs, or session tokens.
 
 ## Verified stars
 
