@@ -5,14 +5,14 @@
 
 A developer toolkit for [Advent of Code](https://adventofcode.com/), built in Rust and designed to support multiple solution languages through a unified CLI.
 
-**Development documentation for v0.1.0:** Rust is currently the only implemented adapter. The development branch supports project initialization, day scaffolding, solution execution, secure session storage, and account-specific global input caching. Progress tracking, benchmarking, an interactive terminal UI, and other language adapters remain planned. This draft describes the development branch, not necessarily the latest published release.
+**Alpha.3 documentation:** Rust is currently the only implemented adapter. This version supports project initialization, day scaffolding, solution execution, secure session storage, account-specific global input caching, and calendar-aware input fetching. Progress tracking, benchmarking, an interactive terminal UI, and other language adapters remain planned. The alpha.3 release candidate may be ahead of the latest published version; see GitHub Releases.
 
 ## Installation
 
-Install a published version with Cargo:
+Once alpha.3 is published, install it with Cargo:
 
 ```sh
-cargo install aoc-toolkit --locked
+cargo install aoc-toolkit --version 0.1.0-alpha.3 --locked
 ```
 
 For alpha releases, explicitly select the version listed in GitHub Releases. Keep the global CLI and the project's runner dependency on compatible versions.
@@ -47,7 +47,7 @@ aoc auth login --help
 Your Advent of Code session is stored in the system
 credential store.
 
-Check or remove your stored session:
+Check the effective session or remove the stored credential:
 
 ```sh
 aoc auth status
@@ -73,7 +73,8 @@ Cross-platform CI tests compilation and synthetic workflows, not real desktop cr
 ```sh
 aoc init my-aoc
 cd my-aoc
-aoc new --year 2026 --day 1
+aoc new --year 2025 --day 1
+# Implement the generated solver in src/2025/day1.rs.
 aoc run
 ```
 
@@ -103,7 +104,7 @@ In the solution package, use the same toolkit version with the runner feature:
 
 ```toml
 [dependencies.aoc-toolkit]
-version = "=0.1.0" # Target release; use the installed CLI version during alpha
+version = "=0.1.0-alpha.3" # Match the installed CLI version
 default-features = false
 features = ["runner"]
 ```
@@ -139,7 +140,7 @@ The global CLI downloads inputs on demand and stores them outside the project. I
 
 Input files are stored under `inputs/<account-id>/<year>/<day>.txt`. The toolkit remembers verified session-to-account associations using SHA-256 fingerprints, not raw session tokens, in a separate cache directory. Rotating a session token does not invalidate input files once the new session is associated with the same account.
 
-The global CLI manages authentication and prepares inputs before launching the local runner. The runner receives the account-specific input directory, not the session token, and does not depend on the HTTP client or credential store. Known session associations and cached inputs can be used without a network request. An active configured session is still needed to select the account.
+The global CLI manages authentication and prepares inputs before launching the local runner. The runner receives the account-specific input directory, not the session token, and does not depend on the HTTP client or credential store. Known session associations and cached inputs can be used without a network request. A configured session token is still needed to select the account; a known cached binding does not prove that the token remains valid remotely.
 
 All session-consuming commands (`run`, `fetch`, `auth status`, and `setup`) resolve the same effective session: environment `SESSION_ID`, then `SESSION_ID` in the nearest `.env`, then the system credential store. Invalid overrides fail closed rather than falling back to another account. The status command identifies the session source without displaying the token. Login and logout manage the credential store only; overrides remain active until removed or changed. An absolute `AOC_TOOLKIT_CACHE_DIR` can override the toolkit cache root for development and testing.
 
@@ -169,7 +170,7 @@ The command uses the Advent of Code unlock calendar (midnight UTC-5 in December)
 - [x] Local Rust runner and global CLI delegation
 - [x] Cross-platform build and test matrix
 - [x] Project initialization and day scaffolding
-- [ ] Secure desktop authentication and improved input caching
+- [x] Desktop authentication, global input caching and fetch (manual platform limits above)
 - [ ] Progress tracking and benchmarking
 - [ ] Interactive terminal UI
 - [ ] Additional language adapters
