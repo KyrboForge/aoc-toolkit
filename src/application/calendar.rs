@@ -19,4 +19,30 @@ impl CalendarDate {
             day: now.day() as usize,
         }
     }
+
+    pub(crate) fn unlocked_days(&self, year: usize) -> usize {
+        if year > self.year || year < 2015 {
+            return 0;
+        }
+
+        let total = edition_days(year);
+
+        if year < self.year {
+            return total;
+        }
+
+        if self.month != 12 {
+            return 0;
+        }
+
+        self.day.min(total)
+    }
+}
+
+pub(crate) const fn edition_days(year: usize) -> usize {
+    match year {
+        2015..=2024 => 25,
+        2025.. => 12,
+        _ => 0,
+    }
 }

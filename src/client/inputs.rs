@@ -1,9 +1,12 @@
 use super::error::ClientError;
 use super::http::AocHttpClient;
 use super::{cache, session};
-use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use std::{fs, thread};
+
+const DOWNLOAD_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputSource {
@@ -15,6 +18,7 @@ pub struct InputStore {
     root: PathBuf,
     token: String,
     http: Option<AocHttpClient>,
+    last_download: Option<Instant>,
 }
 
 impl InputStore {
@@ -23,6 +27,7 @@ impl InputStore {
             root: root.join("inputs").join(account_id.to_string()),
             token,
             http: None,
+            last_download: None,
         }
     }
 
@@ -122,10 +127,16 @@ impl InputStore {
     }
 
     fn download(&mut self, year: usize, day: usize) -> Result<String, ClientError> {
+        if let Some(previous) = self.last_download {
+            thread::sleep(DOWNLOAD_INTERVAL.saturating_sub(previous.elapsed()));
+        }
+
         let http = match &self.http {
             Some(http) => http,
             None => self.http.insert(AocHttpClient::new()?),
         };
+
+        self.last_download = Some(Instant::now());
 
         http.fetch_input(year, day, &self.token)
     }

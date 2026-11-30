@@ -1,32 +1,32 @@
 use clap::Args;
 
-use crate::InputSource;
 use crate::application::fetch::{self, FetchOptions};
 use crate::cli::error::CliError;
+use crate::cli::output::fetch::print_fetch_report;
 
 #[derive(Debug, Args)]
 pub struct FetchArgs {
     /// Advent of Code year
     #[arg(short, long)]
-    year: usize,
+    year: Option<usize>,
 
     /// Puzzle day
     #[arg(short, long)]
-    day: usize,
+    day: Option<usize>,
+
+    /// Fetch all unlocked puzzles for the selected year
+    #[arg(long, conflicts_with = "day")]
+    all: bool,
 }
 
-pub(crate) fn execute(args: &FetchArgs) -> Result<(), CliError> {
-    let report = fetch::execute(&FetchOptions {
+pub(crate) fn execute(args: &FetchArgs) -> Result<bool, CliError> {
+    let reports = fetch::execute(&FetchOptions {
         year: args.year,
         day: args.day,
+        all: args.all,
     })?;
 
-    let status = match report.source {
-        InputSource::Cached => "Cached",
-        InputSource::Downloaded => "Downloaded",
-    };
+    print_fetch_report(&reports, args.all);
 
-    println!("✓ {} / Day {:02} — {}", report.year, report.day, status,);
-
-    Ok(())
+    Ok(reports.iter().all(|report| report.outcome.is_ok()))
 }

@@ -27,13 +27,10 @@ pub fn run() -> ExitCode {
 
     let cli = Cli::parse();
 
-    match execute(cli.command) {
-        Ok(code) => code,
-        Err(error) => {
-            eprintln!("✗ {error}");
-            ExitCode::FAILURE
-        }
-    }
+    execute(cli.command).unwrap_or_else(|error| {
+        eprintln!("✗ {error}");
+        ExitCode::FAILURE
+    })
 }
 
 fn execute(command: Commands) -> Result<ExitCode, CliError> {
@@ -82,9 +79,13 @@ fn execute(command: Commands) -> Result<ExitCode, CliError> {
             Ok(ExitCode::SUCCESS)
         }
         Commands::Fetch(args) => {
-            commands::fetch::execute(&args)?;
+            let success = commands::fetch::execute(&args)?;
 
-            Ok(ExitCode::SUCCESS)
+            Ok(if success {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            })
         }
     }
 }
