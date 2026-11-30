@@ -316,7 +316,7 @@ fn verify_saved_partial_progress(root: &Path) {
     assert!(!contents.contains("synthetic second-part failure"));
 }
 
-fn runner_command(root: &Path, cache: &Path) -> Command {
+fn local_runner_command(root: &Path, cache: &Path) -> Command {
     let mut command = Command::new("cargo");
 
     command
@@ -324,9 +324,27 @@ fn runner_command(root: &Path, cache: &Path) -> Command {
         .env("CARGO_TARGET_DIR", cache.join("test-target"))
         .env("CARGO_NET_OFFLINE", "true")
         .env_remove("SESSION_ID")
-        .args(["run", "--quiet", "--release", "--", "run"]);
+        .args(["run", "--quiet", "--release", "--"]);
 
     command
+}
+
+fn runner_command(root: &Path, cache: &Path) -> Command {
+    let mut command = local_runner_command(root, cache);
+    command.arg("run");
+    command
+}
+
+fn verify_runner_registry(root: &Path, cache: &Path, expected: &[(usize, usize)]) {
+    let output = local_runner_command(root, cache)
+        .arg("registry")
+        .output()
+        .unwrap();
+
+    assert_success(&output);
+
+    let registered: Vec<(usize, usize)> = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(registered.as_slice(), expected);
 }
 
 fn verify_local_runner_failures(root: &Path, cache: &Path) {
@@ -362,6 +380,7 @@ fn initializes_registers_and_runs_solver() {
     assert_success(&aoc(&root, &cache, &["init", "--name", "test-aoc"]));
 
     use_local_toolkit(&root);
+    verify_runner_registry(&root, &cache, &[]);
 
     for (year, day, input) in [
         (2024, 1, "synthetic-2024-01"),
@@ -466,6 +485,7 @@ fn initializes_registers_and_runs_solver() {
     verify_runner_failure_paths(&root, &cache);
     verify_local_runner_failures(&root, &cache);
     verify_progress_save_warning(&root, &cache);
+    verify_runner_registry(&root, &cache, &[(2024, 1), (2025, 1), (2025, 2), (2025, 3)]);
 }
 
 #[test]

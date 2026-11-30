@@ -1,3 +1,4 @@
+use crate::runner::commands::result::CommandOutput;
 use crate::runner::commands::run::Run;
 use crate::runner::commands::{Command, CommandResult};
 use crate::runner::context::CommandContext;
@@ -17,6 +18,7 @@ impl Cli {
 
         let result = match &cli.command {
             Commands::Run(command) => command.validate(),
+            Commands::Registry => Ok(()),
         };
 
         if let Err(error) = result {
@@ -31,12 +33,22 @@ impl Cli {
 pub enum Commands {
     /// Runs the specified Advent of Code solution
     Run(Run),
+
+    #[command(hide = true)]
+    Registry,
 }
 
 impl Command for Commands {
     fn execute(self, ctx: &CommandContext<'_>) -> CommandResult {
         match self {
-            Commands::Run(command) => Command::execute(command, ctx),
+            Self::Run(command) => command.execute(ctx),
+            Self::Registry => {
+                let mut days: Vec<_> = ctx.registry.iter().map(|day| (day.year, day.day)).collect();
+                days.sort_unstable();
+                days.dedup();
+
+                Ok(CommandOutput::Plan(days))
+            }
         }
     }
 }
