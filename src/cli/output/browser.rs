@@ -7,7 +7,7 @@ pub(crate) fn print_install_report(path: &Path) {
     println!("Manifest: {}", path.display());
 }
 
-pub(crate) fn print_registration_status(status: RegistrationStatus) {
+pub(crate) fn print_registration_status(status: &RegistrationStatus) {
     match status {
         RegistrationStatus::Missing => {
             println!("Native messaging host is not registered.");

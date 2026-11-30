@@ -39,7 +39,7 @@ pub(crate) fn execute(args: &BrowserArgs) -> Result<(), CliError> {
         BrowserCommand::Status => {
             let status = native_host_status().map_err(CliError::BrowserRegistration)?;
 
-            print_registration_status(status);
+            print_registration_status(&status);
         }
 
         BrowserCommand::Uninstall => {

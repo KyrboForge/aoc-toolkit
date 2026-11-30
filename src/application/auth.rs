@@ -1,12 +1,15 @@
 use crate::client::http::AocHttpClient;
 use crate::client::session::SessionStore;
+use crate::client::session::resolve_session;
 
 pub use crate::client::error::ClientError;
 
+pub use crate::client::session::SessionSource;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthStatus {
-    Authenticated,
-    Expired,
+    Authenticated(SessionSource),
+    Expired(SessionSource),
     Missing,
 }
 
@@ -24,14 +27,14 @@ pub fn login(token: &str) -> Result<(), ClientError> {
     SessionStore::save(token)
 }
 
-/// Verifies the stored Advent of Code session.
+/// Verifies the effective Advent of Code session.
 ///
 /// # Errors
 ///
-/// Returns an error if the credential store or
-/// Advent of Code cannot be reached.
+/// Returns an error if session configuration,
+/// identity verification or credential access fails.
 pub fn status() -> Result<AuthStatus, ClientError> {
-    let Some(token) = SessionStore::load()? else {
+    let Some((token, source)) = resolve_session()? else {
         return Ok(AuthStatus::Missing);
     };
 
@@ -39,10 +42,10 @@ pub fn status() -> Result<AuthStatus, ClientError> {
         Ok(account_id) => {
             SessionStore::remember_account(&token, account_id)?;
 
-            Ok(AuthStatus::Authenticated)
+            Ok(AuthStatus::Authenticated(source))
         }
 
-        Err(ClientError::Unauthorized) => Ok(AuthStatus::Expired),
+        Err(ClientError::Unauthorized) => Ok(AuthStatus::Expired(source)),
 
         Err(error) => Err(error),
     }

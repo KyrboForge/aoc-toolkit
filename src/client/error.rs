@@ -53,4 +53,7 @@ pub enum ClientError {
 
     #[error("The verified account does not match the stored session identity")]
     AccountIdentityMismatch,
+
+    #[error("Cannot read session configuration from .env")]
+    InvalidSessionConfiguration,
 }

@@ -1,4 +1,4 @@
-use crate::application::auth::AuthStatus;
+use crate::application::auth::{AuthStatus, SessionSource};
 
 pub(crate) const MANUAL_LOGIN_HELP: &str = "\
 Manual authentication:
@@ -23,25 +23,48 @@ pub(crate) fn print_login_success() {
 
 pub(crate) fn print_auth_status(status: AuthStatus) {
     match status {
-        AuthStatus::Authenticated => {
+        AuthStatus::Authenticated(source) => {
             println!("✓ Authenticated with Advent of Code.");
+
+            println!("  Source: {}", session_source_label(source));
         }
 
-        AuthStatus::Expired => {
-            println!("✗ Stored session is no longer valid.");
-            println!("Run `aoc auth login`.");
+        AuthStatus::Expired(source) => {
+            println!("✗ Session is no longer valid.");
+
+            println!("  Source: {}", session_source_label(source));
+
+            match source {
+                SessionSource::Environment => {
+                    println!("Update or unset SESSION_ID.");
+                }
+
+                SessionSource::Dotenv => {
+                    println!("Update or remove SESSION_ID in .env.");
+                }
+
+                SessionSource::CredentialStore => {
+                    println!("Run `aoc auth login`.");
+                }
+            }
         }
 
         AuthStatus::Missing => {
-            println!("No stored session.");
+            println!("No session configured.");
             println!("Run `aoc auth login`.");
         }
     }
-
-    println!("SESSION_ID overrides the stored session.");
 }
 
 pub(crate) fn print_logout_success() {
     println!("✓ Stored session removed.");
     println!("SESSION_ID overrides are not affected.");
+}
+
+pub(super) fn session_source_label(source: SessionSource) -> &'static str {
+    match source {
+        SessionSource::Environment => "SESSION_ID",
+        SessionSource::Dotenv => ".env",
+        SessionSource::CredentialStore => "System credential store",
+    }
 }

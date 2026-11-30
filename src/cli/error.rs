@@ -45,4 +45,7 @@ pub enum CliError {
 
     #[error(transparent)]
     Fetch(#[from] FetchError),
+
+    #[error("Update or remove the configured SESSION_ID override")]
+    SessionOverrideRejected,
 }

@@ -1,4 +1,5 @@
 use keyring::v1::{Entry, Error};
+use std::env::{self, VarError};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -10,6 +11,13 @@ use sha2::{Digest, Sha256};
 
 const SERVICE: &str = "dev.kyrboforge.aoc-toolkit";
 const ACCOUNT: &str = "adventofcode.com";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionSource {
+    Environment,
+    Dotenv,
+    CredentialStore,
+}
 
 pub(crate) struct SessionStore;
 
@@ -102,18 +110,69 @@ impl SessionStore {
     }
 }
 
-pub(super) fn get_session() -> Result<String, ClientError> {
-    if let Ok(token) = dotenvy::var("SESSION_ID") {
-        session_cookie(&token)?;
+fn read_override() -> Result<Option<(String, SessionSource)>, ClientError> {
+    match env::var("SESSION_ID") {
+        Ok(token) => {
+            return Ok(Some((token, SessionSource::Environment)));
+        }
 
-        return Ok(token);
+        Err(VarError::NotPresent) => {}
+
+        Err(VarError::NotUnicode(_)) => {
+            return Err(ClientError::InvalidSession);
+        }
     }
 
-    let token = SessionStore::load()?.ok_or(ClientError::MissingSession)?;
+    let entries = match dotenvy::dotenv_iter() {
+        Ok(entries) => entries,
 
-    session_cookie(&token)?;
+        Err(error) if error.not_found() => {
+            return Ok(None);
+        }
 
-    Ok(token)
+        Err(_) => {
+            return Err(ClientError::InvalidSessionConfiguration);
+        }
+    };
+
+    let mut session = None;
+
+    for entry in entries {
+        let (key, value) = entry.map_err(|_| ClientError::InvalidSessionConfiguration)?;
+
+        if key == "SESSION_ID" && session.is_none() {
+            session = Some((value, SessionSource::Dotenv));
+        }
+    }
+
+    Ok(session)
+}
+
+fn resolve_with(
+    session_override: Option<(String, SessionSource)>,
+    load_stored: impl FnOnce() -> Result<Option<String>, ClientError>,
+) -> Result<Option<(String, SessionSource)>, ClientError> {
+    let session = match session_override {
+        Some(session) => Some(session),
+
+        None => load_stored()?.map(|token| (token, SessionSource::CredentialStore)),
+    };
+
+    if let Some((token, _)) = &session {
+        session_cookie(token)?;
+    }
+
+    Ok(session)
+}
+
+pub(crate) fn resolve_session() -> Result<Option<(String, SessionSource)>, ClientError> {
+    resolve_with(read_override()?, SessionStore::load)
+}
+
+pub(super) fn get_session() -> Result<String, ClientError> {
+    resolve_session()?
+        .map(|(token, _)| token)
+        .ok_or(ClientError::MissingSession)
 }
 
 #[cfg(test)]

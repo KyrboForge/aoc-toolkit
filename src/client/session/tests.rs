@@ -90,3 +90,59 @@ fn rejects_invalid_session_binding() {
         Err(ClientError::InvalidSession)
     ));
 }
+
+#[test]
+fn override_bypasses_credential_store() {
+    for source in [SessionSource::Environment, SessionSource::Dotenv] {
+        let resolved = resolve_with(Some(("test-session".to_owned(), source)), || {
+            panic!("Credential store must not be accessed")
+        })
+        .unwrap();
+
+        assert_eq!(resolved, Some(("test-session".to_owned(), source)),);
+    }
+}
+
+#[test]
+fn resolves_stored_session_without_override() {
+    let resolved = resolve_with(None, || Ok(Some("stored-session".to_owned()))).unwrap();
+
+    assert_eq!(
+        resolved,
+        Some(("stored-session".to_owned(), SessionSource::CredentialStore,)),
+    );
+}
+
+#[test]
+fn resolves_missing_session() {
+    let resolved = resolve_with(None, || Ok(None)).unwrap();
+
+    assert!(resolved.is_none());
+}
+
+#[test]
+fn rejects_invalid_override_without_fallback() {
+    assert!(matches!(
+        resolve_with(
+            Some(("invalid;session".to_owned(), SessionSource::Environment,)),
+            || panic!("Must not fall back to another account"),
+        ),
+        Err(ClientError::InvalidSession)
+    ));
+}
+
+#[test]
+fn propagates_credential_store_failure() {
+    assert!(matches!(
+        resolve_with(None, || Err(ClientError::CredentialStore),),
+        Err(ClientError::CredentialStore)
+    ));
+}
+
+#[test]
+fn rejects_invalid_stored_session() {
+    assert!(matches!(
+        resolve_with(None, || Ok(Some("invalid session".to_owned())),),
+        Err(ClientError::InvalidSession)
+    ));
+}
