@@ -20,6 +20,11 @@ pub struct Solver {
 
 impl Day for Solver {
     fn parse(&mut self, data: String) {
+        assert!(
+            std::env::var_os("SESSION_ID").is_none(),
+            "Session token must not be forwarded to the runner"
+        );
+
         self.input = data;
     }
 

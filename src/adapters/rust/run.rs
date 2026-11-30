@@ -1,20 +1,16 @@
 use std::io;
-use std::process::{Command, ExitStatus};
+use std::path::Path;
+use std::process::{Command, ExitStatus, Output, Stdio};
 
 use crate::application::run::RunOptions;
 use crate::project::Project;
 
-/// Executes the local Rust runner.
-///
-/// # Errors
-///
-/// Returns an error if Cargo cannot be started
-/// or the child process cannot be awaited.
-pub fn run(project: &Project, options: &RunOptions) -> io::Result<ExitStatus> {
+fn command(project: &Project, options: &RunOptions) -> Command {
     let mut command = Command::new("cargo");
 
     command
         .current_dir(&project.root)
+        .env_remove("SESSION_ID")
         .arg("run")
         .arg("--quiet")
         .arg("--profile")
@@ -44,5 +40,24 @@ pub fn run(project: &Project, options: &RunOptions) -> io::Result<ExitStatus> {
         command.arg("--all");
     }
 
-    command.status()
+    command
+}
+
+pub(crate) fn plan(project: &Project, options: &RunOptions) -> io::Result<Output> {
+    command(project, options)
+        .arg("--plan")
+        .stderr(Stdio::inherit())
+        .output()
+}
+
+/// Executes the local Rust runner using prepared puzzle inputs.
+///
+/// # Errors
+///
+/// Returns an error if the runner process cannot be executed.
+pub fn run(project: &Project, options: &RunOptions, input_dir: &Path) -> io::Result<ExitStatus> {
+    command(project, options)
+        .arg("--input-dir")
+        .arg(input_dir)
+        .status()
 }

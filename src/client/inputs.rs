@@ -50,6 +50,11 @@ impl InputStore {
         Ok(store)
     }
 
+    #[cfg(feature = "cli")]
+    pub(crate) fn account_root(&self) -> &Path {
+        &self.root
+    }
+
     /// Returns cached puzzle input or downloads it from Advent of Code.
     ///
     /// # Errors

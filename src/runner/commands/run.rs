@@ -1,4 +1,3 @@
-use crate::client::inputs::InputStore;
 use crate::core::{Part, PartResult, RegisteredDay, Registry};
 use crate::runner::commands::result::CommandOutput;
 use crate::runner::commands::{Command, CommandResult};
@@ -7,6 +6,9 @@ use crate::runner::error::{CommandError, DayError};
 use crate::runner::report::execution::{DayReport, ExecutionReport};
 use clap::Args;
 use clap::error::ErrorKind;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 
 #[derive(Args)]
 pub struct Run {
@@ -23,6 +25,12 @@ pub struct Run {
     /// Run all registered days
     #[arg(long, conflicts_with_all(["day", "part"]))]
     all: bool,
+
+    #[arg(long, hide = true, conflicts_with = "input_dir")]
+    plan: bool,
+
+    #[arg(long, hide = true, required_unless_present = "plan")]
+    input_dir: Option<PathBuf>,
 }
 
 impl Command for Run {
@@ -35,14 +43,23 @@ impl Command for Run {
 
         let days = self.resolve_days(ctx.registry)?;
 
-        let mut inputs = InputStore::global().map_err(CommandError::InputStore)?;
+        if self.plan {
+            return Ok(CommandOutput::Plan(
+                days.iter().map(|day| (day.year, day.day)).collect(),
+            ));
+        }
+
+        let input_dir = self
+            .input_dir
+            .as_deref()
+            .ok_or(CommandError::MissingInputDirectory)?;
 
         let results = days
             .into_iter()
             .map(|day| DayReport {
                 year: day.year,
                 day: day.day,
-                outcome: Self::execute_day(&mut inputs, day, part),
+                outcome: Self::execute_day(input_dir, day, part),
             })
             .collect();
 
@@ -105,11 +122,22 @@ impl Run {
     }
 
     fn execute_day(
-        inputs: &mut InputStore,
+        input_dir: &Path,
         day: &RegisteredDay,
         part: Option<Part>,
     ) -> Result<Vec<PartResult>, DayError> {
-        let input = inputs.get(day.year, day.day).map_err(DayError::Input)?;
+        let path = input_dir
+            .join(day.year.to_string())
+            .join(format!("{}.txt", day.day));
+
+        let input = fs::read_to_string(path).map_err(DayError::Input)?;
+
+        if input.trim().is_empty() {
+            return Err(DayError::Input(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Puzzle input is empty",
+            )));
+        }
 
         let previous_hook = std::panic::take_hook();
 

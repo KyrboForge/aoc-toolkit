@@ -1,5 +1,5 @@
-use crate::adapters;
 use crate::project::{Language, Project};
+use crate::{ClientError, InputStore, adapters};
 use std::process::ExitStatus;
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -19,8 +19,37 @@ pub struct RunOptions {
 pub fn execute(project: &Project, options: &RunOptions) -> Result<ExitStatus, RunError> {
     options.validate()?;
 
+    let output = match project.config.project.language {
+        Language::Rust => adapters::rust::plan(project, options)?,
+    };
+
+    if !output.status.success() {
+        return Ok(output.status);
+    }
+
+    let days: Vec<(usize, usize)> =
+        serde_json::from_slice(&output.stdout).map_err(RunError::InvalidPlan)?;
+
+    if days.is_empty()
+        || days
+            .iter()
+            .any(|(year, day)| !(2015..=9999).contains(year) || !(1..=25).contains(day))
+    {
+        return Err(RunError::InvalidPlanDays);
+    }
+
+    let mut inputs = InputStore::global()?;
+
+    for (year, day) in days {
+        inputs.get(year, day)?;
+    }
+
     match project.config.project.language {
-        Language::Rust => Ok(adapters::rust::run(project, options)?),
+        Language::Rust => Ok(adapters::rust::run(
+            project,
+            options,
+            inputs.account_root(),
+        )?),
     }
 }
 
@@ -71,4 +100,13 @@ pub enum RunError {
 
     #[error("Failed to execute runner: {0}")]
     Process(#[from] std::io::Error),
+
+    #[error("Cannot decode runner execution plan: {0}")]
+    InvalidPlan(#[source] serde_json::Error),
+
+    #[error("Runner returned an invalid execution plan")]
+    InvalidPlanDays,
+
+    #[error(transparent)]
+    Client(#[from] ClientError),
 }

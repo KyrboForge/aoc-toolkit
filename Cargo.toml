@@ -33,9 +33,9 @@ client = [
 ]
 
 runner = [
-    "client",
     "dep:clap",
-    "dep:thiserror"
+    "dep:thiserror",
+    "dep:serde_json"
 ]
 
 cli = [
