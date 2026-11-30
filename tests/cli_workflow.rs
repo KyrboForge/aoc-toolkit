@@ -38,8 +38,10 @@ impl Day for Solver {
 }
 "#;
 
-fn aoc(root: &Path, cache: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_aoc"))
+fn aoc_command(root: &Path, cache: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_aoc"));
+
+    command
         .current_dir(root)
         .env("CARGO_TARGET_DIR", cache.join("test-target"))
         .env("CARGO_NET_OFFLINE", "true")
@@ -50,10 +52,13 @@ fn aoc(root: &Path, cache: &Path, args: &[&str]) -> Output {
         .env("http_proxy", "http://127.0.0.1:9")
         .env("https_proxy", "http://127.0.0.1:9")
         .env("NO_PROXY", "")
-        .env("no_proxy", "")
-        .args(args)
-        .output()
-        .unwrap()
+        .env("no_proxy", "");
+
+    command
+}
+
+fn aoc(root: &Path, cache: &Path, args: &[&str]) -> Output {
+    aoc_command(root, cache).args(args).output().unwrap()
 }
 
 fn assert_success(output: &Output) {
@@ -133,6 +138,85 @@ fn assert_stdout_excludes(output: &Output, unexpected: &str) {
         !stdout.contains(unexpected),
         "Unexpected {unexpected:?} in stdout:\n{stdout}",
     );
+}
+
+fn assert_failure(output: &Output, expected: &str) {
+    assert!(!output.status.success(), "Expected command to fail");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        stderr.contains(expected),
+        "Expected {expected:?} in stderr:\n{stderr}",
+    );
+}
+
+fn verify_runner_failure_paths(root: &Path, cache: &Path) {
+    let output = aoc(root, cache, &["run", "-y", "2025", "-d", "12"]);
+
+    assert_failure(&output, "Day 12 of 2025 is not registered");
+
+    let output = aoc(root, cache, &["run", "-y", "2023"]);
+
+    assert_failure(&output, "Year 2023 has no implemented days");
+
+    assert!(!cache.join("download.lock").exists());
+
+    assert_success(&aoc(root, cache, &["new", "-y", "2025", "-d", "3"]));
+
+    cache_input(cache, 2025, 3, "synthetic-unimplemented-input");
+
+    let output = aoc(root, cache, &["run", "-y", "2025", "-d", "3"]);
+
+    assert_failure(&output, "Solver panicked");
+
+    let output = aoc(root, cache, &["run", "--all"]);
+
+    assert_failure(&output, "Solver panicked");
+
+    for input in [
+        "synthetic-2024-01",
+        "synthetic-2025-01",
+        "synthetic-2025-02",
+    ] {
+        assert_stdout_contains(&output, input);
+    }
+
+    assert_stdout_contains(&output, "Total days  : 4");
+    assert_stdout_contains(&output, "Successful  : 3");
+    assert_stdout_contains(&output, "Failed      : 1");
+}
+
+fn runner_command(root: &Path, cache: &Path) -> Command {
+    let mut command = Command::new("cargo");
+
+    command
+        .current_dir(root)
+        .env("CARGO_TARGET_DIR", cache.join("test-target"))
+        .env("CARGO_NET_OFFLINE", "true")
+        .env_remove("SESSION_ID")
+        .args(["run", "--quiet", "--release", "--", "run"]);
+
+    command
+}
+
+fn verify_local_runner_failures(root: &Path, cache: &Path) {
+    let output = runner_command(root, cache)
+        .args(["-y", "2025", "-d", "1"])
+        .output()
+        .unwrap();
+
+    assert_failure(&output, "--input-dir");
+
+    let empty_inputs = tempdir().unwrap();
+
+    let output = runner_command(root, cache)
+        .args(["-y", "2025", "-d", "1", "--input-dir"])
+        .arg(empty_inputs.path())
+        .output()
+        .unwrap();
+
+    assert_failure(&output, "Failed to load puzzle input");
 }
 
 #[test]
@@ -239,20 +323,8 @@ fn initializes_registers_and_runs_solver() {
         "Cached execution must not acquire a download lock",
     );
 
-    let output = Command::new("cargo")
-        .current_dir(&root)
-        .env("CARGO_TARGET_DIR", cache.join("test-target"))
-        .env("CARGO_NET_OFFLINE", "true")
-        .env_remove("SESSION_ID")
-        .args([
-            "run",
-            "--quiet",
-            "--release",
-            "--",
-            "run",
-            "--plan",
-            "--all",
-        ])
+    let output = runner_command(&root, &cache)
+        .args(["--plan", "--all"])
         .output()
         .unwrap();
 
@@ -261,6 +333,9 @@ fn initializes_registers_and_runs_solver() {
     let plan: Vec<(usize, usize)> = serde_json::from_slice(&output.stdout).unwrap();
 
     assert_eq!(plan, vec![(2024, 1), (2025, 1), (2025, 2)],);
+
+    verify_runner_failure_paths(&root, &cache);
+    verify_local_runner_failures(&root, &cache);
 }
 
 #[test]
@@ -352,4 +427,80 @@ fn rejects_invalid_command_options() {
         !cache.exists(),
         "Invalid options must not initialize the cache",
     );
+}
+
+#[test]
+fn environment_session_overrides_dotenv() {
+    let directory = tempdir().unwrap();
+    let root = directory.path().join("project");
+    let cache = directory.path().join("global-cache");
+
+    fs::create_dir_all(&root).unwrap();
+
+    prepare_cache(&cache);
+    cache_input(&cache, 2025, 1, "synthetic-input");
+
+    fs::write(root.join(".env"), "SESSION_ID=\"invalid;session\"\n").unwrap();
+
+    let output = aoc(&root, &cache, &["fetch", "-y", "2025", "-d", "1"]);
+
+    assert_success(&output);
+    assert_stdout_contains(&output, "Cached");
+
+    assert!(!cache.join("download.lock").exists());
+}
+
+#[test]
+fn resolves_session_from_dotenv() {
+    let directory = tempdir().unwrap();
+    let root = directory.path().join("project");
+    let cache = directory.path().join("global-cache");
+
+    fs::create_dir_all(&root).unwrap();
+
+    prepare_cache(&cache);
+    cache_input(&cache, 2025, 1, "synthetic-input");
+
+    fs::write(root.join(".env"), format!("SESSION_ID={TEST_SESSION}\n")).unwrap();
+
+    let output = aoc_command(&root, &cache)
+        .env_remove("SESSION_ID")
+        .args(["fetch", "-y", "2025", "-d", "1"])
+        .output()
+        .unwrap();
+
+    assert_success(&output);
+    assert_stdout_contains(&output, "Cached");
+
+    assert!(!cache.join("download.lock").exists());
+}
+
+#[test]
+fn rejects_invalid_session_override() {
+    let directory = tempdir().unwrap();
+    let root = directory.path().join("project");
+    let cache = directory.path().join("global-cache");
+
+    fs::create_dir_all(&root).unwrap();
+
+    prepare_cache(&cache);
+    cache_input(&cache, 2025, 1, "synthetic-input");
+
+    fs::write(root.join(".env"), format!("SESSION_ID={TEST_SESSION}\n")).unwrap();
+
+    let invalid_session = "invalid;session";
+
+    let output = aoc_command(&root, &cache)
+        .env("SESSION_ID", invalid_session)
+        .args(["fetch", "-y", "2025", "-d", "1"])
+        .output()
+        .unwrap();
+
+    assert_failure(&output, "Invalid Advent of Code session token");
+
+    assert_stdout_excludes(&output, invalid_session);
+
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(invalid_session),);
+
+    assert!(!cache.join("download.lock").exists());
 }
