@@ -183,6 +183,30 @@ fn read_failed_runner_report(
     serde_json::from_slice(&report).unwrap()
 }
 
+fn verify_progress_save_warning(root: &Path, cache: &Path) {
+    let path = root.join(".aoc-toolkit/progress/rust.json");
+    let original = fs::read(&path).unwrap();
+    let invalid = b"invalid progress snapshot";
+    fs::write(&path, invalid).unwrap();
+
+    let output = aoc(root, cache, &["run", "-y", "2024", "-d", "1"]);
+
+    assert_success(&output);
+    assert_stdout_contains(&output, "synthetic-2024-01");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Warning: Could not save local progress:"),
+        "Expected a local progress warning in stderr:\n{stderr}",
+    );
+
+    assert_eq!(fs::read(&path).unwrap().as_slice(), invalid);
+    fs::write(path, original).unwrap();
+
+    let gitignore = fs::read_to_string(root.join(".gitignore")).unwrap();
+    assert!(gitignore.lines().any(|line| line == "/.aoc-toolkit/"));
+}
+
 fn verify_runner_failure_paths(root: &Path, cache: &Path) {
     let output = aoc(root, cache, &["run", "-y", "2025", "-d", "12"]);
     assert_failure(&output, "Day 12 of 2025 is not registered");
@@ -441,6 +465,7 @@ fn initializes_registers_and_runs_solver() {
 
     verify_runner_failure_paths(&root, &cache);
     verify_local_runner_failures(&root, &cache);
+    verify_progress_save_warning(&root, &cache);
 }
 
 #[test]
