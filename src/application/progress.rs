@@ -1,5 +1,7 @@
+mod registry;
 mod store;
 
+pub use registry::{RegistryError, registered_days};
 pub use store::{LocalProgressStore, LocalProgressStoreError};
 
 use std::collections::BTreeMap;

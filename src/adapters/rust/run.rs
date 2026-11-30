@@ -5,7 +5,7 @@ use std::process::{Command, ExitStatus, Output, Stdio};
 use crate::application::run::RunOptions;
 use crate::project::Project;
 
-fn command(project: &Project, options: &RunOptions) -> Command {
+fn cargo_command(project: &Project) -> Command {
     let mut command = Command::new("cargo");
 
     command
@@ -23,7 +23,13 @@ fn command(project: &Project, options: &RunOptions) -> Command {
         command.arg("--bin").arg(binary);
     }
 
-    command.arg("--").arg("run");
+    command.arg("--");
+    command
+}
+
+fn command(project: &Project, options: &RunOptions) -> Command {
+    let mut command = cargo_command(project);
+    command.arg("run");
 
     if let Some(year) = options.year {
         command.arg("--year").arg(year.to_string());
@@ -42,6 +48,10 @@ fn command(project: &Project, options: &RunOptions) -> Command {
     }
 
     command
+}
+
+pub(crate) fn list_registered_days(project: &Project) -> io::Result<Output> {
+    cargo_command(project).arg("registry").output()
 }
 
 pub(crate) fn plan(project: &Project, options: &RunOptions) -> io::Result<Output> {
