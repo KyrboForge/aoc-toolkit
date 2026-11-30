@@ -1,3 +1,9 @@
+mod progress_report;
+
+pub use progress_report::{
+    DayFailure, DayProgress, PartProgress, PartStatus, ProgressReport, ProgressReportError,
+};
+
 use crate::project::{Language, Project};
 use crate::{ClientError, InputStore, adapters};
 use std::process::ExitStatus;
@@ -34,7 +40,7 @@ pub fn execute_with_report(
 
 pub struct RunExecution {
     pub status: ExitStatus,
-    pub progress_report: Option<Vec<u8>>,
+    pub progress_report: Option<ProgressReport>,
 }
 
 fn execute_inner(
@@ -68,11 +74,11 @@ fn execute_inner(
 
     let mut inputs = InputStore::global()?;
 
-    for (year, day) in days {
+    for &(year, day) in &days {
         inputs.get(year, day)?;
     }
 
-    let (status, progress_report) = match project.config.project.language {
+    let (status, report_bytes) = match project.config.project.language {
         Language::Rust if request_report => {
             adapters::rust::run_with_report(project, options, inputs.account_root())?
         }
@@ -81,6 +87,11 @@ fn execute_inner(
             None,
         ),
     };
+
+    let progress_report = report_bytes
+        .as_deref()
+        .map(|bytes| ProgressReport::decode(bytes, &days, options.part))
+        .transpose()?;
 
     Ok(RunExecution {
         status,
@@ -144,4 +155,7 @@ pub enum RunError {
 
     #[error(transparent)]
     Client(#[from] ClientError),
+
+    #[error(transparent)]
+    InvalidProgressReport(#[from] ProgressReportError),
 }
