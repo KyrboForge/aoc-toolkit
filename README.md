@@ -135,7 +135,7 @@ aoc fetch --year 2025               # Latest unlocked day of that edition
 aoc fetch --year 2025 --all         # All unlocked days of that edition
 ```
 
-The command uses the Advent of Code unlock calendar (midnight UTC-5 in December). Editions 2015–2024 have 25 days; the current policy for 2025 onward is 12 days. Before the current year's event, specify an earlier year. Bulk fetching runs sequentially and stops on the first acquisition error, returning a nonzero exit status. The command reports whether each attempted input was cached or downloaded. Actual downloads are spaced by at least two seconds between request starts within one input store; cached hits do not wait. Keep inputs and credentials private; never publish them in version control.
+The command uses the Advent of Code unlock calendar (midnight UTC-5 in December). Editions 2015–2024 have 25 days; the current policy for 2025 onward is 12 days. Before the current year's event, specify an earlier year. Bulk fetching runs sequentially and stops on the first acquisition error, returning a nonzero exit status. The command reports whether each attempted input was cached or downloaded. Downloads are serialized across processes sharing the same cache directory. A two-second minimum acquisition interval is enforced while holding the download lock; cache hits do not wait for the lock. Keep inputs and credentials private; never publish them in version control.
 
 ## Cargo features
 
