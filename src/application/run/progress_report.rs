@@ -130,242 +130,59 @@ impl DayProgress {
     }
 }
 
-const LOCAL_PROGRESS_SCHEMA_VERSION: u32 = 1;
-use std::collections::BTreeMap;
-
-/// Latest local execution outcomes for one project and language.
-#[derive(Debug, Default)]
-pub struct LocalProgress {
-    parts: BTreeMap<(usize, usize, u8), PartStatus>,
-}
-
-impl LocalProgress {
-    /// Records only the parts that ran in this execution.
-    pub fn record(&mut self, report: &ProgressReport) {
-        for day in &report.days {
-            for part in &day.parts {
-                self.parts
-                    .insert((day.year, day.day, part.part), part.status);
-            }
-        }
-    }
-
-    /// Returns the last recorded outcome for a part, if it has run.
-    #[must_use]
-    pub fn part_status(&self, year: usize, day: usize, part: u8) -> Option<PartStatus> {
-        self.parts.get(&(year, day, part)).copied()
-    }
-}
-#[derive(serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-struct LocalProgressFile {
-    schema_version: u32,
-    parts: Vec<StoredPart>,
-}
-
-#[derive(serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-struct StoredPart {
-    year: usize,
-    day: usize,
-    part: u8,
-    status: PartStatus,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum LocalProgressError {
-    #[error("Invalid local progress JSON: {0}")]
-    Json(#[from] serde_json::Error),
-
-    #[error("Unsupported local progress schema version: {0}")]
-    UnsupportedVersion(u32),
-
-    #[error("Invalid local progress entry for {year} / Day {day:02} / Part {part}")]
-    InvalidPart { year: usize, day: usize, part: u8 },
-
-    #[error("Duplicate local progress entry for {year} / Day {day:02} / Part {part}")]
-    DuplicatePart { year: usize, day: usize, part: u8 },
-}
-
-impl LocalProgress {
-    /// Encodes the local progress snapshot.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the snapshot cannot be serialized.
-    pub fn to_json(&self) -> Result<Vec<u8>, LocalProgressError> {
-        let parts = self
-            .parts
-            .iter()
-            .map(|(&(year, day, part), &status)| StoredPart {
-                year,
-                day,
-                part,
-                status,
-            })
-            .collect();
-
-        Ok(serde_json::to_vec_pretty(&LocalProgressFile {
-            schema_version: LOCAL_PROGRESS_SCHEMA_VERSION,
-            parts,
-        })?)
-    }
-
-    /// Decodes a previously stored local progress snapshot.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the schema version is unsupported or the data is invalid.
-    pub fn from_json(bytes: &[u8]) -> Result<Self, LocalProgressError> {
-        #[derive(serde::Deserialize)]
-        struct Header {
-            schema_version: u32,
-        }
-
-        let header: Header = serde_json::from_slice(bytes)?;
-        if header.schema_version != LOCAL_PROGRESS_SCHEMA_VERSION {
-            return Err(LocalProgressError::UnsupportedVersion(
-                header.schema_version,
-            ));
-        }
-
-        let file: LocalProgressFile = serde_json::from_slice(bytes)?;
-        let mut progress = Self::default();
-
-        for StoredPart {
-            year,
-            day,
-            part,
-            status,
-        } in file.parts
-        {
-            if !(2015..=9999).contains(&year)
-                || !(1..=25).contains(&day)
-                || !(1..=2).contains(&part)
-            {
-                return Err(LocalProgressError::InvalidPart { year, day, part });
-            }
-
-            if progress.parts.insert((year, day, part), status).is_some() {
-                return Err(LocalProgressError::DuplicatePart { year, day, part });
-            }
-        }
-
-        Ok(progress)
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use serde_json::{Value, json};
+    use serde_json::json;
 
-    use super::{LocalProgress, LocalProgressError, PartStatus, ProgressReport};
+    use super::{ProgressReport, ProgressReportError};
 
-    fn report(parts: &Value, day_error: &Value) -> ProgressReport {
-        serde_json::from_value(json!({
+    #[test]
+    fn validates_report_against_plan_and_part_selection() {
+        let planned_days = [(2025, 3)];
+        let valid = json!({
             "schema_version": 1,
             "days": [{
                 "year": 2025,
                 "day": 3,
-                "parts": parts,
-                "day_error": day_error,
-            }],
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn updates_only_the_part_that_ran() {
-        let mut progress = LocalProgress::default();
-
-        progress.record(&report(
-            &json!([
-                { "part": 1, "status": "succeeded" },
-                { "part": 2, "status": "succeeded" }
-            ]),
-            &Value::Null,
-        ));
-        progress.record(&report(
-            &json!([{ "part": 2, "status": "panicked" }]),
-            &Value::Null,
-        ));
-
-        assert_eq!(
-            progress.part_status(2025, 3, 1),
-            Some(PartStatus::Succeeded)
-        );
-        assert_eq!(progress.part_status(2025, 3, 2), Some(PartStatus::Panicked));
-        assert_eq!(progress.part_status(2025, 4, 1), None);
-    }
-
-    #[test]
-    fn day_level_failure_preserves_previous_part_outcomes() {
-        let mut progress = LocalProgress::default();
-
-        progress.record(&report(
-            &json!([{ "part": 1, "status": "succeeded" }]),
-            &Value::Null,
-        ));
-        progress.record(&report(&json!([]), &json!("panic")));
-
-        assert_eq!(
-            progress.part_status(2025, 3, 1),
-            Some(PartStatus::Succeeded)
-        );
-        assert_eq!(progress.part_status(2025, 3, 2), None);
-    }
-
-    #[test]
-    fn round_trips_local_progress() {
-        let mut progress = LocalProgress::default();
-        progress.record(&report(
-            &json!([
-                { "part": 1, "status": "succeeded" },
-                { "part": 2, "status": "panicked" }
-            ]),
-            &Value::Null,
-        ));
-
-        let bytes = progress.to_json().unwrap();
-        let restored = LocalProgress::from_json(&bytes).unwrap();
-
-        assert_eq!(
-            restored.part_status(2025, 3, 1),
-            Some(PartStatus::Succeeded)
-        );
-        assert_eq!(restored.part_status(2025, 3, 2), Some(PartStatus::Panicked));
-        assert_eq!(restored.to_json().unwrap(), bytes);
-    }
-
-    #[test]
-    fn rejects_unsupported_local_progress_schema() {
-        assert!(matches!(
-            LocalProgress::from_json(br#"{"schema_version":2,"entries":[]}"#),
-            Err(LocalProgressError::UnsupportedVersion(2)),
-        ));
-    }
-
-    #[test]
-    fn rejects_duplicate_local_progress_entries() {
-        let entry = json!({
-            "year": 2025,
-            "day": 3,
-            "part": 1,
-            "status": "succeeded",
+                "parts": [
+                    { "part": 1, "status": "succeeded" },
+                    { "part": 2, "status": "panicked" }
+                ],
+                "day_error": null
+            }]
         });
-        let bytes = serde_json::to_vec(&json!({
-            "schema_version": 1,
-            "parts": [&entry, &entry],
-        }))
-        .unwrap();
 
+        let bytes = valid.to_string();
+        assert!(ProgressReport::decode(bytes.as_bytes(), &planned_days, None).is_ok());
         assert!(matches!(
-            LocalProgress::from_json(&bytes),
-            Err(LocalProgressError::DuplicatePart {
-                year: 2025,
-                day: 3,
-                part: 1,
-            }),
+            ProgressReport::decode(bytes.as_bytes(), &planned_days, Some(2)),
+            Err(ProgressReportError::InvalidParts { .. }),
+        ));
+        assert!(matches!(
+            ProgressReport::decode(bytes.as_bytes(), &[(2025, 4)], None),
+            Err(ProgressReportError::UnexpectedDays),
+        ));
+
+        let mut invalid = valid.clone();
+        invalid["days"][0]["parts"][1]["part"] = json!(1);
+        assert!(matches!(
+            ProgressReport::decode(invalid.to_string().as_bytes(), &planned_days, None),
+            Err(ProgressReportError::InvalidParts { .. }),
+        ));
+
+        let mut parse_panic = valid;
+        parse_panic["days"][0]["parts"] = json!([]);
+        parse_panic["days"][0]["day_error"] = json!("panic");
+        assert!(
+            ProgressReport::decode(parse_panic.to_string().as_bytes(), &planned_days, None).is_ok(),
+        );
+    }
+
+    #[test]
+    fn rejects_an_unknown_schema_before_decoding_its_payload() {
+        assert!(matches!(
+            ProgressReport::decode(br#"{"schema_version":2,"results":[]}"#, &[], None),
+            Err(ProgressReportError::UnsupportedVersion(2)),
         ));
     }
 }
