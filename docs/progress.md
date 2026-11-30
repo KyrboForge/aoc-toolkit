@@ -4,8 +4,11 @@ This document describes the proposed scope for 0.1.0-alpha.4.
 
 ## Local progress
 
-Track registered solvers and the latest execution outcome of each part for a project and language. A successful solver run records local execution only. 
+Track registered solvers and the latest execution outcome of each part for a project and language. A successful solver run records local execution only.
+
 The shared calendar used by `aoc fetch` classifies days as unlocked, locked, or outside the edition. The progress view will use that same classification.
+
+The core solver execution path emits each completed part as it finishes. The Rust runner will use those results to retain completed parts when a later part panics.
 
 The Rust runner will report per-part outcomes across the subprocess boundary. Progress records will contain no puzzle answers, puzzle inputs, or session tokens.
 
