@@ -102,7 +102,7 @@ fn prepare_cache(cache: &Path) {
 
     fs::create_dir_all(&sessions).unwrap();
 
-    let fingerprint = format!("{:x}", Sha256::digest(TEST_SESSION.as_bytes()));
+    let fingerprint = hex::encode(Sha256::digest(TEST_SESSION.as_bytes()));
 
     fs::write(
         sessions.join(format!("{fingerprint}.txt")),

@@ -52,7 +52,7 @@ impl SessionStore {
     }
 
     fn account_path(root: &Path, token: &str) -> PathBuf {
-        let fingerprint = format!("{:x}", Sha256::digest(token.as_bytes()));
+        let fingerprint = hex::encode(Sha256::digest(token.as_bytes()));
 
         root.join("sessions").join(format!("{fingerprint}.txt"))
     }
