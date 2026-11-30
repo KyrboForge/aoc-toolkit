@@ -151,19 +151,33 @@ fn assert_failure(output: &Output, expected: &str) {
     );
 }
 
-fn read_failed_runner_report(root: &Path, cache: &Path, report_name: &str) -> serde_json::Value {
+fn read_failed_runner_report(
+    root: &Path,
+    cache: &Path,
+    report_name: &str,
+    use_flag: bool,
+) -> serde_json::Value {
     let input_dir = cache.join("inputs").join(TEST_ACCOUNT_ID.to_string());
     let report_path = cache.join(report_name);
+    let ignored_path = report_path.with_extension("ignored.json");
 
-    let output = runner_command(root, cache)
+    let mut command = runner_command(root, cache);
+    command
         .args(["-y", "2025", "-d", "3", "--input-dir"])
-        .arg(input_dir)
-        .arg("--report-file")
-        .arg(&report_path)
-        .output()
-        .unwrap();
+        .arg(input_dir);
 
+    if use_flag {
+        command
+            .env("AOC_TOOLKIT_RUNNER_REPORT_FILE", &ignored_path)
+            .arg("--report-file")
+            .arg(&report_path);
+    } else {
+        command.env("AOC_TOOLKIT_RUNNER_REPORT_FILE", &report_path);
+    }
+
+    let output = command.output().unwrap();
     assert_failure(&output, "Solver panicked");
+    assert!(!ignored_path.exists());
 
     let report = fs::read(report_path).unwrap();
     serde_json::from_slice(&report).unwrap()
@@ -213,7 +227,7 @@ fn verify_runner_failure_paths(root: &Path, cache: &Path) {
         assert_stdout_contains(&all_output, expected);
     }
 
-    let report = read_failed_runner_report(root, cache, "part-panic.json");
+    let report = read_failed_runner_report(root, cache, "part-panic.json", true);
     assert_eq!(
         report,
         serde_json::json!({
@@ -243,7 +257,7 @@ fn verify_runner_failure_paths(root: &Path, cache: &Path) {
     );
     assert_stdout_excludes(&parse_output, "synthetic-part-one-result");
 
-    let report = read_failed_runner_report(root, cache, "parse-panic.json");
+    let report = read_failed_runner_report(root, cache, "parse-panic.json", true);
     assert_eq!(
         report,
         serde_json::json!({

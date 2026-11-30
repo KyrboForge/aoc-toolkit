@@ -11,6 +11,7 @@ fn command(project: &Project, options: &RunOptions) -> Command {
     command
         .current_dir(&project.root)
         .env_remove("SESSION_ID")
+        .env_remove("AOC_TOOLKIT_RUNNER_REPORT_FILE")
         .arg("run")
         .arg("--quiet")
         .arg("--profile")

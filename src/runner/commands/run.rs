@@ -74,8 +74,11 @@ impl Command for Run {
             .collect();
 
         let report = ExecutionReport { days: results };
+        let report_file = self
+            .report_file
+            .or_else(|| std::env::var_os("AOC_TOOLKIT_RUNNER_REPORT_FILE").map(PathBuf::from));
 
-        if let Some(path) = self.report_file.as_deref() {
+        if let Some(path) = report_file.as_deref() {
             report
                 .write_progress_report(path)
                 .map_err(CommandError::WriteProgressReport)?;
