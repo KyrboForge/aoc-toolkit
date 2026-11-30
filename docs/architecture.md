@@ -3,8 +3,8 @@
 The project is a single Cargo package, `aoc-toolkit`, with library `aoc_toolkit` and global executable `aoc`. Internal Rust modules and additive Cargo features separate responsibilities. The core-only build must not require external dependencies.
 
 - `core`: Rust solver contracts, registry and execution primitives; always available.
-- `client`: optional HTTP, input cache and future authentication.
-- `runner`: local Rust solver execution; selected by solution projects.
+- `client`: optional authentication, HTTP and account-specific global input cache.
+- `runner`: local Rust solver execution; independent of the client feature.
 - `application`: use cases independent of presentation.
 - `project`: configuration and project discovery.
 - `adapters`: language-specific execution and scaffolding.
@@ -14,6 +14,24 @@ The project is a single Cargo package, `aoc-toolkit`, with library `aoc_toolkit`
 
 The global CLI discovers a project through aoc.toml and invokes its configured language adapter. The Rust adapter invokes Cargo; the local runner is compiled with the user's solutions. No dynamic Rust plugin ABI is required.
 
+## Runner execution protocol
+
+The global CLI orchestrates execution through the configured language adapter:
+
+1. Planning: invoke the local runner with the internal `run --plan` flag. The runner resolves its registry and returns JSON year/day pairs.
+2. Preparation: resolve the active session and account once, then ensure the required inputs exist in the account-specific cache. The `fetch` command uses the same acquisition logic independently of any project.
+3. Execution: invoke the local runner with the prepared account-specific `--input-dir`. The runner reads the input files, executes solvers, and reports results.
+
+The Rust adapter currently invokes Cargo twice. The second invocation can reuse compilation artifacts. The protocol is internal and may change before v0.1.0; the CLI and runner must use compatible versions. Input preparation currently fails fast if any planned input cannot be acquired.
+
+The runner does not depend on HTTP, credential storage, session management, or the `client` feature. The Rust adapter removes `SESSION_ID` from subprocess environments. This is a responsibility boundary, not a sandbox for arbitrary solver code.
+
+## Input storage
+
+Use the platform cache directory with a `kyrboforge/aoc-toolkit` suffix, or an explicit absolute `AOC_TOOLKIT_CACHE_DIR` override. Store inputs under `inputs/<account-id>/<year>/<day>.txt` and verified account associations under `sessions/<session-fingerprint>.txt`. The session fingerprint is SHA-256; raw tokens are never used as file names. Session tokens are resolved from `SESSION_ID` or the OS credential store. Cached inputs can be reused after session rotation once the new session has been associated with the same account.
+
+Writes use a temporary file in the destination directory followed by atomic replacement. There is no project-local input cache or migration fallback.
+
 ## Architectural constraints
 
 - Keep dependencies optional and gated by the features that need them.
@@ -21,8 +39,8 @@ The global CLI discovers a project through aoc.toml and invokes its configured l
 - Keep shared application and project logic language-independent. Prefer concrete adapters until a second language establishes real abstraction needs.
 - Do not use shell string interpolation to invoke project runners; pass arguments as separate values.
 - Treat project configuration and templates as potentially untrusted inputs; prevent accidental overwrites and directory traversal.
-- Keep puzzle input private, cache it, and avoid unnecessary network requests. Future network clients must identify themselves and respect service limits.
+- Keep puzzle input private, cache it, and avoid unnecessary network requests. Network clients must identify themselves and respect service limits.
 - Do not assume macOS for authentication or filesystem paths. Credentials belong in OS-backed secure storage where available (macOS Keychain, Windows Credential Manager, Linux Secret Service or equivalent). Desktop macOS, Windows and Linux are the authentication support targets. Headless servers are not a supported target; an explicit environment-variable override may be retained for development and CI. Do not silently fall back to plaintext. Never log the session cookie.
 - Generated AGENTS.md and CLAUDE.md apply to consumer projects, not the toolkit repository.
 
-The process protocol, authentication backend and TUI are not yet finalized. This document states design boundaries, not claims that planned features already exist.
+The current execution protocol and authentication backend are implemented but remain subject to hardening before v0.1.0. The TUI and additional language adapters are planned.
