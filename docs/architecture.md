@@ -32,6 +32,10 @@ Use the platform cache directory with a `kyrboforge/aoc-toolkit` suffix, or an e
 
 Session-to-account bindings are immutable for a given token fingerprint: writes acquire `sessions.lock`, check the existing mapping, and reject conflicting identities or malformed mappings instead of silently overwriting them. A rotated token may be associated with the same account. Writes use a temporary file in the destination directory followed by atomic replacement. There is no project-local input cache or migration fallback.
 
+## Session verification
+
+Session verification requests the fixed AoC settings endpoint without following redirects, requires HTTP 200 with a `text/html` response and valid UTF-8, and parses the document with `scraper`. It requires an actual logout anchor and exactly one anonymous display-name radio option with its adjacent span containing a positive numeric account ID. Unrelated display-name text and duplicate options are not accepted as identity evidence. A markup change may cause verification to fail closed. The HTML parser is gated behind the `client` feature and is not included in the runner.
+
 ## CLI presentation
 
 Commands parse arguments, coordinate use cases and determine exit status. Application services return typed results and reports, while `cli/output` renders terminal messages. Interactive input remains in the command layer. The local runner has its own output layer; a future TUI should consume application results rather than terminal strings.
