@@ -2,9 +2,11 @@ use clap::Args;
 
 use crate::application::auth::{self, AuthStatus};
 use crate::cli::error::CliError;
+use crate::cli::output::auth::MANUAL_LOGIN_HELP;
+use crate::cli::output::setup::{print_session_verified, print_setup_complete, print_welcome};
 
 #[derive(Debug, Args)]
-#[command(after_help = super::auth::MANUAL_LOGIN_HELP)]
+#[command(after_help = MANUAL_LOGIN_HELP)]
 pub struct SetupArgs {
     /// Authenticate manually without opening the browser
     #[arg(long)]
@@ -12,12 +14,11 @@ pub struct SetupArgs {
 }
 
 pub(crate) fn execute(args: &SetupArgs) -> Result<(), CliError> {
-    println!("Welcome to AOC Toolkit!");
-    println!();
+    print_welcome();
 
     match auth::status()? {
         AuthStatus::Authenticated => {
-            println!("✓ Advent of Code session verified.");
+            print_session_verified();
         }
 
         AuthStatus::Missing | AuthStatus::Expired => {
@@ -25,9 +26,7 @@ pub(crate) fn execute(args: &SetupArgs) -> Result<(), CliError> {
         }
     }
 
-    println!();
-    println!("You're ready to solve puzzles!");
-    println!("Run `aoc init` to create your first project.");
+    print_setup_complete();
 
     Ok(())
 }

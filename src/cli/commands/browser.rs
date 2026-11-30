@@ -1,9 +1,10 @@
 use clap::{Args, Subcommand};
 
-use crate::adapters::browser::{
-    RegistrationStatus, install_native_host, native_host_status, uninstall_native_host,
-};
+use crate::adapters::browser::{install_native_host, native_host_status, uninstall_native_host};
 use crate::cli::error::CliError;
+use crate::cli::output::browser::{
+    print_install_report, print_registration_status, print_uninstall_report,
+};
 
 #[derive(Debug, Args)]
 pub struct BrowserArgs {
@@ -32,30 +33,19 @@ pub(crate) fn execute(args: &BrowserArgs) -> Result<(), CliError> {
         BrowserCommand::Install { extension_id } => {
             let path = install_native_host(extension_id).map_err(CliError::BrowserRegistration)?;
 
-            println!("✓ Native messaging host registered.");
-            println!("Manifest: {}", path.display());
+            print_install_report(&path);
         }
+
         BrowserCommand::Status => {
-            match native_host_status().map_err(CliError::BrowserRegistration)? {
-                RegistrationStatus::Missing => {
-                    println!("Native messaging host is not registered.");
-                }
-                RegistrationStatus::Registered => {
-                    println!("✓ Native messaging host is registered.");
-                }
-                RegistrationStatus::Stale => {
-                    println!("✗ Native messaging registration is stale.");
-                }
-            }
+            let status = native_host_status().map_err(CliError::BrowserRegistration)?;
+
+            print_registration_status(status);
         }
+
         BrowserCommand::Uninstall => {
             let removed = uninstall_native_host().map_err(CliError::BrowserRegistration)?;
 
-            if removed {
-                println!("✓ Native messaging host unregistered.");
-            } else {
-                println!("Native messaging host is not registered.");
-            }
+            print_uninstall_report(removed);
         }
     }
 

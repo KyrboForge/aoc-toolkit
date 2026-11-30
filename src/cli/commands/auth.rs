@@ -1,7 +1,12 @@
-use crate::adapters::browser::SystemBrowser;
-use crate::application::auth::{self, AuthStatus};
-use crate::cli::error::CliError;
 use clap::{Args, Subcommand};
+
+use crate::adapters::browser::SystemBrowser;
+use crate::application::auth;
+use crate::cli::error::CliError;
+use crate::cli::output::auth::{
+    MANUAL_LOGIN_HELP, print_auth_status, print_login_instructions, print_login_success,
+    print_logout_success,
+};
 
 #[derive(Debug, Args)]
 pub struct AuthArgs {
@@ -33,30 +38,13 @@ pub(crate) fn execute(args: &AuthArgs) -> Result<(), CliError> {
         }
 
         AuthCommand::Status => {
-            match auth::status()? {
-                AuthStatus::Authenticated => {
-                    println!("✓ Authenticated with Advent of Code.");
-                }
-
-                AuthStatus::Expired => {
-                    println!("✗ Stored session is no longer valid.");
-                    println!("Run `aoc auth login`.");
-                }
-
-                AuthStatus::Missing => {
-                    println!("No stored session.");
-                    println!("Run `aoc auth login`.");
-                }
-            }
-
-            println!("SESSION_ID overrides the stored session.");
+            print_auth_status(auth::status()?);
         }
 
         AuthCommand::Logout => {
             auth::logout()?;
 
-            println!("✓ Stored session removed.");
-            println!("SESSION_ID overrides are not affected.");
+            print_logout_success();
         }
     }
 
@@ -68,27 +56,14 @@ pub(super) fn login(manual: bool) -> Result<(), CliError> {
         SystemBrowser::open_login()?;
     }
 
-    println!("{MANUAL_LOGIN_HELP}");
-    println!();
+    print_login_instructions();
 
     let token =
         rpassword::prompt_password("Advent of Code session: ").map_err(CliError::ReadSession)?;
 
     auth::login(token.trim())?;
 
-    println!("✓ Session stored securely.");
+    print_login_success();
 
     Ok(())
 }
-
-pub(super) const MANUAL_LOGIN_HELP: &str = "\
-Manual authentication:
-  1. Open https://adventofcode.com and sign in to your account.
-  2. Open your browser's developer tools.
-  3. Locate cookies for adventofcode.com
-     (Application in Chromium, Storage in Firefox).
-  4. Copy the value of your own session cookie.
-  5. Paste it into the secure terminal prompt.
-
-Never share your session token or commit it to version control.
-The token is stored in your system credential store.";

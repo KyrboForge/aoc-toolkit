@@ -28,7 +28,8 @@ pub fn run() -> ExitCode {
     let cli = Cli::parse();
 
     execute(cli.command).unwrap_or_else(|error| {
-        eprintln!("✗ {error}");
+        output::error::print_error(&error);
+
         ExitCode::FAILURE
     })
 }
