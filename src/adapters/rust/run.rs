@@ -57,8 +57,32 @@ pub(crate) fn plan(project: &Project, options: &RunOptions) -> io::Result<Output
 ///
 /// Returns an error if the runner process cannot be executed.
 pub fn run(project: &Project, options: &RunOptions, input_dir: &Path) -> io::Result<ExitStatus> {
-    command(project, options)
-        .arg("--input-dir")
-        .arg(input_dir)
-        .status()
+    run_command(project, options, input_dir).status()
+}
+
+fn run_command(project: &Project, options: &RunOptions, input_dir: &Path) -> Command {
+    let mut command = command(project, options);
+    command.arg("--input-dir").arg(input_dir);
+    command
+}
+
+pub(crate) fn run_with_report(
+    project: &Project,
+    options: &RunOptions,
+    input_dir: &Path,
+) -> io::Result<(ExitStatus, Option<Vec<u8>>)> {
+    let directory = tempfile::tempdir()?;
+    let report_path = directory.path().join("progress.json");
+
+    let status = run_command(project, options, input_dir)
+        .env("AOC_TOOLKIT_RUNNER_REPORT_FILE", &report_path)
+        .status()?;
+
+    let report = match std::fs::read(&report_path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+
+    Ok((status, report))
 }

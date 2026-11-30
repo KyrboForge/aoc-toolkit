@@ -14,9 +14,34 @@ pub struct RunOptions {
 ///
 /// # Errors
 ///
-/// Returns an error if the options are invalid
-/// or the runner process cannot be executed.
+/// Returns an error if planning, input preparation, or process execution fails.
 pub fn execute(project: &Project, options: &RunOptions) -> Result<ExitStatus, RunError> {
+    execute_inner(project, options, false).map(|execution| execution.status)
+}
+
+/// Executes a project's configured runner and requests a progress report.
+///
+/// # Errors
+///
+/// Returns an error if planning, input preparation, process execution,
+/// or report file I/O fails.
+pub fn execute_with_report(
+    project: &Project,
+    options: &RunOptions,
+) -> Result<RunExecution, RunError> {
+    execute_inner(project, options, true)
+}
+
+pub struct RunExecution {
+    pub status: ExitStatus,
+    pub progress_report: Option<Vec<u8>>,
+}
+
+fn execute_inner(
+    project: &Project,
+    options: &RunOptions,
+    request_report: bool,
+) -> Result<RunExecution, RunError> {
     options.validate()?;
 
     let output = match project.config.project.language {
@@ -24,7 +49,10 @@ pub fn execute(project: &Project, options: &RunOptions) -> Result<ExitStatus, Ru
     };
 
     if !output.status.success() {
-        return Ok(output.status);
+        return Ok(RunExecution {
+            status: output.status,
+            progress_report: None,
+        });
     }
 
     let days: Vec<(usize, usize)> =
@@ -44,13 +72,20 @@ pub fn execute(project: &Project, options: &RunOptions) -> Result<ExitStatus, Ru
         inputs.get(year, day)?;
     }
 
-    match project.config.project.language {
-        Language::Rust => Ok(adapters::rust::run(
-            project,
-            options,
-            inputs.account_root(),
-        )?),
-    }
+    let (status, progress_report) = match project.config.project.language {
+        Language::Rust if request_report => {
+            adapters::rust::run_with_report(project, options, inputs.account_root())?
+        }
+        Language::Rust => (
+            adapters::rust::run(project, options, inputs.account_root())?,
+            None,
+        ),
+    };
+
+    Ok(RunExecution {
+        status,
+        progress_report,
+    })
 }
 
 #[derive(Debug, thiserror::Error)]
