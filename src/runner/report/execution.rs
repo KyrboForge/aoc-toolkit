@@ -38,4 +38,43 @@ impl ExecutionReport {
             .map(|part| part.duration)
             .sum()
     }
+
+    pub(crate) fn write_progress_report(&self, path: &std::path::Path) -> std::io::Result<()> {
+        use std::fs::File;
+        use std::io::Write;
+
+        use serde_json::json;
+
+        let days: Vec<_> = self
+            .days
+            .iter()
+            .map(|day| {
+                let mut parts: Vec<_> = day
+                    .completed
+                    .iter()
+                    .map(|result| json!({ "part": result.part as u8, "status": "succeeded" }))
+                    .collect();
+
+                let day_error = match &day.outcome {
+                    Ok(()) => None,
+                    Err(DayError::Input(_)) => Some("input"),
+                    Err(DayError::Panic(_)) => Some("panic"),
+                    Err(DayError::PartPanic { part, .. }) => {
+                        parts.push(json!({ "part": *part as u8, "status": "panicked" }));
+                        None
+                    }
+                };
+
+                json!({
+                    "year": day.year,
+                    "day": day.day,
+                    "parts": parts,
+                    "day_error": day_error,
+                })
+            })
+            .collect();
+
+        let report = json!({ "schema_version": 1, "days": days });
+        File::create_new(path)?.write_all(report.to_string().as_bytes())
+    }
 }

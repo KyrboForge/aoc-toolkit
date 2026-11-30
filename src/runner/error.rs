@@ -19,6 +19,9 @@ pub enum CommandError {
 
     #[error("No prepared input directory provided.")]
     MissingInputDirectory,
+
+    #[error("Failed to write runner progress report: {0}")]
+    WriteProgressReport(#[source] io::Error),
 }
 
 #[derive(Debug, Error)]

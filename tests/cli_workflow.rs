@@ -151,6 +151,24 @@ fn assert_failure(output: &Output, expected: &str) {
     );
 }
 
+fn read_failed_runner_report(root: &Path, cache: &Path, report_name: &str) -> serde_json::Value {
+    let input_dir = cache.join("inputs").join(TEST_ACCOUNT_ID.to_string());
+    let report_path = cache.join(report_name);
+
+    let output = runner_command(root, cache)
+        .args(["-y", "2025", "-d", "3", "--input-dir"])
+        .arg(input_dir)
+        .arg("--report-file")
+        .arg(&report_path)
+        .output()
+        .unwrap();
+
+    assert_failure(&output, "Solver panicked");
+
+    let report = fs::read(report_path).unwrap();
+    serde_json::from_slice(&report).unwrap()
+}
+
 fn verify_runner_failure_paths(root: &Path, cache: &Path) {
     let output = aoc(root, cache, &["run", "-y", "2025", "-d", "12"]);
     assert_failure(&output, "Day 12 of 2025 is not registered");
@@ -195,6 +213,23 @@ fn verify_runner_failure_paths(root: &Path, cache: &Path) {
         assert_stdout_contains(&all_output, expected);
     }
 
+    let report = read_failed_runner_report(root, cache, "part-panic.json");
+    assert_eq!(
+        report,
+        serde_json::json!({
+            "schema_version": 1,
+            "days": [{
+                "year": 2025,
+                "day": 3,
+                "parts": [
+                    { "part": 1, "status": "succeeded" },
+                    { "part": 2, "status": "panicked" }
+                ],
+                "day_error": null
+            }]
+        }),
+    );
+
     let solver = TEST_SOLVER.replace(
         "self.input = data;",
         r#"panic!("synthetic parse failure: {data}");"#,
@@ -207,6 +242,20 @@ fn verify_runner_failure_paths(root: &Path, cache: &Path) {
         "Solver panicked: synthetic parse failure: synthetic-part-one-result",
     );
     assert_stdout_excludes(&parse_output, "synthetic-part-one-result");
+
+    let report = read_failed_runner_report(root, cache, "parse-panic.json");
+    assert_eq!(
+        report,
+        serde_json::json!({
+            "schema_version": 1,
+            "days": [{
+                "year": 2025,
+                "day": 3,
+                "parts": [],
+                "day_error": "panic"
+            }]
+        }),
+    );
 }
 
 fn runner_command(root: &Path, cache: &Path) -> Command {
