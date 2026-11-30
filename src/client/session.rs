@@ -79,11 +79,21 @@ impl SessionStore {
         token: &str,
         account_id: u64,
     ) -> Result<(), ClientError> {
+        session_cookie(token)?;
+
         if account_id == 0 {
             return Err(ClientError::AccountIdentityUnavailable);
         }
 
-        cache::store(&Self::account_path(root, token), &account_id.to_string())
+        let _guard = cache::lock(&root.join("sessions.lock"))?;
+
+        match Self::known_account(root, token)? {
+            Some(existing) if existing != account_id => Err(ClientError::AccountIdentityMismatch),
+
+            Some(_) => Ok(()),
+
+            None => cache::store(&Self::account_path(root, token), &account_id.to_string()),
+        }
     }
 
     #[cfg(feature = "cli")]
@@ -105,3 +115,6 @@ pub(super) fn get_session() -> Result<String, ClientError> {
 
     Ok(token)
 }
+
+#[cfg(test)]
+mod tests;

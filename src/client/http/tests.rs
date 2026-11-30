@@ -231,3 +231,101 @@ fn does_not_follow_input_redirects() {
 
     server.join().unwrap();
 }
+
+#[test]
+fn verifies_authenticated_session() {
+    let (url, server) = serve_once(
+        "200 OK",
+        "Content-Type: text/html\r\n",
+        br#"
+            <html>
+                <a href="/2026/auth/logout">Log Out</a>
+                <label>(anonymous user #123)</label>
+            </html>
+        "#,
+    );
+
+    let client = AocHttpClient::for_test(&url).unwrap();
+
+    assert_eq!(client.verify_session("test-session").unwrap(), 123,);
+
+    let request = server.join().unwrap();
+
+    assert_eq!(request.lines().next(), Some("GET /settings HTTP/1.1"),);
+}
+
+#[test]
+fn rejects_expired_session_redirect() {
+    let (url, server) = serve_once("302 Found", "Location: /auth/login\r\n", b"");
+
+    let client = AocHttpClient::for_test(&url).unwrap();
+
+    assert!(matches!(
+        client.verify_session("test-session"),
+        Err(ClientError::Unauthorized)
+    ));
+
+    server.join().unwrap();
+}
+
+#[test]
+fn reports_session_verification_rate_limit() {
+    let (url, server) = serve_once(
+        "429 Too Many Requests",
+        "Content-Type: text/plain\r\n",
+        b"rate-limited",
+    );
+
+    let client = AocHttpClient::for_test(&url).unwrap();
+
+    assert!(matches!(
+        client.verify_session("test-session"),
+        Err(ClientError::RateLimited)
+    ));
+
+    server.join().unwrap();
+}
+
+#[test]
+fn rejects_unauthenticated_settings_page() {
+    let (url, server) = serve_once(
+        "200 OK",
+        "Content-Type: text/html\r\n",
+        br#"
+            <html>
+                <a href="/auth/login">Log In</a>
+            </html>
+        "#,
+    );
+
+    let client = AocHttpClient::for_test(&url).unwrap();
+
+    assert!(matches!(
+        client.verify_session("test-session"),
+        Err(ClientError::InvalidResponse)
+    ));
+
+    server.join().unwrap();
+}
+
+#[test]
+fn rejects_settings_without_account_identity() {
+    let (url, server) = serve_once(
+        "200 OK",
+        "Content-Type: text/html\r\n",
+        br#"
+            <html>
+                <a href="/auth/logout">Log Out</a>
+            </html>
+        "#,
+    );
+
+    let client = AocHttpClient::for_test(&url).unwrap();
+
+    assert!(matches!(
+        client.verify_session("test-session"),
+        Err(ClientError::AccountIdentityUnavailable)
+    ));
+
+    server.join().unwrap();
+}

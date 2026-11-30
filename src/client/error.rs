@@ -50,4 +50,7 @@ pub enum ClientError {
 
     #[error("AOC_TOOLKIT_CACHE_DIR must be an absolute path")]
     InvalidCacheDirectory,
+
+    #[error("The verified account does not match the stored session identity")]
+    AccountIdentityMismatch,
 }
