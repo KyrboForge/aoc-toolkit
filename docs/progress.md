@@ -8,7 +8,7 @@ Track registered solvers and the latest execution outcome of each part for a pro
 
 The shared calendar used by `aoc fetch` classifies days as unlocked, locked, or outside the edition. The progress view will use that same classification.
 
-The core solver execution path emits each completed part as it finishes. The Rust runner retains and displays completed parts when a later part panics. The affected day is still reported as failed. The runner identifies the active part when it panics and reports panics outside part execution at the day level.
+The core solver execution path emits each completed part as it finishes. The Rust runner retains and displays completed parts when a later part panics. The affected day is still reported as failed. The runner identifies the active part when it panics and reports panics outside part execution at the day level. Generated-project integration tests cover a panic in part two and a panic during input parsing.
 
 The Rust runner will report per-part outcomes across the subprocess boundary. Progress records will contain no puzzle answers, puzzle inputs, or session tokens.
 
