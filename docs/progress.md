@@ -1,0 +1,17 @@
+# Progress tracking and README export
+
+This document describes the proposed scope for 0.1.0-alpha.4.
+
+## Local progress
+
+Track registered solvers and the latest execution outcome of each part for a project and language. A successful solver run records local execution only. Use the shared Advent of Code calendar for edition lengths and unlock dates.
+
+The Rust runner will report per-part outcomes across the subprocess boundary. Progress records will contain no puzzle answers, puzzle inputs, or session tokens.
+
+## Verified stars
+
+An explicit sync will load the signed-in user's star progress. Store the last successful snapshot and its sync time per verified account and edition. Reads will use the stored snapshot when offline.
+
+## README export
+
+The proposed Markdown export will use the same progress model as the CLI. File updates will be opt-in and scoped to a managed section. Preview will allow inspecting the generated Markdown before writing any changes.
