@@ -30,7 +30,7 @@ The runner does not depend on HTTP, credential storage, session management, or t
 
 Use the platform cache directory with a `kyrboforge/aoc-toolkit` suffix, or an explicit absolute `AOC_TOOLKIT_CACHE_DIR` override. Store inputs under `inputs/<account-id>/<year>/<day>.txt` and verified account associations under `sessions/<session-fingerprint>.txt`. The session fingerprint is SHA-256; raw tokens are never used as file names. Session tokens are resolved from `SESSION_ID` or the OS credential store. Cached inputs can be reused after session rotation once the new session has been associated with the same account.
 
-Writes use a temporary file in the destination directory followed by atomic replacement. There is no project-local input cache or migration fallback.
+Session-to-account bindings are immutable for a given token fingerprint: writes acquire `sessions.lock`, check the existing mapping, and reject conflicting identities or malformed mappings instead of silently overwriting them. A rotated token may be associated with the same account. Writes use a temporary file in the destination directory followed by atomic replacement. There is no project-local input cache or migration fallback.
 
 ## CLI presentation
 
