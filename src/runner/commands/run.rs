@@ -6,6 +6,7 @@ use crate::runner::error::{CommandError, DayError};
 use crate::runner::report::execution::{DayReport, ExecutionReport};
 use clap::Args;
 use clap::error::ErrorKind;
+use std::cell::Cell;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -147,10 +148,18 @@ impl Run {
         }
 
         let previous_hook = std::panic::take_hook();
-
         std::panic::set_hook(Box::new(|_| {}));
+        let active_part = Cell::new(None);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            day.run_parts(input, part, |result| completed.push(result));
+            day.run_parts(
+                input,
+                part,
+                |part| active_part.set(Some(part)),
+                |result| {
+                    active_part.set(None);
+                    completed.push(result);
+                },
+            );
         }));
         std::panic::set_hook(previous_hook);
 
@@ -162,7 +171,10 @@ impl Run {
             } else {
                 "Unknown panic payload".to_owned()
             };
-            DayError::Panic(message)
+            match active_part.get() {
+                Some(part) => DayError::PartPanic { part, message },
+                None => DayError::Panic(message),
+            }
         })
     }
 }

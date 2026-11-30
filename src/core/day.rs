@@ -31,7 +31,7 @@ impl RegisteredDay {
     #[must_use]
     pub fn run(&self, input: String, part: Option<Part>) -> Vec<PartResult> {
         let mut results = Vec::with_capacity(if part.is_some() { 1 } else { 2 });
-        self.run_parts(input, part, |result| results.push(result));
+        self.run_parts(input, part, |_| {}, |result| results.push(result));
         results
     }
 
@@ -39,6 +39,7 @@ impl RegisteredDay {
         &self,
         input: String,
         part: Option<Part>,
+        mut on_start: impl FnMut(Part),
         mut on_result: impl FnMut(PartResult),
     ) {
         let mut solver = (self.solver_factory)();
@@ -48,6 +49,7 @@ impl RegisteredDay {
         let selected = part.as_ref().map_or(parts.as_slice(), std::slice::from_ref);
 
         for &part in selected {
+            on_start(part);
             on_result(timed(part, || part.execute(solver.as_ref())));
         }
     }
@@ -78,12 +80,19 @@ mod tests {
     fn emits_first_part_before_second_part_panics() {
         let day = RegisteredDay::new::<PanickingSolver>(2025, 1);
         let mut completed = Vec::new();
+        let mut started = Vec::new();
 
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            day.run_parts(String::new(), None, |result| completed.push(result.part));
+            day.run_parts(
+                String::new(),
+                None,
+                |part| started.push(part),
+                |result| completed.push(result.part),
+            );
         }));
 
         assert!(outcome.is_err());
         assert_eq!(completed, vec![Part::One]);
+        assert_eq!(started, vec![Part::One, Part::Two]);
     }
 }

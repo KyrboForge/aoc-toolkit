@@ -1,5 +1,6 @@
 use std::io;
 
+use crate::core::Part;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -27,4 +28,7 @@ pub enum DayError {
 
     #[error("Solver panicked: {0}")]
     Panic(String),
+
+    #[error("Solver panicked in part {part}: {message}")]
+    PartPanic { part: Part, message: String },
 }
