@@ -32,6 +32,12 @@ Use the platform cache directory with a `kyrboforge/aoc-toolkit` suffix, or an e
 
 Writes use a temporary file in the destination directory followed by atomic replacement. There is no project-local input cache or migration fallback.
 
+## CLI presentation
+
+Commands parse arguments, coordinate use cases and determine exit status. Application services return typed results and reports, while `cli/output` renders terminal messages. Interactive input remains in the command layer. The local runner has its own output layer; a future TUI should consume application results rather than terminal strings.
+
+The fetch use case resolves the requested unlocked puzzles through the edition calendar before accessing credentials. Bulk acquisition is sequential, stops on the first error and shares the same cache and download path as run. The current two-second download interval is scoped to an InputStore instance; cross-process coordination is not yet implemented.
+
 ## Architectural constraints
 
 - Keep dependencies optional and gated by the features that need them.
