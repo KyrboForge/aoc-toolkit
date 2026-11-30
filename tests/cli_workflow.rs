@@ -164,15 +164,20 @@ fn verify_runner_failure_paths(root: &Path, cache: &Path) {
 
     assert_success(&aoc(root, cache, &["new", "-y", "2025", "-d", "3"]));
 
-    cache_input(cache, 2025, 3, "synthetic-unimplemented-input");
+    let solver = TEST_SOLVER.replace(
+        r#""test-part-two".to_owned()"#,
+        r#"panic!("synthetic second-part failure")"#,
+    );
+    fs::write(root.join("src/2025/day3.rs"), solver).unwrap();
+    cache_input(cache, 2025, 3, "synthetic-part-one-result");
 
     let output = aoc(root, cache, &["run", "-y", "2025", "-d", "3"]);
-
-    assert_failure(&output, "Solver panicked");
+    assert_failure(&output, "synthetic second-part failure");
+    assert_stdout_contains(&output, "synthetic-part-one-result");
 
     let output = aoc(root, cache, &["run", "--all"]);
-
-    assert_failure(&output, "Solver panicked");
+    assert_failure(&output, "synthetic second-part failure");
+    assert_stdout_contains(&output, "synthetic-part-one-result");
 
     for input in [
         "synthetic-2024-01",

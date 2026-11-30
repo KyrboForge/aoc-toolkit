@@ -8,13 +8,12 @@ pub fn print_report(report: &ExecutionReport) {
     if report.days.len() == 1 {
         let day = &report.days[0];
 
-        match &day.outcome {
-            Ok(results) => {
-                print_day(day.year, day.day, results);
-            }
-            Err(error) => {
-                print_day_error(day.year, day.day, error);
-            }
+        if !day.completed.is_empty() {
+            print_day(day.year, day.day, &day.completed);
+        }
+
+        if let Err(error) = &day.outcome {
+            print_day_error(day.year, day.day, error);
         }
 
         return;
@@ -50,19 +49,15 @@ fn print_multiple_days(report: &ExecutionReport) {
     println!("{SEPARATOR}");
 
     for day in &report.days {
-        match &day.outcome {
-            Ok(results) => {
-                for result in results {
-                    println!(
-                        "  {:<6} {:02}    {:<5} {:<24} {:>12.3?}",
-                        day.year, day.day, result.part, result.answer, result.duration,
-                    );
-                }
-            }
+        for result in &day.completed {
+            println!(
+                "  {:<6} {:02}    {:<5} {:<24} {:>12.3?}",
+                day.year, day.day, result.part, result.answer, result.duration,
+            );
+        }
 
-            Err(error) => {
-                print_day_error(day.year, day.day, error);
-            }
+        if let Err(error) = &day.outcome {
+            print_day_error(day.year, day.day, error);
         }
     }
 

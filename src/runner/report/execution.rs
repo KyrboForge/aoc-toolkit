@@ -6,7 +6,8 @@ use crate::runner::error::DayError;
 pub struct DayReport {
     pub year: usize,
     pub day: usize,
-    pub outcome: Result<Vec<PartResult>, DayError>,
+    pub completed: Vec<PartResult>,
+    pub outcome: Result<(), DayError>,
 }
 
 pub struct ExecutionReport {
@@ -33,8 +34,7 @@ impl ExecutionReport {
     pub fn total_duration(&self) -> Duration {
         self.days
             .iter()
-            .filter_map(|day| day.outcome.as_ref().ok())
-            .flatten()
+            .flat_map(|day| day.completed.iter())
             .map(|part| part.duration)
             .sum()
     }

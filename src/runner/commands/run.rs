@@ -56,10 +56,16 @@ impl Command for Run {
 
         let results = days
             .into_iter()
-            .map(|day| DayReport {
-                year: day.year,
-                day: day.day,
-                outcome: Self::execute_day(input_dir, day, part),
+            .map(|day| {
+                let mut completed = Vec::new();
+                let outcome = Self::execute_day(input_dir, day, part, &mut completed);
+
+                DayReport {
+                    year: day.year,
+                    day: day.day,
+                    completed,
+                    outcome,
+                }
             })
             .collect();
 
@@ -125,7 +131,8 @@ impl Run {
         input_dir: &Path,
         day: &RegisteredDay,
         part: Option<Part>,
-    ) -> Result<Vec<PartResult>, DayError> {
+        completed: &mut Vec<PartResult>,
+    ) -> Result<(), DayError> {
         let path = input_dir
             .join(day.year.to_string())
             .join(format!("{}.txt", day.day));
@@ -142,8 +149,9 @@ impl Run {
         let previous_hook = std::panic::take_hook();
 
         std::panic::set_hook(Box::new(|_| {}));
-        let result = std::panic::catch_unwind(|| day.run(input, part));
-
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            day.run_parts(input, part, |result| completed.push(result));
+        }));
         std::panic::set_hook(previous_hook);
 
         result.map_err(|payload| {
