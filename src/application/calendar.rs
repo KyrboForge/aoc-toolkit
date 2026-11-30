@@ -1,5 +1,12 @@
 use chrono::{Datelike, FixedOffset, Utc};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DayAvailability {
+    OutsideEdition,
+    Locked,
+    Unlocked,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CalendarDate {
     pub year: usize,
@@ -25,7 +32,7 @@ impl CalendarDate {
             return 0;
         }
 
-        let total = edition_days(year);
+        let total = CalendarDate::edition_days(year);
 
         if year < self.year {
             return total;
@@ -37,12 +44,61 @@ impl CalendarDate {
 
         self.day.min(total)
     }
+
+    pub(crate) fn day_availability(&self, year: usize, day: usize) -> DayAvailability {
+        if !(1..=CalendarDate::edition_days(year)).contains(&day) {
+            return DayAvailability::OutsideEdition;
+        }
+
+        if day > self.unlocked_days(year) {
+            return DayAvailability::Locked;
+        }
+
+        DayAvailability::Unlocked
+    }
+
+    fn edition_days(year: usize) -> usize {
+        match year {
+            2015..=2024 => 25,
+            2025.. => 12,
+            _ => 0,
+        }
+    }
 }
 
-pub(crate) const fn edition_days(year: usize) -> usize {
-    match year {
-        2015..=2024 => 25,
-        2025.. => 12,
-        _ => 0,
+#[cfg(test)]
+mod tests {
+    use super::{CalendarDate, DayAvailability};
+
+    #[test]
+    fn classifies_days_by_edition_length_and_unlock_date() {
+        use DayAvailability::{Locked, OutsideEdition, Unlocked};
+
+        let december = CalendarDate {
+            year: 2026,
+            month: 12,
+            day: 3,
+        };
+        let november = CalendarDate {
+            year: 2026,
+            month: 11,
+            day: 30,
+        };
+
+        for (date, year, day, expected) in [
+            (december, 2014, 1, OutsideEdition),
+            (december, 2024, 25, Unlocked),
+            (december, 2024, 26, OutsideEdition),
+            (december, 2025, 12, Unlocked),
+            (december, 2025, 13, OutsideEdition),
+            (december, 2026, 0, OutsideEdition),
+            (december, 2026, 3, Unlocked),
+            (december, 2026, 4, Locked),
+            (december, 2026, 13, OutsideEdition),
+            (december, 2027, 1, Locked),
+            (november, 2026, 1, Locked),
+        ] {
+            assert_eq!(date.day_availability(year, day), expected, "{year}/{day}");
+        }
     }
 }

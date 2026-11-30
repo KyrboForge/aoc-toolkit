@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use super::calendar::{CalendarDate, edition_days};
+use super::calendar::{CalendarDate, DayAvailability};
 use crate::{ClientError, InputSource, InputStore};
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -50,13 +50,17 @@ impl FetchOptions {
             return Err(FetchError::InvalidYear(year));
         }
 
-        if let Some(day) = self.day
-            && !(1..=edition_days(year)).contains(&day)
-        {
-            return Err(FetchError::InvalidDay(day));
-        }
-
         let unlocked = today.unlocked_days(year);
+
+        if let Some(day) = self.day {
+            match today.day_availability(year, day) {
+                DayAvailability::OutsideEdition => return Err(FetchError::InvalidDay(day)),
+                DayAvailability::Locked if unlocked > 0 => {
+                    return Err(FetchError::PuzzleLocked { year, day });
+                }
+                DayAvailability::Locked | DayAvailability::Unlocked => {}
+            }
+        }
 
         if unlocked == 0 {
             return Err(FetchError::NoUnlockedPuzzles(year));
@@ -66,13 +70,7 @@ impl FetchOptions {
             return Ok((1..=unlocked).map(|day| (year, day)).collect());
         }
 
-        let day = self.day.unwrap_or(unlocked);
-
-        if day > unlocked {
-            return Err(FetchError::PuzzleLocked { year, day });
-        }
-
-        Ok(vec![(year, day)])
+        Ok(vec![(year, self.day.unwrap_or(unlocked))])
     }
 }
 
