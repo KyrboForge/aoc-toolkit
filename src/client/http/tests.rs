@@ -329,3 +329,49 @@ fn rejects_settings_without_account_identity() {
 
     server.join().unwrap();
 }
+
+#[test]
+fn rejects_settings_with_invalid_content_type() {
+    for headers in [
+        "",
+        "Content-Type: text/plain\r\n",
+        "Content-Type: application/json\r\n",
+    ] {
+        let (url, server) = serve_once(
+            "200 OK",
+            headers,
+            br#"
+                <a href="/auth/logout">Log Out</a>
+                <label>(anonymous user #123)</label>
+            "#,
+        );
+
+        let client =
+            AocHttpClient::for_test(&url).unwrap();
+
+        assert!(matches!(
+            client.verify_session("test-session"),
+            Err(ClientError::InvalidResponse)
+        ));
+
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn rejects_settings_with_invalid_utf8() {
+    let (url, server) = serve_once(
+        "200 OK",
+        "Content-Type: text/html\r\n",
+        &[0xff],
+    );
+
+    let client = AocHttpClient::for_test(&url).unwrap();
+
+    assert!(matches!(
+        client.verify_session("test-session"),
+        Err(ClientError::InvalidResponse)
+    ));
+
+    server.join().unwrap();
+}

@@ -78,7 +78,10 @@ impl AocHttpClient {
         Ok(input)
     }
 
-    pub(crate) fn verify_session(&self, session: &str) -> Result<u64, ClientError> {
+    pub(crate) fn verify_session(
+        &self,
+        session: &str,
+    ) -> Result<u64, ClientError> {
         let cookie = session_cookie(session)?;
 
         let response = self
@@ -95,13 +98,41 @@ impl AocHttpClient {
 
         validate_status(status)?;
 
-        let body = response.text()?;
+        let content_type = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok());
 
-        if !has_logout_link(&body) {
+        validate_mime_type(content_type, "text/html")?;
+
+        let bytes = response.bytes()?;
+
+        let body = std::str::from_utf8(&bytes)
+            .map_err(|_| ClientError::InvalidResponse)?;
+
+        if !has_logout_link(body) {
             return Err(ClientError::InvalidResponse);
         }
 
-        parse_account_id(&body).ok_or(ClientError::AccountIdentityUnavailable)
+        parse_account_id(body)
+            .ok_or(ClientError::AccountIdentityUnavailable)
+    }
+}
+
+fn validate_mime_type(
+    content_type: Option<&str>,
+    expected: &str,
+) -> Result<(), ClientError> {
+    let mime = content_type
+        .and_then(|value| value.split(';').next())
+        .map(str::trim);
+
+    if mime.is_some_and(|value| {
+        value.eq_ignore_ascii_case(expected)
+    }) {
+        Ok(())
+    } else {
+        Err(ClientError::InvalidResponse)
     }
 }
 
@@ -188,16 +219,10 @@ fn validate_status(status: StatusCode) -> Result<(), ClientError> {
     }
 }
 
-fn validate_content_type(content_type: Option<&str>) -> Result<(), ClientError> {
-    let mime = content_type
-        .and_then(|value| value.split(';').next())
-        .map(str::trim);
-
-    if mime.is_some_and(|value| value.eq_ignore_ascii_case("text/plain")) {
-        Ok(())
-    } else {
-        Err(ClientError::InvalidResponse)
-    }
+fn validate_content_type(
+    content_type: Option<&str>,
+) -> Result<(), ClientError> {
+    validate_mime_type(content_type, "text/plain")
 }
 
 #[cfg(test)]
