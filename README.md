@@ -124,7 +124,7 @@ Input files are stored under `inputs/<account-id>/<year>/<day>.txt`. The toolkit
 
 The global CLI manages authentication and prepares inputs before launching the local runner. The runner receives the account-specific input directory, not the session token, and does not depend on the HTTP client or credential store. Known session associations and cached inputs can be used without a network request. An active configured session is still needed to select the account.
 
-For input retrieval, `SESSION_ID` overrides the stored session. An absolute `AOC_TOOLKIT_CACHE_DIR` can override the toolkit cache root for development and testing.
+All session-consuming commands (`run`, `fetch`, `auth status`, and `setup`) resolve the same effective session: environment `SESSION_ID`, then `SESSION_ID` in the nearest `.env`, then the system credential store. Invalid overrides fail closed rather than falling back to another account. The status command identifies the session source without displaying the token. Login and logout manage the credential store only; overrides remain active until removed or changed. An absolute `AOC_TOOLKIT_CACHE_DIR` can override the toolkit cache root for development and testing.
 
 Fetch inputs without a project:
 
