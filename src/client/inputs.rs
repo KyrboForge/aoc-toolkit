@@ -1,12 +1,9 @@
 use super::error::ClientError;
 use super::http::AocHttpClient;
 use super::{cache, session};
+use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
-use std::{fs, thread};
-
-const DOWNLOAD_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputSource {
@@ -47,7 +44,7 @@ impl InputStore {
             } else {
                 let http = AocHttpClient::new()?;
 
-                let account_id = http.verify_session(&token)?;
+                let account_id = http.verify_session_at(&root, &token)?;
 
                 session::SessionStore::remember_account_at(&root, &token, account_id)?;
 
@@ -101,19 +98,13 @@ impl InputStore {
             return Ok((cached, InputSource::Cached));
         }
 
-        let started = Instant::now();
+        cache::with_request_cooldown(|| {
+            let input = self.download(year, day)?;
 
-        let result = self.download(year, day).and_then(|input| {
             cache::store(&path, &input)?;
 
             Ok((input, InputSource::Downloaded))
-        });
-
-        // Keep the lock until the minimum download interval
-        // has elapsed, including failed requests.
-        thread::sleep(DOWNLOAD_INTERVAL.saturating_sub(started.elapsed()));
-
-        result
+        })
     }
 
     /// Returns the platform-specific global input cache directory.

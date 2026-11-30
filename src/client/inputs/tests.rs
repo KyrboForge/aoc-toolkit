@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::client::test_support::serve_once;
+use std::thread;
 use tempfile::tempdir;
 
 #[test]

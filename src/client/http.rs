@@ -1,5 +1,8 @@
+use std::path::Path;
 use std::time::Duration;
 
+use super::error::ClientError;
+use crate::client::cache;
 use reqwest::{
     StatusCode,
     blocking::{Client, ClientBuilder},
@@ -7,8 +10,6 @@ use reqwest::{
     redirect::Policy,
 };
 use scraper::{Html, Selector};
-
-use super::error::ClientError;
 
 const BASE_URL: &str = "https://adventofcode.com";
 
@@ -79,7 +80,7 @@ impl AocHttpClient {
         Ok(input)
     }
 
-    pub(crate) fn verify_session(&self, session: &str) -> Result<u64, ClientError> {
+    fn verify_session_response(&self, session: &str) -> Result<u64, ClientError> {
         let cookie = session_cookie(session)?;
 
         let response = self
@@ -114,6 +115,16 @@ impl AocHttpClient {
         }
 
         parse_account_id(&document).ok_or(ClientError::AccountIdentityUnavailable)
+    }
+    pub(crate) fn verify_session_at(&self, root: &Path, session: &str) -> Result<u64, ClientError> {
+        let _guard = cache::lock(&root.join("download.lock"))?;
+
+        cache::with_request_cooldown(|| self.verify_session_response(session))
+    }
+
+    #[cfg(feature = "cli")]
+    pub(crate) fn verify_session(&self, session: &str) -> Result<u64, ClientError> {
+        self.verify_session_at(&cache::root()?, session)
     }
 }
 

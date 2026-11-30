@@ -332,7 +332,10 @@ fn verifies_authenticated_session() {
 
     let client = AocHttpClient::for_test(&url).unwrap();
 
-    assert_eq!(client.verify_session("test-session").unwrap(), 123_456,);
+    assert_eq!(
+        client.verify_session_response("test-session").unwrap(),
+        123_456,
+    );
 
     let request = server.join().unwrap();
 
@@ -346,7 +349,7 @@ fn rejects_expired_session_redirect() {
     let client = AocHttpClient::for_test(&url).unwrap();
 
     assert!(matches!(
-        client.verify_session("test-session"),
+        client.verify_session_response("test-session"),
         Err(ClientError::Unauthorized)
     ));
 
@@ -364,7 +367,7 @@ fn reports_session_verification_rate_limit() {
     let client = AocHttpClient::for_test(&url).unwrap();
 
     assert!(matches!(
-        client.verify_session("test-session"),
+        client.verify_session_response("test-session"),
         Err(ClientError::RateLimited)
     ));
 
@@ -386,7 +389,7 @@ fn rejects_unauthenticated_settings_page() {
     let client = AocHttpClient::for_test(&url).unwrap();
 
     assert!(matches!(
-        client.verify_session("test-session"),
+        client.verify_session_response("test-session"),
         Err(ClientError::InvalidResponse)
     ));
 
@@ -408,7 +411,7 @@ fn rejects_settings_without_account_identity() {
     let client = AocHttpClient::for_test(&url).unwrap();
 
     assert!(matches!(
-        client.verify_session("test-session"),
+        client.verify_session_response("test-session"),
         Err(ClientError::AccountIdentityUnavailable)
     ));
 
@@ -434,7 +437,7 @@ fn rejects_settings_with_invalid_content_type() {
         let client = AocHttpClient::for_test(&url).unwrap();
 
         assert!(matches!(
-            client.verify_session("test-session"),
+            client.verify_session_response("test-session"),
             Err(ClientError::InvalidResponse)
         ));
 
@@ -449,9 +452,42 @@ fn rejects_settings_with_invalid_utf8() {
     let client = AocHttpClient::for_test(&url).unwrap();
 
     assert!(matches!(
-        client.verify_session("test-session"),
+        client.verify_session_response("test-session"),
         Err(ClientError::InvalidResponse)
     ));
+
+    server.join().unwrap();
+}
+
+#[test]
+fn session_verification_uses_shared_request_lock() {
+    let directory = tempfile::tempdir().unwrap();
+
+    let (url, server) = serve_once(
+        "200 OK",
+        "Content-Type: text/html\r\n",
+        br#"
+            <a href="/auth/logout">Log Out</a>
+
+            <label>
+                <input type="radio"
+                       name="display_name"
+                       value="anonymous">
+                <span>(anonymous user #123456)</span>
+            </label>
+        "#,
+    );
+
+    let client = AocHttpClient::for_test(&url).unwrap();
+
+    assert_eq!(
+        client
+            .verify_session_at(directory.path(), "test-session",)
+            .unwrap(),
+        123_456,
+    );
+
+    assert!(directory.path().join("download.lock").is_file());
 
     server.join().unwrap();
 }
