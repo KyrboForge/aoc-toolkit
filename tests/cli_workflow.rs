@@ -208,6 +208,7 @@ fn verify_runner_failure_paths(root: &Path, cache: &Path) {
         "Solver panicked in part 2: synthetic second-part failure",
     );
     assert_stdout_contains(&output, "synthetic-part-one-result");
+    verify_saved_partial_progress(root);
 
     let all_output = aoc(root, cache, &["run", "--all"]);
     assert_failure(
@@ -270,6 +271,25 @@ fn verify_runner_failure_paths(root: &Path, cache: &Path) {
             }]
         }),
     );
+}
+
+fn verify_saved_partial_progress(root: &Path) {
+    use aoc_toolkit::application::progress::LocalProgress;
+    use aoc_toolkit::application::run::PartStatus;
+
+    let path = root.join(".aoc-toolkit/progress/rust.json");
+    let bytes = fs::read(path).unwrap();
+    let progress = LocalProgress::from_json(&bytes).unwrap();
+
+    assert_eq!(
+        progress.part_status(2025, 3, 1),
+        Some(PartStatus::Succeeded),
+    );
+    assert_eq!(progress.part_status(2025, 3, 2), Some(PartStatus::Panicked),);
+
+    let contents = String::from_utf8(bytes).unwrap();
+    assert!(!contents.contains("synthetic-part-one-result"));
+    assert!(!contents.contains("synthetic second-part failure"));
 }
 
 fn runner_command(root: &Path, cache: &Path) -> Command {

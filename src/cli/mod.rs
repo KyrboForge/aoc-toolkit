@@ -9,6 +9,7 @@ use std::process::{ExitCode, ExitStatus};
 
 use clap::{CommandFactory, Parser, error::ErrorKind};
 
+use crate::application::progress::LocalProgressStore;
 use crate::application::run::{self, RunOptions};
 use crate::project::Project;
 
@@ -52,12 +53,18 @@ fn execute(command: Commands) -> Result<ExitCode, CliError> {
             }
 
             let cwd = env::current_dir().map_err(CliError::CurrentDirectory)?;
-
             let project = Project::discover(&cwd)?;
+            let execution = run::execute_with_report(&project, &options)?;
 
-            let status = run::execute(&project, &options)?;
+            if let Some(report) = &execution.progress_report {
+                let store = LocalProgressStore::new(&project.root, project.config.project.language);
 
-            Ok(process_exit_code(status))
+                if let Err(error) = store.record(report) {
+                    output::error::print_progress_warning(&error);
+                }
+            }
+
+            Ok(process_exit_code(execution.status))
         }
         Commands::New(args) => {
             commands::new::execute(&args)?;
