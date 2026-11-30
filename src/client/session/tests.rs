@@ -3,6 +3,20 @@ use super::*;
 use tempfile::tempdir;
 
 #[test]
+fn preserves_legacy_account_fingerprint() {
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    let path = root
+        .join("sessions")
+        .join("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad.txt");
+
+    cache::store(&path, "123").unwrap();
+
+    assert_eq!(SessionStore::account_path(root, "abc"), path);
+    assert_eq!(SessionStore::known_account(root, "abc").unwrap(), Some(123),);
+}
+
+#[test]
 fn accepts_existing_account_binding() {
     let directory = tempdir().unwrap();
     let root = directory.path();
