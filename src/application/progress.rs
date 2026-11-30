@@ -1,6 +1,9 @@
+mod edition;
 mod registry;
 mod store;
 
+pub use super::calendar::DayAvailability;
+pub use edition::{ProgressDay, SolverRegistration, edition_progress};
 pub use registry::{RegistryError, registered_days};
 pub use store::{LocalProgressStore, LocalProgressStoreError};
 

@@ -1,7 +1,7 @@
 use chrono::{Datelike, FixedOffset, Utc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DayAvailability {
+pub enum DayAvailability {
     OutsideEdition,
     Locked,
     Unlocked,
@@ -57,7 +57,7 @@ impl CalendarDate {
         DayAvailability::Unlocked
     }
 
-    fn edition_days(year: usize) -> usize {
+    pub(crate) fn edition_days(year: usize) -> usize {
         match year {
             2015..=2024 => 25,
             2025.. => 12,
