@@ -4,7 +4,8 @@ This document describes the proposed scope for 0.1.0-alpha.4.
 
 ## Local progress
 
-Track registered solvers and the latest execution outcome of each part for a project and language. A successful solver run records local execution only. Use the shared Advent of Code calendar for edition lengths and unlock dates.
+Track registered solvers and the latest execution outcome of each part for a project and language. A successful solver run records local execution only. 
+The shared calendar used by `aoc fetch` classifies days as unlocked, locked, or outside the edition. The progress view will use that same classification.
 
 The Rust runner will report per-part outcomes across the subprocess boundary. Progress records will contain no puzzle answers, puzzle inputs, or session tokens.
 
