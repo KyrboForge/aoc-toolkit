@@ -57,7 +57,7 @@ The current execution protocol and authentication backend are implemented but re
 
 ## Integration qualification
 
-Generated Rust project integration tests exercise initialization, solver registration, explicit and default execution, individual parts, per-year and multi-year execution, nested project discovery, the internal JSON planning protocol, and cached single/bulk fetches. Tests use synthetic inputs, a temporary cache and a local toolkit dependency with Cargo offline mode. They do not require live credentials or real AoC inputs. A rejecting proxy is used for HTTP requests in these tests; this is not an operating-system network sandbox.
+Generated Rust project integration tests exercise initialization, solver registration, explicit and default execution, individual parts, per-year and multi-year execution, nested project discovery, the internal JSON planning protocol, and cached single/bulk fetches. Failure-path coverage includes unregistered days and years, solver panics and mixed-success executions, missing prepared input directories and files, invalid selectors, session override precedence, dotenv resolution, and rejection of invalid overrides without exposing tokens. Tests use synthetic inputs, a temporary cache and a local toolkit dependency with Cargo offline mode. They do not require live credentials or real AoC inputs. A rejecting proxy is used for HTTP requests in these tests; this is not an operating-system network sandbox.
 
 ## Planned progress export (P3)
 
