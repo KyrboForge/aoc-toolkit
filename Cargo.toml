@@ -56,7 +56,7 @@ cli = [
 reqwest = { version = "0.13", features = ["blocking"], optional = true }
 dotenvy = { version = "0.15", optional = true }
 clap = { version = "4", features = ["derive"], optional = true }
-dirs = { version = "6", optional = true }
+dirs = { version = "7", optional = true }
 thiserror = { version = "2", optional = true }
 serde = { version = "1.0.229", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
