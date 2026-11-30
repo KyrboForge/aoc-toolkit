@@ -41,7 +41,7 @@ impl Day for Solver {
 fn aoc(root: &Path, cache: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_aoc"))
         .current_dir(root)
-        .env("CARGO_TARGET_DIR", root.join("target"))
+        .env("CARGO_TARGET_DIR", cache.join("test-target"))
         .env("CARGO_NET_OFFLINE", "true")
         .env("SESSION_ID", TEST_SESSION)
         .env("AOC_TOOLKIT_CACHE_DIR", cache)
@@ -104,15 +104,35 @@ fn prepare_cache(cache: &Path) {
         TEST_ACCOUNT_ID.to_string(),
     )
     .unwrap();
+}
 
-    let inputs = cache
+fn cache_input(cache: &Path, year: usize, day: usize, input: &str) {
+    let path = cache
         .join("inputs")
         .join(TEST_ACCOUNT_ID.to_string())
-        .join("2026");
+        .join(year.to_string());
 
-    fs::create_dir_all(&inputs).unwrap();
+    fs::create_dir_all(&path).unwrap();
 
-    fs::write(inputs.join("1.txt"), "test-input").unwrap();
+    fs::write(path.join(format!("{day}.txt")), input).unwrap();
+}
+
+fn assert_stdout_contains(output: &Output, expected: &str) {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    assert!(
+        stdout.contains(expected),
+        "Expected {expected:?} in stdout:\n{stdout}",
+    );
+}
+
+fn assert_stdout_excludes(output: &Output, unexpected: &str) {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    assert!(
+        !stdout.contains(unexpected),
+        "Unexpected {unexpected:?} in stdout:\n{stdout}",
+    );
 }
 
 #[test]
@@ -130,32 +150,117 @@ fn initializes_registers_and_runs_solver() {
 
     use_local_toolkit(&root);
 
-    assert_success(&aoc(&root, &cache, &["new", "-y", "2026", "-d", "1"]));
+    for (year, day, input) in [
+        (2024, 1, "synthetic-2024-01"),
+        (2025, 1, "synthetic-2025-01"),
+        (2025, 2, "synthetic-2025-02"),
+    ] {
+        assert_success(&aoc(
+            &root,
+            &cache,
+            &[
+                "new",
+                "--year",
+                &year.to_string(),
+                "--day",
+                &day.to_string(),
+            ],
+        ));
 
-    assert_success(&aoc(&root, &cache, &["new", "-y", "2026", "-d", "2"]));
+        let path = root
+            .join("src")
+            .join(year.to_string())
+            .join(format!("day{day}.rs"));
 
-    assert_success(&aoc(&root, &cache, &["new", "-y", "2025", "-d", "1"]));
+        fs::write(path, TEST_SOLVER).unwrap();
 
-    fs::write(root.join("src/2026/day1.rs"), TEST_SOLVER).unwrap();
+        cache_input(&cache, year, day, input);
+    }
 
-    let output = aoc(&root, &cache, &["run", "-y", "2026", "-d", "1"]);
+    // Explicit puzzle selection.
+    let output = aoc(&root, &cache, &["run", "-y", "2024", "-d", "1"]);
+
+    assert_success(&output);
+    assert_stdout_contains(&output, "synthetic-2024-01");
+    assert_stdout_contains(&output, "test-part-two");
+
+    // Latest registered puzzle.
+    let output = aoc(&root, &cache, &["run"]);
+
+    assert_success(&output);
+    assert_stdout_contains(&output, "synthetic-2025-02");
+    assert_stdout_excludes(&output, "synthetic-2025-01");
+
+    // Individual part.
+    let output = aoc(&root, &cache, &["run", "-y", "2025", "-d", "1", "-p", "2"]);
+
+    assert_success(&output);
+    assert_stdout_contains(&output, "test-part-two");
+    assert_stdout_excludes(&output, "synthetic-2025-01");
+
+    // All registered puzzles in one edition.
+    let output = aoc(&root, &cache, &["run", "-y", "2025", "--all"]);
+
+    assert_success(&output);
+    assert_stdout_contains(&output, "synthetic-2025-01");
+    assert_stdout_contains(&output, "synthetic-2025-02");
+    assert_stdout_excludes(&output, "synthetic-2024-01");
+
+    // All registered editions.
+    let output = aoc(&root, &cache, &["run", "--all"]);
 
     assert_success(&output);
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    for input in [
+        "synthetic-2024-01",
+        "synthetic-2025-01",
+        "synthetic-2025-02",
+    ] {
+        assert_stdout_contains(&output, input);
+    }
 
-    assert!(stdout.contains("test-input"));
-    assert!(stdout.contains("test-part-two"));
+    // Project discovery from a nested directory.
+    let output = aoc(
+        &root.join("src/2025"),
+        &cache,
+        &["run", "-y", "2025", "-d", "2"],
+    );
+
+    assert_success(&output);
+    assert_stdout_contains(&output, "synthetic-2025-02");
 
     assert!(
         !root.join("inputs").exists(),
-        "Puzzle inputs must remain outside the project"
+        "Puzzle inputs must remain outside the project",
     );
 
     assert!(
-        !root.join("inputs/2026/1.txt").exists(),
-        "Puzzle input must not be stored in the project"
+        !cache.join("download.lock").exists(),
+        "Cached execution must not acquire a download lock",
     );
+
+    let output = Command::new("cargo")
+        .current_dir(&root)
+        .env("CARGO_TARGET_DIR", cache.join("test-target"))
+        .env("CARGO_NET_OFFLINE", "true")
+        .env_remove("SESSION_ID")
+        .args([
+            "run",
+            "--quiet",
+            "--release",
+            "--",
+            "run",
+            "--plan",
+            "--all",
+        ])
+        .output()
+        .unwrap();
+
+    assert_success(&output);
+
+    let plan: Vec<(usize, usize)> = serde_json::from_slice(&output.stdout).unwrap();
+
+    assert_eq!(plan, vec![(2024, 1), (2025, 1), (2025, 2)],);
 }
 
 #[test]
@@ -169,11 +274,7 @@ fn fetches_cached_input_without_project() {
 
     prepare_cache(&cache);
 
-    let inputs = cache.join("inputs/123/2025");
-
-    fs::create_dir_all(&inputs).unwrap();
-
-    fs::write(inputs.join("1.txt"), "test-input").unwrap();
+    cache_input(&cache, 2025, 1, "test-input");
 
     let output = aoc(&root, &cache, &["fetch", "-y", "2025", "-d", "1"]);
 
@@ -187,4 +288,68 @@ fn fetches_cached_input_without_project() {
     assert!(!root.join("aoc.toml").exists());
     assert!(!root.join("Cargo.toml").exists());
     assert!(!root.join("inputs").exists());
+}
+
+#[test]
+fn fetches_complete_cached_edition() {
+    let directory = tempdir().unwrap();
+    let root = directory.path().join("empty");
+    let cache = directory.path().join("global-cache");
+
+    fs::create_dir_all(&root).unwrap();
+
+    prepare_cache(&cache);
+
+    for day in 1..=12 {
+        cache_input(&cache, 2025, day, &format!("synthetic-input-{day}"));
+    }
+
+    let output = aoc(&root, &cache, &["fetch", "--year", "2025", "--all"]);
+
+    assert_success(&output);
+
+    for day in 1..=12 {
+        assert_stdout_contains(&output, &format!("2025 / Day {day:02} — Cached"));
+    }
+
+    assert_stdout_contains(&output, "Cached     : 12");
+
+    assert_stdout_contains(&output, "Downloaded : 0");
+
+    assert_stdout_contains(&output, "Failed     : 0");
+
+    assert!(!cache.join("download.lock").exists());
+    assert!(!root.join("inputs").exists());
+    assert!(!root.join("aoc.toml").exists());
+}
+
+#[test]
+fn rejects_invalid_command_options() {
+    let directory = tempdir().unwrap();
+
+    let root = directory.path().join("empty");
+    let cache = directory.path().join("global-cache");
+
+    fs::create_dir_all(&root).unwrap();
+
+    for args in [
+        &["fetch", "--year", "2014"][..],
+        &["fetch", "--year", "2025", "--day", "13"],
+        &["fetch", "--all", "--day", "1"],
+        &["run", "--part", "3"],
+        &["run", "--all", "--day", "1"],
+        &["run", "--year", "2025", "--part", "1"],
+    ] {
+        let output = aoc(&root, &cache, args);
+
+        assert!(
+            !output.status.success(),
+            "Invalid arguments accepted: {args:?}",
+        );
+    }
+
+    assert!(
+        !cache.exists(),
+        "Invalid options must not initialize the cache",
+    );
 }
