@@ -153,43 +153,60 @@ fn assert_failure(output: &Output, expected: &str) {
 
 fn verify_runner_failure_paths(root: &Path, cache: &Path) {
     let output = aoc(root, cache, &["run", "-y", "2025", "-d", "12"]);
-
     assert_failure(&output, "Day 12 of 2025 is not registered");
 
     let output = aoc(root, cache, &["run", "-y", "2023"]);
-
     assert_failure(&output, "Year 2023 has no implemented days");
 
     assert!(!cache.join("download.lock").exists());
 
     assert_success(&aoc(root, cache, &["new", "-y", "2025", "-d", "3"]));
 
+    let solver_path = root.join("src/2025/day3.rs");
     let solver = TEST_SOLVER.replace(
         r#""test-part-two".to_owned()"#,
         r#"panic!("synthetic second-part failure")"#,
     );
-    fs::write(root.join("src/2025/day3.rs"), solver).unwrap();
+    fs::write(&solver_path, solver).unwrap();
     cache_input(cache, 2025, 3, "synthetic-part-one-result");
 
     let output = aoc(root, cache, &["run", "-y", "2025", "-d", "3"]);
-    assert_failure(&output, "synthetic second-part failure");
+    assert_failure(
+        &output,
+        "Solver panicked in part 2: synthetic second-part failure",
+    );
     assert_stdout_contains(&output, "synthetic-part-one-result");
 
-    let output = aoc(root, cache, &["run", "--all"]);
-    assert_failure(&output, "synthetic second-part failure");
-    assert_stdout_contains(&output, "synthetic-part-one-result");
+    let all_output = aoc(root, cache, &["run", "--all"]);
+    assert_failure(
+        &all_output,
+        "Solver panicked in part 2: synthetic second-part failure",
+    );
 
-    for input in [
+    for expected in [
+        "synthetic-part-one-result",
         "synthetic-2024-01",
         "synthetic-2025-01",
         "synthetic-2025-02",
+        "Total days  : 4",
+        "Successful  : 3",
+        "Failed      : 1",
     ] {
-        assert_stdout_contains(&output, input);
+        assert_stdout_contains(&all_output, expected);
     }
 
-    assert_stdout_contains(&output, "Total days  : 4");
-    assert_stdout_contains(&output, "Successful  : 3");
-    assert_stdout_contains(&output, "Failed      : 1");
+    let solver = TEST_SOLVER.replace(
+        "self.input = data;",
+        r#"panic!("synthetic parse failure: {data}");"#,
+    );
+    fs::write(&solver_path, solver).unwrap();
+
+    let parse_output = aoc(root, cache, &["run", "-y", "2025", "-d", "3"]);
+    assert_failure(
+        &parse_output,
+        "Solver panicked: synthetic parse failure: synthetic-part-one-result",
+    );
+    assert_stdout_excludes(&parse_output, "synthetic-part-one-result");
 }
 
 fn runner_command(root: &Path, cache: &Path) -> Command {
