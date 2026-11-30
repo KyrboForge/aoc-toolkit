@@ -65,7 +65,6 @@ impl AocHttpClient {
         Ok(input)
     }
 
-    #[cfg(feature = "cli")]
     pub(crate) fn verify_session(&self, session: &str) -> Result<u64, ClientError> {
         let cookie = session_cookie(session)?;
 
@@ -93,7 +92,6 @@ impl AocHttpClient {
     }
 }
 
-#[cfg(feature = "cli")]
 fn parse_account_id(body: &str) -> Option<u64> {
     let mut account_id = None;
 
@@ -124,7 +122,6 @@ fn parse_account_id(body: &str) -> Option<u64> {
     account_id
 }
 
-#[cfg(feature = "cli")]
 fn has_logout_link(body: &str) -> bool {
     body.split("href=\"")
         .skip(1)

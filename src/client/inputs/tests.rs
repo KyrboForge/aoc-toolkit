@@ -5,18 +5,20 @@ use tempfile::tempdir;
 #[test]
 fn generates_expected_input_path() {
     let directory = tempdir().unwrap();
-    let store = InputStore::new(directory.path());
+
+    let store = InputStore::new(directory.path(), 123, "test-session".to_owned());
 
     assert_eq!(
         store.input_path(2026, 1),
-        directory.path().join("2026/1.txt"),
+        directory.path().join("inputs/123/2026/1.txt"),
     );
 }
 
 #[test]
 fn returns_cached_input_without_http_client() {
     let directory = tempdir().unwrap();
-    let mut store = InputStore::new(directory.path());
+
+    let mut store = InputStore::new(directory.path(), 123, "test-session".to_owned());
 
     let path = store.input_path(2026, 1);
 
@@ -50,7 +52,8 @@ fn returns_cache_miss_for_empty_file() {
 #[test]
 fn creates_cache_directories() {
     let directory = tempdir().unwrap();
-    let store = InputStore::new(directory.path());
+
+    let store = InputStore::new(directory.path(), 123, "test-session".to_owned());
 
     let path = store.input_path(2026, 5);
 
@@ -120,4 +123,54 @@ fn resolves_platform_global_cache_root() {
             ));
         }
     }
+}
+
+#[test]
+fn isolates_inputs_between_accounts() {
+    let directory = tempdir().unwrap();
+
+    let mut first = InputStore::new(directory.path(), 123, "first-session".to_owned());
+
+    let mut second = InputStore::new(directory.path(), 456, "second-session".to_owned());
+
+    cache::store(&first.input_path(2026, 1), "first-input").unwrap();
+
+    cache::store(&second.input_path(2026, 1), "second-input").unwrap();
+
+    assert_eq!(first.get(2026, 1).unwrap(), "first-input");
+
+    assert_eq!(second.get(2026, 1).unwrap(), "second-input");
+}
+
+#[test]
+fn reuses_cache_after_session_rotation() {
+    let directory = tempdir().unwrap();
+
+    let first = InputStore::new(directory.path(), 123, "old-session".to_owned());
+
+    cache::store(&first.input_path(2026, 1), "cached-input").unwrap();
+
+    let mut second = InputStore::new(directory.path(), 123, "new-session".to_owned());
+
+    assert_eq!(second.get(2026, 1).unwrap(), "cached-input");
+
+    assert!(second.http.is_none());
+}
+
+#[test]
+fn remembers_account_for_session() {
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+
+    session::SessionStore::remember_account_at(root, "test-session", 123).unwrap();
+
+    assert_eq!(
+        session::SessionStore::known_account(root, "test-session",).unwrap(),
+        Some(123)
+    );
+
+    assert_eq!(
+        session::SessionStore::known_account(root, "another-session",).unwrap(),
+        None
+    );
 }

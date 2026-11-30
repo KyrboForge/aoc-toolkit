@@ -1,12 +1,12 @@
 use keyring::v1::{Entry, Error};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
+use super::cache;
 use super::error::ClientError;
 use super::http::session_cookie;
-#[cfg(feature = "cli")]
 use sha2::{Digest, Sha256};
-
-#[cfg(feature = "cli")]
-use super::cache;
 
 const SERVICE: &str = "dev.kyrboforge.aoc-toolkit";
 const ACCOUNT: &str = "adventofcode.com";
@@ -43,15 +43,52 @@ impl SessionStore {
         }
     }
 
-    #[cfg(feature = "cli")]
-    pub(crate) fn remember_account(token: &str, account_id: u64) -> Result<(), ClientError> {
+    fn account_path(root: &Path, token: &str) -> PathBuf {
         let fingerprint = format!("{:x}", Sha256::digest(token.as_bytes()));
 
-        let path = cache::root()?
-            .join("sessions")
-            .join(format!("{fingerprint}.txt"));
+        root.join("sessions").join(format!("{fingerprint}.txt"))
+    }
 
-        cache::store(&path, &account_id.to_string())
+    pub(super) fn known_account(root: &Path, token: &str) -> Result<Option<u64>, ClientError> {
+        let path = Self::account_path(root, token);
+
+        let content = match fs::read_to_string(&path) {
+            Ok(content) => content,
+
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Ok(None);
+            }
+
+            Err(source) => {
+                return Err(cache::io_error(&path, source));
+            }
+        };
+
+        let account_id = content
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|id| *id != 0)
+            .ok_or(ClientError::AccountIdentityUnavailable)?;
+
+        Ok(Some(account_id))
+    }
+
+    pub(super) fn remember_account_at(
+        root: &Path,
+        token: &str,
+        account_id: u64,
+    ) -> Result<(), ClientError> {
+        if account_id == 0 {
+            return Err(ClientError::AccountIdentityUnavailable);
+        }
+
+        cache::store(&Self::account_path(root, token), &account_id.to_string())
+    }
+
+    #[cfg(feature = "cli")]
+    pub(crate) fn remember_account(token: &str, account_id: u64) -> Result<(), ClientError> {
+        Self::remember_account_at(&cache::root()?, token, account_id)
     }
 }
 

@@ -35,9 +35,7 @@ impl Command for Run {
 
         let days = self.resolve_days(ctx.registry)?;
 
-        let root = std::env::current_dir().map_err(CommandError::CurrentDirectory)?;
-
-        let mut inputs = InputStore::new(root.join("inputs"));
+        let mut inputs = InputStore::global().map_err(CommandError::InputStore)?;
 
         let results = days
             .into_iter()

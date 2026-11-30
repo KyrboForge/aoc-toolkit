@@ -7,16 +7,47 @@ use std::path::{Path, PathBuf};
 
 pub struct InputStore {
     root: PathBuf,
+    token: String,
     http: Option<AocHttpClient>,
 }
 
 impl InputStore {
-    #[must_use]
-    pub fn new(root: impl Into<PathBuf>) -> Self {
+    fn new(root: &Path, account_id: u64, token: String) -> Self {
         Self {
-            root: root.into(),
+            root: root.join("inputs").join(account_id.to_string()),
+            token,
             http: None,
         }
+    }
+
+    /// Creates an account-specific global input store.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the cache directory, session
+    /// or account identity cannot be resolved.
+    pub fn global() -> Result<Self, ClientError> {
+        let root = cache::root()?;
+        let token = session::get_session()?;
+
+        let (account_id, http) =
+            if let Some(account_id) = session::SessionStore::known_account(&root, &token)? {
+                (account_id, None)
+            } else {
+                let http = AocHttpClient::new()?;
+
+                let account_id = http.verify_session(&token)?;
+
+                session::SessionStore::remember_account_at(&root, &token, account_id)?;
+
+                (account_id, Some(http))
+            };
+
+        let mut store = Self::new(&root, account_id, token);
+
+        store.http = http;
+
+        Ok(store)
     }
 
     /// Returns cached puzzle input or downloads it from Advent of Code.
@@ -66,14 +97,12 @@ impl InputStore {
     }
 
     fn download(&mut self, year: usize, day: usize) -> Result<String, ClientError> {
-        let token = session::get_session()?;
-
         let http = match &self.http {
             Some(http) => http,
             None => self.http.insert(AocHttpClient::new()?),
         };
 
-        http.fetch_input(year, day, &token)
+        http.fetch_input(year, day, &self.token)
     }
 }
 

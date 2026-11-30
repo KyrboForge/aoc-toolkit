@@ -4,14 +4,48 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 
-fn aoc(root: &Path, args: &[&str]) -> Output {
+const TEST_SESSION: &str = "test-session";
+const TEST_ACCOUNT_ID: u64 = 123;
+
+const TEST_SOLVER: &str = r#"
+use aoc_toolkit::core::Day;
+
+#[derive(Default)]
+pub struct Solver {
+    input: String,
+}
+
+impl Day for Solver {
+    fn parse(&mut self, data: String) {
+        self.input = data;
+    }
+
+    fn task1(&self) -> String {
+        self.input.clone()
+    }
+
+    fn task2(&self) -> String {
+        "test-part-two".to_owned()
+    }
+}
+"#;
+
+fn aoc(root: &Path, cache: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_aoc"))
         .current_dir(root)
         .env("CARGO_TARGET_DIR", root.join("target"))
         .env("CARGO_NET_OFFLINE", "true")
-        .env_remove("SESSION_ID")
+        .env("SESSION_ID", TEST_SESSION)
+        .env("AOC_TOOLKIT_CACHE_DIR", cache)
+        .env("HTTP_PROXY", "http://127.0.0.1:9")
+        .env("HTTPS_PROXY", "http://127.0.0.1:9")
+        .env("http_proxy", "http://127.0.0.1:9")
+        .env("https_proxy", "http://127.0.0.1:9")
+        .env("NO_PROXY", "")
+        .env("no_proxy", "")
         .args(args)
         .output()
         .unwrap()
@@ -53,53 +87,53 @@ fn use_local_toolkit(root: &Path) {
     .unwrap();
 }
 
-const TEST_SOLVER: &str = r#"
-use aoc_toolkit::core::Day;
+fn prepare_cache(cache: &Path) {
+    let sessions = cache.join("sessions");
 
-#[derive(Default)]
-pub struct Solver {
-    input: String,
-}
+    fs::create_dir_all(&sessions).unwrap();
 
-impl Day for Solver {
-    fn parse(&mut self, data: String) {
-        self.input = data;
-    }
+    let fingerprint = format!("{:x}", Sha256::digest(TEST_SESSION.as_bytes()));
 
-    fn task1(&self) -> String {
-        self.input.clone()
-    }
+    fs::write(
+        sessions.join(format!("{fingerprint}.txt")),
+        TEST_ACCOUNT_ID.to_string(),
+    )
+    .unwrap();
 
-    fn task2(&self) -> String {
-        "test-part-two".to_owned()
-    }
-}
-"#;
-
-#[test]
-fn initializes_registers_and_runs_solver() {
-    let directory = tempdir().unwrap();
-    let root = directory.path();
-
-    assert_success(&aoc(root, &["init", "--name", "test-aoc"]));
-
-    use_local_toolkit(root);
-
-    assert_success(&aoc(root, &["new", "-y", "2026", "-d", "1"]));
-
-    assert_success(&aoc(root, &["new", "-y", "2026", "-d", "2"]));
-
-    assert_success(&aoc(root, &["new", "-y", "2025", "-d", "1"]));
-
-    fs::write(root.join("src/2026/day1.rs"), TEST_SOLVER).unwrap();
-
-    let inputs = root.join("inputs/2026");
+    let inputs = cache
+        .join("inputs")
+        .join(TEST_ACCOUNT_ID.to_string())
+        .join("2026");
 
     fs::create_dir_all(&inputs).unwrap();
 
     fs::write(inputs.join("1.txt"), "test-input").unwrap();
+}
 
-    let output = aoc(root, &["run", "-y", "2026", "-d", "1"]);
+#[test]
+fn initializes_registers_and_runs_solver() {
+    let directory = tempdir().unwrap();
+
+    let root = directory.path().join("project");
+    let cache = directory.path().join("global-cache");
+
+    fs::create_dir_all(&root).unwrap();
+
+    prepare_cache(&cache);
+
+    assert_success(&aoc(&root, &cache, &["init", "--name", "test-aoc"]));
+
+    use_local_toolkit(&root);
+
+    assert_success(&aoc(&root, &cache, &["new", "-y", "2026", "-d", "1"]));
+
+    assert_success(&aoc(&root, &cache, &["new", "-y", "2026", "-d", "2"]));
+
+    assert_success(&aoc(&root, &cache, &["new", "-y", "2025", "-d", "1"]));
+
+    fs::write(root.join("src/2026/day1.rs"), TEST_SOLVER).unwrap();
+
+    let output = aoc(&root, &cache, &["run", "-y", "2026", "-d", "1"]);
 
     assert_success(&output);
 
@@ -107,4 +141,9 @@ fn initializes_registers_and_runs_solver() {
 
     assert!(stdout.contains("test-input"));
     assert!(stdout.contains("test-part-two"));
+
+    assert!(
+        !root.join("inputs/2026/1.txt").exists(),
+        "Puzzle input must not be stored in the project"
+    );
 }

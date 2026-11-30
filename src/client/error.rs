@@ -47,4 +47,7 @@ pub enum ClientError {
 
     #[error("Cannot determine the Advent of Code account identity")]
     AccountIdentityUnavailable,
+
+    #[error("AOC_TOOLKIT_CACHE_DIR must be an absolute path")]
+    InvalidCacheDirectory,
 }

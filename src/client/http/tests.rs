@@ -71,7 +71,6 @@ fn rejects_missing_content_type() {
     ));
 }
 
-#[cfg(feature = "cli")]
 #[test]
 fn detects_logout_link() {
     for path in [
@@ -84,7 +83,6 @@ fn detects_logout_link() {
     }
 }
 
-#[cfg(feature = "cli")]
 #[test]
 fn rejects_missing_logout_link() {
     for body in [
@@ -97,7 +95,6 @@ fn rejects_missing_logout_link() {
     }
 }
 
-#[cfg(feature = "cli")]
 #[test]
 fn extracts_account_identity() {
     assert_eq!(
@@ -106,13 +103,11 @@ fn extracts_account_identity() {
     );
 }
 
-#[cfg(feature = "cli")]
 #[test]
 fn rejects_missing_account_identity() {
     assert_eq!(parse_account_id("<html></html>"), None);
 }
 
-#[cfg(feature = "cli")]
 #[test]
 fn rejects_invalid_account_identity() {
     for value in ["", "abc", "0", "../123", "-123"] {
@@ -122,7 +117,6 @@ fn rejects_invalid_account_identity() {
     }
 }
 
-#[cfg(feature = "cli")]
 #[test]
 fn rejects_ambiguous_account_identity() {
     assert_eq!(
@@ -131,7 +125,6 @@ fn rejects_ambiguous_account_identity() {
     );
 }
 
-#[cfg(feature = "cli")]
 #[test]
 fn accepts_repeated_account_identity() {
     assert_eq!(

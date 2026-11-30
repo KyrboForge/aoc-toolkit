@@ -7,6 +7,16 @@ use tempfile::NamedTempFile;
 use super::error::ClientError;
 
 pub(super) fn root() -> Result<PathBuf, ClientError> {
+    if let Some(value) = std::env::var_os("AOC_TOOLKIT_CACHE_DIR") {
+        let path = PathBuf::from(value);
+
+        if !path.is_absolute() {
+            return Err(ClientError::InvalidCacheDirectory);
+        }
+
+        return Ok(path);
+    }
+
     dirs::cache_dir()
         .map(|root| root.join("kyrboforge").join("aoc-toolkit"))
         .ok_or(ClientError::CacheDirectoryUnavailable)

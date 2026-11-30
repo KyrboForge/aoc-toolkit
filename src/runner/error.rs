@@ -15,8 +15,8 @@ pub enum CommandError {
     #[error("Invalid part number: {0}. Expected 1 or 2.")]
     InvalidPart(u8),
 
-    #[error("Cannot determine current directory: {0}")]
-    CurrentDirectory(#[source] std::io::Error),
+    #[error("Cannot initialize input store: {0}")]
+    InputStore(#[source] ClientError),
 }
 
 #[derive(Debug, Error)]
