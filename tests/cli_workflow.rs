@@ -227,7 +227,7 @@ fn verify_runner_failure_paths(root: &Path, cache: &Path) {
         assert_stdout_contains(&all_output, expected);
     }
 
-    let report = read_failed_runner_report(root, cache, "part-panic.json", true);
+    let report = read_failed_runner_report(root, cache, "part-panic.json", false);
     assert_eq!(
         report,
         serde_json::json!({
