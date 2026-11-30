@@ -80,6 +80,7 @@ dependencies = [
  "clap",
  "dirs",
  "dotenvy",
+ "hex",
  "keyring",
  "minijinja",
  "reqwest",
