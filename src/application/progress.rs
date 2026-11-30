@@ -1,3 +1,7 @@
+mod store;
+
+pub use store::{LocalProgressStore, LocalProgressStoreError};
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
