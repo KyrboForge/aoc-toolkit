@@ -16,6 +16,8 @@ The local Rust runner can list registered puzzle days as sorted JSON pairs throu
 
 The edition model combines calendar availability, solver registration, and the last local outcome of each part. An unavailable registry yields unknown registration. Stored outcomes remain visible even if a solver is removed from the registry.
 
+A macOS smoke test ran the development CLI with the runner from `v0.1.0-alpha.3` and synthetic cached input. Both solver parts completed successfully, and the CLI did not create a progress snapshot when the older runner produced no report.
+
 ## Verified stars
 
 An explicit sync will load the signed-in user's star progress. Store the last successful snapshot and its sync time per verified account and edition. Reads will use the stored snapshot when offline.
