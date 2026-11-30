@@ -55,6 +55,10 @@ The fetch use case resolves the requested unlocked puzzles through the edition c
 
 The current execution protocol and authentication backend are implemented but remain subject to hardening before v0.1.0. The TUI and additional language adapters are planned.
 
+## Integration qualification
+
+Generated Rust project integration tests exercise initialization, solver registration, explicit and default execution, individual parts, per-year and multi-year execution, nested project discovery, the internal JSON planning protocol, and cached single/bulk fetches. Tests use synthetic inputs, a temporary cache and a local toolkit dependency with Cargo offline mode. They do not require live credentials or real AoC inputs. A rejecting proxy is used for HTTP requests in these tests; this is not an operating-system network sandbox.
+
 ## Planned progress export (P3)
 
 Progress tracking will distinguish local solver registration and execution from stars verified by Advent of Code. The planned `aoc progress --sync` explicitly refreshes remote progress. An opt-in README export will render a year/day/star matrix and totals from stored progress, updating only a bounded managed Markdown section. Repeated exports must be idempotent and preserve unrelated user content. Preview/stdout and explicit update modes are planned; no puzzle inputs, answers, tokens, or account identifiers will be exported. A normal `aoc run` must not silently overwrite README files or trigger a remote sync.
