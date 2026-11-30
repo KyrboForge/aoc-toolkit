@@ -14,6 +14,8 @@ The Rust runner can write an optional schema-versioned JSON report to a new file
 
 The local Rust runner can list registered puzzle days as sorted JSON pairs through its internal `registry` command. An empty registry returns an empty list, and listing does not execute solvers. The application can load the registry through the project's configured Rust adapter and rejects malformed, duplicate, or unsorted entries.
 
+The edition model combines calendar availability, solver registration, and the last local outcome of each part. An unavailable registry yields unknown registration. Stored outcomes remain visible even if a solver is removed from the registry.
+
 ## Verified stars
 
 An explicit sync will load the signed-in user's star progress. Store the last successful snapshot and its sync time per verified account and edition. Reads will use the stored snapshot when offline.
