@@ -5,15 +5,17 @@
 
 A developer toolkit for [Advent of Code](https://adventofcode.com/), built in Rust and designed to support multiple solution languages through a unified CLI.
 
-**Early alpha:** Rust is the only implemented adapter. The current version provides project discovery, execution of registered Rust solutions and a local input cache. Project initialization, day scaffolding, interactive authentication, progress tracking, benchmarking and a TUI are planned, not available commands yet.
+**Development documentation for v0.1.0:** Rust is currently the only implemented adapter. The development branch supports project initialization, day scaffolding, solution execution, secure session storage, and account-specific global input caching. Progress tracking, benchmarking, an interactive terminal UI, and other language adapters remain planned. This draft describes the development branch, not necessarily the latest published release.
 
 ## Installation
 
-Once v0.1.0-alpha.1 is published, install it with Cargo:
+Install a published version with Cargo:
 
 ```sh
-cargo install aoc-toolkit --version 0.1.0-alpha.1 --locked
+cargo install aoc-toolkit --locked
 ```
+
+For alpha releases, explicitly select the version listed in GitHub Releases. Keep the global CLI and the project's runner dependency on compatible versions.
 
 Alternatively, obtain a prebuilt executable from [GitHub Releases](https://github.com/KyrboForge/aoc-toolkit/releases). The release pipeline targets Linux and macOS (x86_64 and ARM64), and Windows (x86_64). Running Rust solutions requires a compatible Rust toolchain and Cargo even when the global CLI is installed from a prebuilt binary.
 
@@ -55,6 +57,17 @@ aoc auth logout
 Browser extension integration is currently experimental
 and is not required to use AOC Toolkit.
 
+## Creating a project
+
+```sh
+aoc init my-aoc
+cd my-aoc
+aoc new --year 2026 --day 1
+aoc run
+```
+
+Use a puzzle that has already unlocked.
+
 ## Using an existing Rust project
 
 The global CLI searches the current directory and its ancestors for an `aoc.toml` file. Configure a Rust project that exposes a local runner binary.
@@ -79,12 +92,12 @@ In the solution package, use the same toolkit version with the runner feature:
 
 ```toml
 [dependencies.aoc-toolkit]
-version = "=0.1.0-alpha.1"
+version = "=0.1.0" # Target release; use the installed CLI version during alpha
 default-features = false
 features = ["runner"]
 ```
 
-Implement the `aoc_toolkit::core::Day` trait for each solver, register your solvers in a static `Registry`, and pass that registry to `aoc_toolkit::runner::run` from your local binary. The global CLI delegates execution to that binary through Cargo. The project generator will simplify this setup in a future release.
+Implement the `aoc_toolkit::core::Day` trait for each solver, register your solvers in a static `Registry`, and pass that registry to `aoc_toolkit::runner::run` from your local binary. The global CLI delegates execution to that binary through Cargo. Use `aoc init` and `aoc new` to generate and register solvers automatically.
 
 ### Run solutions
 
@@ -99,17 +112,35 @@ aoc run --all                   # All registered solutions
 
 ### Puzzle inputs
 
-The local runner reads cached input from `inputs/<year>/<day>.txt` relative to the project root when invoked through the global CLI. If the cache is missing, the current client attempts to fetch input using the user's own `SESSION_ID` environment variable.
+The global CLI downloads inputs on demand and stores them outside the project. Inputs are shared across projects and isolated by Advent of Code account identity.
 
-Automatic login and secure credential storage are not implemented yet. Keep inputs and credentials private, exclude them from version control, and respect Advent of Code's service rules. Prefer existing cached input to repeated requests.
+| Platform | Default input cache |
+| --- | --- |
+| macOS | `~/Library/Caches/kyrboforge/aoc-toolkit/inputs` |
+| Linux | `$XDG_CACHE_HOME/kyrboforge/aoc-toolkit/inputs` (defaults to `~/.cache/...`) |
+| Windows | `%LOCALAPPDATA%/kyrboforge/aoc-toolkit/inputs` |
+
+Input files are stored under `inputs/<account-id>/<year>/<day>.txt`. The toolkit remembers verified session-to-account associations using SHA-256 fingerprints, not raw session tokens, in a separate cache directory. Rotating a session token does not invalidate input files once the new session is associated with the same account.
+
+The global CLI manages authentication and prepares inputs before launching the local runner. The runner receives the account-specific input directory, not the session token, and does not depend on the HTTP client or credential store. Known session associations and cached inputs can be used without a network request. An active configured session is still needed to select the account.
+
+For input retrieval, `SESSION_ID` overrides the stored session. An absolute `AOC_TOOLKIT_CACHE_DIR` can override the toolkit cache root for development and testing.
+
+Fetch an individual input without a project:
+
+```sh
+aoc fetch --year 2025 --day 1
+```
+
+The command reports whether the input was cached or downloaded. Keep inputs and credentials private; never publish them in version control.
 
 ## Cargo features
 
 | Feature | Purpose |
 | --- | --- |
 | No default features | Minimal Rust solver contracts and registry |
-| `client` | HTTP and input caching infrastructure |
-| `runner` | Local Rust solution runner (includes client) |
+| `client` | Authentication, HTTP and account-specific global input caching |
+| `runner` | Local Rust solution execution, independent of authentication and HTTP |
 | `cli` (default) | Global aoc executable, project configuration and adapters |
 
 ## Development roadmap
@@ -117,7 +148,7 @@ Automatic login and secure credential storage are not implemented yet. Keep inpu
 - [x] Rust solver contracts and registry
 - [x] Local Rust runner and global CLI delegation
 - [x] Cross-platform build and test matrix
-- [ ] Project initialization and day scaffolding
+- [x] Project initialization and day scaffolding
 - [ ] Secure desktop authentication and improved input caching
 - [ ] Progress tracking and benchmarking
 - [ ] Interactive terminal UI
