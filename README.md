@@ -110,6 +110,12 @@ features = ["runner"]
 
 Implement the `aoc_toolkit::core::Day` trait for each solver, register your solvers in a static `Registry`, and pass that registry to `aoc_toolkit::runner::run` from your local binary. The global CLI delegates execution to that binary through Cargo. Use `aoc init` and `aoc new` to generate and register solvers automatically.
 
+### Upgrading from 0.1.0-alpha.2 to 0.1.0-alpha.3
+
+After alpha.3 is published, update the global CLI with `cargo install aoc-toolkit --version 0.1.0-alpha.3 --locked` (or replace the prebuilt binary). Update the existing solution package's toolkit dependency to `version = "=0.1.0-alpha.3"`, retaining `default-features = false` and `features = ["runner"]`. Remove any old git/rev or path override if switching to the published crate, and run `cargo update -p aoc-toolkit` in the solution workspace to refresh its lockfile. Do not regenerate the project or overwrite solvers.
+
+The new runner protocol is not compatible with alpha.2 runners. Inputs are now acquired in the account-specific global cache, without a project-local fallback or automatic migration. Existing project-local input files are not used; the toolkit obtains missing inputs on demand. A previously stored valid session can be reused. Verify authentication, fetch an unlocked puzzle, and run an implemented solver after upgrading.
+
 ### Run solutions
 
 ```sh
