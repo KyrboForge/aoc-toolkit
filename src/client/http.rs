@@ -6,6 +6,7 @@ use reqwest::{
     header::{CONTENT_TYPE, COOKIE, HeaderValue},
     redirect::Policy,
 };
+use scraper::{Html, Selector};
 
 use super::error::ClientError;
 
@@ -78,10 +79,7 @@ impl AocHttpClient {
         Ok(input)
     }
 
-    pub(crate) fn verify_session(
-        &self,
-        session: &str,
-    ) -> Result<u64, ClientError> {
+    pub(crate) fn verify_session(&self, session: &str) -> Result<u64, ClientError> {
         let cookie = session_cookie(session)?;
 
         let response = self
@@ -107,75 +105,80 @@ impl AocHttpClient {
 
         let bytes = response.bytes()?;
 
-        let body = std::str::from_utf8(&bytes)
-            .map_err(|_| ClientError::InvalidResponse)?;
+        let body = std::str::from_utf8(&bytes).map_err(|_| ClientError::InvalidResponse)?;
 
-        if !has_logout_link(body) {
+        let document = Html::parse_document(body);
+
+        if !has_logout_link(&document) {
             return Err(ClientError::InvalidResponse);
         }
 
-        parse_account_id(body)
-            .ok_or(ClientError::AccountIdentityUnavailable)
+        parse_account_id(&document).ok_or(ClientError::AccountIdentityUnavailable)
     }
 }
 
-fn validate_mime_type(
-    content_type: Option<&str>,
-    expected: &str,
-) -> Result<(), ClientError> {
+fn validate_mime_type(content_type: Option<&str>, expected: &str) -> Result<(), ClientError> {
     let mime = content_type
         .and_then(|value| value.split(';').next())
         .map(str::trim);
 
-    if mime.is_some_and(|value| {
-        value.eq_ignore_ascii_case(expected)
-    }) {
+    if mime.is_some_and(|value| value.eq_ignore_ascii_case(expected)) {
         Ok(())
     } else {
         Err(ClientError::InvalidResponse)
     }
 }
 
-fn parse_account_id(body: &str) -> Option<u64> {
-    let mut account_id = None;
+fn parse_account_id(document: &Html) -> Option<u64> {
+    let input_selector =
+        Selector::parse(r#"label > input[type="radio"][name="display_name"][value="anonymous"]"#)
+            .expect("Valid anonymous account selector");
 
-    for fragment in body.split("(anonymous user #").skip(1) {
-        let Some((value, _)) = fragment.split_once(')') else {
-            continue;
-        };
-
-        if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-            continue;
-        }
-
-        let Ok(id) = value.parse::<u64>() else {
-            continue;
-        };
-
-        if id == 0 {
-            continue;
-        }
-
-        if account_id.is_some_and(|existing| existing != id) {
-            return None;
-        }
-
-        account_id = Some(id);
+    if document.select(&input_selector).count() != 1 {
+        return None;
     }
 
-    account_id
+    let span_selector = Selector::parse(
+        r#"label > input[type="radio"][name="display_name"][value="anonymous"] + span"#,
+    )
+    .expect("Valid anonymous account label selector");
+
+    let mut spans = document.select(&span_selector);
+
+    let span = spans.next()?;
+
+    if spans.next().is_some() {
+        return None;
+    }
+
+    let text = span.text().collect::<String>();
+
+    let value = text
+        .trim()
+        .strip_prefix("(anonymous user #")?
+        .strip_suffix(')')?;
+
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+
+    value.parse::<u64>().ok().filter(|id| *id != 0)
 }
 
-fn has_logout_link(body: &str) -> bool {
-    body.split("href=\"")
-        .skip(1)
-        .filter_map(|value| value.split('"').next())
+fn has_logout_link(document: &Html) -> bool {
+    let selector = Selector::parse("a[href]").expect("Valid logout link selector");
+
+    document
+        .select(&selector)
+        .filter_map(|element| element.value().attr("href"))
         .any(|path| {
             path == "/auth/logout"
                 || path
                     .strip_prefix('/')
                     .and_then(|path| path.strip_suffix("/auth/logout"))
-                    .is_some_and(|year| year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit()))
+                    .is_some_and(|year| {
+                        year.len() == 4 && year.bytes().all(|byte| byte.is_ascii_digit())
+                    })
         })
 }
 
@@ -219,9 +222,7 @@ fn validate_status(status: StatusCode) -> Result<(), ClientError> {
     }
 }
 
-fn validate_content_type(
-    content_type: Option<&str>,
-) -> Result<(), ClientError> {
+fn validate_content_type(content_type: Option<&str>) -> Result<(), ClientError> {
     validate_mime_type(content_type, "text/plain")
 }
 

@@ -1,6 +1,22 @@
 use super::*;
 use crate::client::test_support::serve_once;
 
+const ANONYMOUS_ACCOUNT: &str = r#"
+<div>
+    <label>
+        <input type="radio"
+               name="display_name"
+               onchange="anon(true)"
+               value="anonymous">
+        <span>(anonymous user #123456)</span>
+    </label>
+</div>
+"#;
+
+fn account_id(body: &str) -> Option<u64> {
+    parse_account_id(&Html::parse_document(body))
+}
+
 #[test]
 fn creates_sensitive_session_cookie() {
     let cookie = session_cookie("abc123").unwrap();
@@ -80,7 +96,9 @@ fn detects_logout_link() {
         "/2026/auth/logout",
         "/2027/auth/logout",
     ] {
-        assert!(has_logout_link(&format!(r#"<a href="{path}">Log Out</a>"#)));
+        assert!(has_logout_link(&Html::parse_document(&format!(
+            r#"<a href="{path}">Log Out</a>"#
+        ))));
     }
 }
 
@@ -92,46 +110,104 @@ fn rejects_missing_logout_link() {
         r#"<a href="/invalid/auth/logout">Log Out</a>"#,
         r#"<a href="https://example.com/auth/logout">Log Out</a>"#,
     ] {
-        assert!(!has_logout_link(body));
+        assert!(!has_logout_link(&Html::parse_document(body)));
     }
 }
 
 #[test]
+fn ignores_logout_link_inside_comment() {
+    let body = r#"
+        <!-- <a href="/auth/logout">Log Out</a> -->
+    "#;
+
+    assert!(!has_logout_link(&Html::parse_document(body)));
+}
+
+#[test]
 fn extracts_account_identity() {
-    assert_eq!(
-        parse_account_id("<label>(anonymous user #123456)</label>"),
-        Some(123_456)
-    );
+    assert_eq!(account_id(ANONYMOUS_ACCOUNT), Some(123_456),);
 }
 
 #[test]
 fn rejects_missing_account_identity() {
-    assert_eq!(parse_account_id("<html></html>"), None);
+    assert_eq!(account_id("<html></html>"), None);
 }
 
 #[test]
 fn rejects_invalid_account_identity() {
-    for value in ["", "abc", "0", "../123", "-123"] {
-        let body = format!("(anonymous user #{value})");
+    for value in ["", "abc", "0", "../123", "-123", "18446744073709551616"] {
+        let body = ANONYMOUS_ACCOUNT.replace("123456", value);
 
-        assert_eq!(parse_account_id(&body), None);
+        assert_eq!(account_id(&body), None);
     }
 }
 
 #[test]
 fn rejects_ambiguous_account_identity() {
-    assert_eq!(
-        parse_account_id("(anonymous user #123) (anonymous user #456)"),
-        None
+    let body = format!(
+        "{ANONYMOUS_ACCOUNT}{}",
+        ANONYMOUS_ACCOUNT.replace("123456", "456"),
     );
+
+    assert_eq!(account_id(&body), None);
 }
 
 #[test]
-fn accepts_repeated_account_identity() {
-    assert_eq!(
-        parse_account_id("(anonymous user #123) (anonymous user #123)"),
-        Some(123)
+fn rejects_duplicate_anonymous_options() {
+    let body = format!("{ANONYMOUS_ACCOUNT}{ANONYMOUS_ACCOUNT}");
+
+    assert_eq!(account_id(&body), None);
+}
+
+#[test]
+fn ignores_unrelated_account_identity_text() {
+    let body = format!(
+        r"
+        <header>
+            <span>(anonymous user #999)</span>
+        </header>
+
+        {ANONYMOUS_ACCOUNT}
+
+        <div>(anonymous user #888)</div>
+        "
     );
+
+    assert_eq!(account_id(&body), Some(123_456));
+}
+
+#[test]
+fn rejects_unrelated_account_identity_text() {
+    let body = r"
+        <span>(anonymous user #999)</span>
+    ";
+
+    assert_eq!(account_id(body), None);
+}
+
+#[test]
+fn rejects_identity_from_different_display_option() {
+    let body = ANONYMOUS_ACCOUNT.replace(r#"value="anonymous""#, r#"value="custom""#);
+
+    assert_eq!(account_id(&body), None);
+}
+
+#[test]
+fn accepts_reordered_attributes() {
+    let body = r#"
+        <label>
+            <input value="anonymous"
+                   checked
+                   name="display_name"
+                   type="radio">
+
+            <span>
+                (anonymous user #123456)
+            </span>
+        </label>
+    "#;
+
+    assert_eq!(account_id(body), Some(123_456));
 }
 
 #[test]
@@ -240,14 +316,23 @@ fn verifies_authenticated_session() {
         br#"
             <html>
                 <a href="/2026/auth/logout">Log Out</a>
-                <label>(anonymous user #123)</label>
+
+                <div>
+                    <label>
+                        <input type="radio"
+                               name="display_name"
+                               onchange="anon(true)"
+                               value="anonymous">
+                        <span>(anonymous user #123456)</span>
+                    </label>
+                </div>
             </html>
         "#,
     );
 
     let client = AocHttpClient::for_test(&url).unwrap();
 
-    assert_eq!(client.verify_session("test-session").unwrap(), 123,);
+    assert_eq!(client.verify_session("test-session").unwrap(), 123_456,);
 
     let request = server.join().unwrap();
 
@@ -346,8 +431,7 @@ fn rejects_settings_with_invalid_content_type() {
             "#,
         );
 
-        let client =
-            AocHttpClient::for_test(&url).unwrap();
+        let client = AocHttpClient::for_test(&url).unwrap();
 
         assert!(matches!(
             client.verify_session("test-session"),
@@ -360,11 +444,7 @@ fn rejects_settings_with_invalid_content_type() {
 
 #[test]
 fn rejects_settings_with_invalid_utf8() {
-    let (url, server) = serve_once(
-        "200 OK",
-        "Content-Type: text/html\r\n",
-        &[0xff],
-    );
+    let (url, server) = serve_once("200 OK", "Content-Type: text/html\r\n", &[0xff]);
 
     let client = AocHttpClient::for_test(&url).unwrap();
 
