@@ -1,10 +1,12 @@
 mod edition;
 mod registry;
+mod stars;
 mod store;
 
 pub use super::calendar::DayAvailability;
 pub use edition::{ProgressDay, SolverRegistration, edition_progress};
 pub use registry::{RegistryError, registered_days};
+pub use stars::{StarSnapshot, StarStore, StarStoreError, VerifiedStar};
 pub use store::{LocalProgressStore, LocalProgressStoreError};
 
 use std::collections::BTreeMap;

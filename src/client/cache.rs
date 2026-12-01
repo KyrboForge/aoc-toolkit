@@ -9,7 +9,7 @@ use super::error::ClientError;
 
 const REQUEST_COOLDOWN: Duration = Duration::from_secs(2);
 
-pub(super) fn root() -> Result<PathBuf, ClientError> {
+pub(crate) fn root() -> Result<PathBuf, ClientError> {
     if let Some(value) = std::env::var_os("AOC_TOOLKIT_CACHE_DIR") {
         let path = PathBuf::from(value);
 
@@ -25,7 +25,7 @@ pub(super) fn root() -> Result<PathBuf, ClientError> {
         .ok_or(ClientError::CacheDirectoryUnavailable)
 }
 
-pub(super) fn store(path: &Path, content: &str) -> Result<(), ClientError> {
+pub(crate) fn store(path: &Path, content: &str) -> Result<(), ClientError> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
