@@ -1,3 +1,7 @@
+mod file;
+
+pub use file::{ReadmeWriteError, update_readme};
+
 const START_MARKER: &str = "<!-- aoc-toolkit:progress:start -->";
 const END_MARKER: &str = "<!-- aoc-toolkit:progress:end -->";
 

@@ -4,7 +4,9 @@ mod error;
 
 use std::path::PathBuf;
 
-pub use config::{Language, ProjectConfig, ProjectSettings, RunnerConfig};
+pub use config::{
+    Language, ProgressSettings, ProjectConfig, ProjectSettings, ReadmeSettings, RunnerConfig,
+};
 
 pub use error::ProjectError;
 

@@ -8,6 +8,22 @@ pub struct ProjectConfig {
     pub schema_version: u32,
     pub project: ProjectSettings,
     pub runner: RunnerConfig,
+
+    #[serde(default)]
+    pub progress: ProgressSettings,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ProgressSettings {
+    #[serde(default)]
+    pub readme: ReadmeSettings,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ReadmeSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    pub path: Option<PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]
