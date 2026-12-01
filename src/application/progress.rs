@@ -1,9 +1,11 @@
+mod calendar_html;
 mod edition;
 mod registry;
 mod stars;
 mod store;
 
 pub use super::calendar::DayAvailability;
+pub use calendar_html::CalendarHtmlError;
 pub use edition::{ProgressDay, SolverRegistration, edition_progress};
 pub use registry::{RegistryError, registered_days};
 pub use stars::{StarSnapshot, StarStore, StarStoreError, VerifiedStar};

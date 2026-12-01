@@ -176,7 +176,7 @@ fn parse_account_id(document: &Html) -> Option<u64> {
     value.parse::<u64>().ok().filter(|id| *id != 0)
 }
 
-fn has_logout_link(document: &Html) -> bool {
+pub(crate) fn has_logout_link(document: &Html) -> bool {
     let selector = Selector::parse("a[href]").expect("Valid logout link selector");
 
     document
