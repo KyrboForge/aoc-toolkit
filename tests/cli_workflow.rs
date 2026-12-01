@@ -214,21 +214,6 @@ fn verify_runner_failure_paths(root: &Path, cache: &Path) {
     let output = aoc(root, cache, &["run", "-y", "2023"]);
     assert_failure(&output, "Year 2023 has no implemented days");
 
-    assert_stdout_contains(&output, "Verified stars: 3/24 · Completed days: 1/12");
-    assert_stdout_contains(
-        &output,
-        "01 | Unlocked | Unknown | No run | No run | Earned | Earned",
-    );
-    assert_stdout_contains(
-        &output,
-        "02 | Unlocked | Unknown | No run | No run | Missing | Missing",
-    );
-    assert_stdout_contains(
-        &output,
-        "04 | Unlocked | Unknown | No run | No run | Unknown | Unknown",
-    );
-    assert_stdout_excludes(&output, "13 |");
-
     assert!(!cache.join("download.lock").exists());
 
     assert_success(&aoc(root, cache, &["new", "-y", "2025", "-d", "3"]));
@@ -697,6 +682,20 @@ fn reads_cached_progress_without_an_http_request() {
         &output,
         "2025: Cached star snapshot (last synced at Unix timestamp 1000)",
     );
+    assert_stdout_contains(&output, "Verified stars: 3/24 · Completed days: 1/12");
+    assert_stdout_contains(
+        &output,
+        "01 | Unlocked | Unknown | No run | No run | Earned | Earned",
+    );
+    assert_stdout_contains(
+        &output,
+        "02 | Unlocked | Unknown | No run | No run | Missing | Missing",
+    );
+    assert_stdout_contains(
+        &output,
+        "04 | Unlocked | Unknown | No run | No run | Unknown | Unknown",
+    );
+    assert_stdout_excludes(&output, "13 |");
     assert!(!cache.join("download.lock").exists());
     assert!(!account_dir.join("2025.attempt").exists());
 }
