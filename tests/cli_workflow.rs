@@ -1017,7 +1017,9 @@ fn sync_refreshes_all_readme_editions_from_cache_and_respects_opt_out() {
     let updated = fs::read_to_string(&readme_path).unwrap();
     assert!(updated.starts_with(original));
     assert!(updated.contains("⭐ 2/24 | 8%"));
-    assert!(updated.contains("https://adventofcode.com/2023/day/1) ⭐☆"));
+    assert!(updated.contains("[⭐☆](https://adventofcode.com/2023/day/1)"));
+    assert!(updated.contains("| Year | Stars | Completion |"));
+    assert!(updated.contains("| Year | 01 |"));
     assert!(!updated.contains("https://adventofcode.com/2024"));
     assert!(!updated.contains("https://adventofcode.com/2025/day/2)"));
     assert!(!cache.join("download.lock").exists());
