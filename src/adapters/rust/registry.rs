@@ -79,7 +79,7 @@ fn managed_tokens(mut source: &str) -> Option<Vec<&str>> {
                 .bytes()
                 .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
                 .count()
-        } else if b"#[]=;()!,&".contains(&first) {
+        } else if b"#[]=;()!,&:".contains(&first) {
             1
         } else {
             return None;
