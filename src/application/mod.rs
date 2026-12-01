@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod benchmark;
 mod calendar;
 pub mod fetch;
 pub mod init;

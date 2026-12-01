@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod bench;
 pub mod browser;
 pub mod fetch;
 pub mod init;

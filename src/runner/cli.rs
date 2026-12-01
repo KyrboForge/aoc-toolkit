@@ -1,3 +1,4 @@
+use crate::runner::commands::bench::Bench;
 use crate::runner::commands::result::CommandOutput;
 use crate::runner::commands::run::Run;
 use crate::runner::commands::{Command, CommandResult};
@@ -17,7 +18,8 @@ impl Cli {
         let cli = Self::parse();
 
         let result = match &cli.command {
-            Commands::Run(command) => command.validate(),
+            Commands::Run(command) => command.selection.validate(),
+            Commands::Bench(command) => command.selection.validate(),
             Commands::Registry => Ok(()),
         };
 
@@ -33,6 +35,8 @@ impl Cli {
 pub enum Commands {
     /// Runs the specified Advent of Code solution
     Run(Run),
+    /// Benchmarks the specified Advent of Code solution
+    Bench(Bench),
 
     #[command(hide = true)]
     Registry,
@@ -42,6 +46,7 @@ impl Command for Commands {
     fn execute(self, ctx: &CommandContext<'_>) -> CommandResult {
         match self {
             Self::Run(command) => command.execute(ctx),
+            Self::Bench(command) => command.execute(ctx),
             Self::Registry => {
                 let mut days: Vec<_> = ctx.registry.iter().map(|day| (day.year, day.day)).collect();
                 days.sort_unstable();

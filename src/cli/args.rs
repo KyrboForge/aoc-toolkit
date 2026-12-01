@@ -1,4 +1,6 @@
-use super::commands::{auth::AuthArgs, fetch::FetchArgs, init::InitArgs, run::RunArgs};
+use super::commands::{
+    auth::AuthArgs, bench::BenchArgs, fetch::FetchArgs, init::InitArgs, run::RunArgs,
+};
 use crate::cli::commands::browser::BrowserArgs;
 use crate::cli::commands::new::NewArgs;
 use crate::cli::commands::progress::ProgressArgs;
@@ -19,6 +21,9 @@ pub enum Commands {
 
     /// Run Advent of Code solutions
     Run(RunArgs),
+
+    /// Benchmark Advent of Code solutions.
+    Bench(BenchArgs),
 
     /// Generate and register a new puzzle solver
     New(NewArgs),
@@ -45,4 +50,31 @@ pub enum Commands {
         #[arg(long)]
         demo: bool,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::{Cli, Commands};
+
+    #[test]
+    fn benchmark_is_registered_with_run_selectors_and_iteration_flags() {
+        let cli = Cli::try_parse_from([
+            "aoc",
+            "bench",
+            "-y",
+            "2024",
+            "-d",
+            "7",
+            "-p",
+            "2",
+            "--iterations",
+            "3",
+            "--warmup",
+            "0",
+        ])
+        .unwrap();
+        assert!(matches!(cli.command, Commands::Bench(_)));
+    }
 }

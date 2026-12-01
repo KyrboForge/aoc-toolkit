@@ -38,6 +38,7 @@ client = [
 runner = [
     "dep:clap",
     "dep:thiserror",
+    "dep:serde",
     "dep:serde_json"
 ]
 

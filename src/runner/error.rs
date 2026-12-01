@@ -1,5 +1,6 @@
 use std::io;
 
+use crate::benchmark::BenchmarkOptionsError;
 use crate::core::Part;
 use thiserror::Error;
 
@@ -19,6 +20,20 @@ pub enum CommandError {
 
     #[error("No prepared input directory provided.")]
     MissingInputDirectory,
+
+    #[error(transparent)]
+    BenchmarkOptions(#[from] BenchmarkOptionsError),
+
+    #[error(
+        "No benchmark report path provided. Set --report-file or AOC_TOOLKIT_RUNNER_BENCHMARK_REPORT_FILE."
+    )]
+    MissingBenchmarkReport,
+
+    #[error("Cannot represent year {year} / day {day} in a benchmark report.")]
+    InvalidBenchmarkDay { year: usize, day: usize },
+
+    #[error("Failed to write runner benchmark report: {0}")]
+    WriteBenchmarkReport(#[source] io::Error),
 
     #[error("Failed to write runner progress report: {0}")]
     WriteProgressReport(#[source] io::Error),

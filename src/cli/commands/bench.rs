@@ -1,0 +1,162 @@
+use std::env;
+use std::process::ExitCode;
+use std::sync::atomic::AtomicBool;
+
+use clap::Args;
+
+use super::run::RunArgs;
+use crate::application::benchmark::{self, BenchmarkError, BenchmarkRequest};
+use crate::benchmark::{DEFAULT_ITERATIONS, DEFAULT_WARMUP, MAX_ITERATIONS, MAX_WARMUP};
+use crate::cli::{error::CliError, output};
+use crate::project::Project;
+
+#[derive(Debug, Args)]
+pub struct BenchArgs {
+    #[command(flatten)]
+    selection: RunArgs,
+
+    #[arg(long, default_value_t = DEFAULT_ITERATIONS, help = format!("Measured iterations per part (1 to {MAX_ITERATIONS})"))]
+    iterations: u32,
+
+    #[arg(long, default_value_t = DEFAULT_WARMUP, help = format!("Warmup iterations per part (0 to {MAX_WARMUP})"))]
+    warmup: u32,
+}
+
+impl TryFrom<BenchArgs> for BenchmarkRequest {
+    type Error = BenchmarkError;
+
+    fn try_from(args: BenchArgs) -> Result<Self, Self::Error> {
+        Self::new(args.selection.into(), args.iterations, args.warmup)
+    }
+}
+
+pub(in crate::cli) fn execute(args: BenchArgs) -> Result<ExitCode, CliError> {
+    let request = BenchmarkRequest::try_from(args)?;
+    let cwd = env::current_dir().map_err(CliError::CurrentDirectory)?;
+    let project = Project::discover(&cwd)?;
+    let execution = benchmark::execute(&project, &request, &AtomicBool::new(false))?;
+    print!("{}", output::benchmark::render(&execution));
+    Ok(if execution.is_success() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+    use crate::application::run::{RunOptions, RunOptionsError};
+    use crate::benchmark::BenchmarkOptionsError;
+    use crate::cli::args::{Cli, Commands};
+
+    fn parse(flags: &[&str]) -> BenchArgs {
+        let cli =
+            Cli::try_parse_from(["aoc", "bench"].into_iter().chain(flags.iter().copied())).unwrap();
+        let Commands::Bench(args) = cli.command else {
+            panic!("expected a bench command");
+        };
+        args
+    }
+
+    #[test]
+    fn parses_the_shared_selectors_and_defaults() {
+        let args = parse(&["-y", "2024", "-d", "7", "-p", "2"]);
+        assert_eq!((args.iterations, args.warmup), (100, 10));
+        let options: RunOptions = args.selection.into();
+        assert_eq!(
+            (options.year, options.day, options.part),
+            (Some(2024), Some(7), Some(2))
+        );
+        let all: RunOptions = parse(&["--year", "2024", "--all"]).selection.into();
+        assert!(all.all);
+        assert_eq!(all.year, Some(2024));
+    }
+
+    #[test]
+    fn validates_count_bounds_and_selector_conflicts() {
+        for (iterations, warmup) in [("1", "0"), ("100000", "10000")] {
+            assert!(
+                BenchmarkRequest::try_from(parse(&[
+                    "--iterations",
+                    iterations,
+                    "--warmup",
+                    warmup
+                ]))
+                .is_ok()
+            );
+        }
+        assert!(matches!(
+            BenchmarkRequest::try_from(parse(&["--warmup", "10001"])),
+            Err(BenchmarkError::InvalidOptions(
+                BenchmarkOptionsError::InvalidWarmup
+            ))
+        ));
+        assert!(matches!(
+            BenchmarkRequest::try_from(parse(&["--iterations", "100001"])),
+            Err(BenchmarkError::InvalidOptions(
+                BenchmarkOptionsError::InvalidIterations
+            ))
+        ));
+        assert!(matches!(
+            BenchmarkRequest::try_from(parse(&["--year", "2024", "--part", "2"])),
+            Err(BenchmarkError::InvalidSelection(
+                RunOptionsError::MissingDay
+            ))
+        ));
+        let conflict = Cli::try_parse_from(["aoc", "bench", "--all", "--day", "1"]).unwrap_err();
+        assert_eq!(conflict.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn invalid_benchmark_options_are_rejected_before_project_and_session_access() {
+        const FIXTURE: &str = "AOC_TOOLKIT_TEST_INVALID_BENCH_OPTIONS";
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("aoc.toml"),
+            "synthetic malformed TOML",
+        )
+        .unwrap();
+        let cache = directory.path().join("cache");
+        let child = std::process::Command::new(env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "cli::commands::bench::tests::invalid_options_fixture",
+            ])
+            .current_dir(directory.path())
+            .env(FIXTURE, "1")
+            .env("AOC_TOOLKIT_CACHE_DIR", &cache)
+            .env("SESSION_ID", "synthetic;invalid")
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "{}",
+            String::from_utf8_lossy(&child.stdout)
+        );
+        assert!(!cache.exists());
+    }
+
+    #[test]
+    #[ignore = "runs in an isolated cwd with synthetic configuration"]
+    fn invalid_options_fixture() {
+        if env::var_os("AOC_TOOLKIT_TEST_INVALID_BENCH_OPTIONS").is_none() {
+            return;
+        }
+        assert!(matches!(
+            execute(parse(&["--iterations", "0"])),
+            Err(CliError::Benchmark(BenchmarkError::InvalidOptions(
+                BenchmarkOptionsError::InvalidIterations,
+            )))
+        ));
+        assert!(matches!(
+            execute(parse(&["--year", "2024", "--part", "2"])),
+            Err(CliError::Benchmark(BenchmarkError::InvalidSelection(
+                RunOptionsError::MissingDay,
+            )))
+        ));
+    }
+}

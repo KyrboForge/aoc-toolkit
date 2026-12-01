@@ -1,8 +1,10 @@
+use crate::benchmark::{BenchmarkReport, DayBenchmarkOutcome};
 use crate::runner::report::execution::ExecutionReport;
 
 pub enum CommandOutput {
     Plan(Vec<(usize, usize)>),
     Execution(ExecutionReport),
+    Benchmark(BenchmarkReport),
 }
 
 impl CommandOutput {
@@ -10,6 +12,10 @@ impl CommandOutput {
         match self {
             Self::Plan(_) => true,
             Self::Execution(report) => report.is_success(),
+            Self::Benchmark(report) => report
+                .days
+                .iter()
+                .all(|day| matches!(day.outcome, DayBenchmarkOutcome::Completed { .. })),
         }
     }
 }
