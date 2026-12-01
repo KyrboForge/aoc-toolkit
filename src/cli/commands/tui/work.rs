@@ -17,7 +17,7 @@ use crate::application::{
     },
     run::{self, RunExecution, RunOptions},
 };
-use crate::cli::commands::progress::update_readme_after_run;
+use crate::cli::commands::progress::{update_readme_after_run, update_readme_after_sync};
 use crate::client::{
     cache,
     inputs::is_cached,
@@ -139,6 +139,12 @@ impl Request {
                     StarSyncOutcome::Refreshed(_) => "Verified stars refreshed",
                     StarSyncOutcome::Cached(_) => "Using the recent verified star snapshot",
                 };
+                let notice = match update_readme_after_sync(project, &store) {
+                    Ok(Some(true)) => format!("{notice} · README updated"),
+                    Ok(Some(false)) => format!("{notice} · README up to date"),
+                    Ok(None) => notice.to_owned(),
+                    Err(error) => format!("{notice} · README warning: {}", message(error)),
+                };
                 Ok(Update::Synced(Account::load(), notice))
             }
         }
@@ -233,7 +239,7 @@ pub(super) enum Update {
         warning: Option<String>,
     },
     Created(Puzzle),
-    Synced(Account, &'static str),
+    Synced(Account, String),
     Notice(&'static str),
     Cancelled,
 }

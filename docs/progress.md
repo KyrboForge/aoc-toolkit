@@ -36,24 +36,27 @@ Without a year selector, `aoc progress` shows the current Advent of Code edition
 
 ## README export
 
-The Markdown renderer uses the same edition report as the CLI. Its summary distinguishes an absent snapshot from a verified zero and marks partial coverage as a lower bound. Its daily matrix distinguishes unknown, locked, and out-of-edition days. The README writer requires opt-in through `progress.readme.enabled`, updates only the managed section, and atomically replaces an existing file inside the project. Use `aoc progress --year 2025 --readme` to write the section. The default destination is `README.md`; `progress.readme.path` selects an existing project-relative file. An identical export leaves the file untouched.
+The Markdown renderer uses the same edition report as the CLI. Its compact table includes only editions and unlocked days with registered solvers, recorded runs, or verified earned stars. Empty editions and untouched days are omitted, even if a zero-star snapshot exists. Links point to the official edition and puzzle pages. Each displayed day distinguishes earned (⭐), missing (☆), and unknown (?) stars. The summary distinguishes an absent snapshot from a verified zero and marks partial coverage as a lower bound; completion remains relative to the full edition. The README writer requires opt-in through `progress.readme.enabled`, updates only the managed section, and atomically replaces an existing file inside the project. Use `aoc progress --year 2025 --readme` to write the section. The default destination is `README.md`; `progress.readme.path` selects an existing project-relative file. An identical export leaves the file untouched.
 
 Set `update_on_run = true` under `[progress.readme]` to refresh the README after a run records part outcomes. This writes the all-editions view from saved progress and does not request a star refresh. A README error is reported as a warning without changing the runner's exit status.
+
+When README updates are enabled, `aoc progress --sync` and TUI Sync automatically refresh the all-editions README from cached data after a successful refresh or cache reuse. Set `update_on_sync = false` to opt out. This does not make additional HTTP requests, and a README error is a warning rather than a sync failure. Explicit `--sync --readme` also exports all editions, syncing only the selected year. Plain `aoc progress` never writes the README.
 
 ```toml
 [progress.readme]
 enabled = true
 path = "README.md"
 update_on_run = true
+update_on_sync = true # default when omitted
 ```
 
-Place these markers on separate lines around the section to manage:
+New projects include the markers. In existing projects without either marker, the first enabled export appends a managed section without modifying existing content. To choose its position manually, place these markers on separate lines:
 
 ```markdown
 <!-- aoc-toolkit:progress:start -->
 <!-- aoc-toolkit:progress:end -->
 ```
 
-The managed section requires exactly one start marker followed by one end marker, each on its own line. Replacement preserves the marker lines and surrounding content, and uses the opening marker’s line ending for generated text.
+Once either marker exists, the managed section requires exactly one start marker followed by one end marker, each on its own line. Invalid or incomplete markers leave the file unchanged. Replacement preserves the marker lines and surrounding content, and uses the opening marker’s line ending for generated text.
 
 Use `aoc progress --year 2025 --readme --dry-run` to print the generated Markdown without modifying a README. The preview also supports `--all`.

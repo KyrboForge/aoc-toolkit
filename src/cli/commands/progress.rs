@@ -74,14 +74,19 @@ pub(crate) fn execute(args: &ProgressArgs) -> Result<(), CliError> {
     };
 
     if args.readme_output.readme {
-        let reports = years
-            .rev()
-            .map(|year| {
-                load_progress(year, args.sync, registered.as_deref(), &local)
-                    .map(|(_, report)| report)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let markdown = output::progress::markdown::render(&reports);
+        let markdown = if args.sync {
+            sync_stars(year)?;
+            render_all_cached(&local, registered.as_deref())?
+        } else {
+            let reports = years
+                .rev()
+                .map(|year| {
+                    load_progress(year, false, registered.as_deref(), &local)
+                        .map(|(_, report)| report)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            output::progress::markdown::render(&reports)
+        };
 
         if let Some(project) = write_target {
             let changed = update_readme(&project.root, &project.config.progress.readme, &markdown)?;
@@ -100,6 +105,17 @@ pub(crate) fn execute(args: &ProgressArgs) -> Result<(), CliError> {
             }
 
             output::progress::print_edition(&report);
+        }
+
+        if args.sync
+            && let Some(project) = &project
+        {
+            let store = LocalProgressStore::new(&project.root, project.config.project.language);
+            match update_readme_after_sync(project, &store) {
+                Ok(Some(changed)) => output::progress::print_readme_result(changed),
+                Ok(None) => {}
+                Err(error) => output::error::print_readme_warning(&error),
+            }
         }
     }
 
@@ -136,13 +152,42 @@ pub(crate) fn update_readme_after_run(
         return Ok(());
     }
 
-    let local = store.load()?;
+    update_all_cached_readme(project, store)?;
+    Ok(())
+}
+
+pub(crate) fn update_readme_after_sync(
+    project: &Project,
+    store: &LocalProgressStore,
+) -> Result<Option<bool>, CliError> {
+    let settings = &project.config.progress.readme;
+    if !settings.enabled || !settings.update_on_sync {
+        return Ok(None);
+    }
+
+    update_all_cached_readme(project, store).map(Some)
+}
+
+fn update_all_cached_readme(
+    project: &Project,
+    store: &LocalProgressStore,
+) -> Result<bool, CliError> {
+    let registered = registered_days(project).ok();
+    let markdown = render_all_cached(&store.load()?, registered.as_deref())?;
+    Ok(update_readme(
+        &project.root,
+        &project.config.progress.readme,
+        &markdown,
+    )?)
+}
+
+fn render_all_cached(
+    local: &LocalProgress,
+    registered: Option<&[(usize, usize)]>,
+) -> Result<String, CliError> {
     let reports = (2015..=current_edition_year())
         .rev()
-        .map(|year| load_progress(year, false, None, &local).map(|(_, report)| report))
+        .map(|year| load_progress(year, false, registered, local).map(|(_, report)| report))
         .collect::<Result<Vec<_>, _>>()?;
-    let markdown = output::progress::markdown::render(&reports);
-
-    update_readme(&project.root, settings, &markdown)?;
-    Ok(())
+    Ok(output::progress::markdown::render(&reports))
 }
