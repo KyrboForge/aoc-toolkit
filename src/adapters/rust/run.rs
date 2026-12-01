@@ -17,6 +17,7 @@ fn cargo_command(project: &Project) -> Command {
         .env_remove("SESSION_ID")
         .env_remove("AOC_TOOLKIT_RUNNER_REPORT_FILE")
         .env_remove("AOC_TOOLKIT_RUNNER_EXECUTION_REPORT_FILE")
+        .env_remove("AOC_TOOLKIT_RUNNER_INCLUDE_ANSWERS")
         .arg("run")
         .arg("--quiet")
         .arg("--profile")
@@ -91,7 +92,7 @@ fn output_cancellable(mut command: Command, cancelled: &AtomicBool) -> io::Resul
     // would need a concurrent reader and can stay open in a descendant.
     let mut stdout = tempfile::tempfile()?;
     command.stdout(stdout.try_clone()?);
-    let Some(status) = wait_cancellable(command, cancelled)? else {
+    let Some((status, stderr)) = wait_with_diagnostics(command, cancelled)? else {
         return Ok(None);
     };
     stdout.seek(SeekFrom::Start(0))?;
@@ -100,7 +101,7 @@ fn output_cancellable(mut command: Command, cancelled: &AtomicBool) -> io::Resul
     Ok(Some(Output {
         status,
         stdout: bytes,
-        stderr: Vec::new(),
+        stderr,
     }))
 }
 
@@ -123,6 +124,7 @@ pub(crate) struct RunnerReports {
     pub status: ExitStatus,
     pub progress: Option<Vec<u8>>,
     pub execution: Option<Vec<u8>>,
+    pub stderr: Vec<u8>,
 }
 
 pub(crate) fn run_with_report(
@@ -130,6 +132,7 @@ pub(crate) fn run_with_report(
     options: &RunOptions,
     input_dir: &Path,
     cancelled: Option<&AtomicBool>,
+    include_answers: bool,
 ) -> io::Result<Option<RunnerReports>> {
     let directory = tempfile::tempdir()?;
     let progress_path = directory.path().join("progress.json");
@@ -140,25 +143,56 @@ pub(crate) fn run_with_report(
         .env("AOC_TOOLKIT_RUNNER_REPORT_FILE", &progress_path)
         .env("AOC_TOOLKIT_RUNNER_EXECUTION_REPORT_FILE", &execution_path);
 
-    let status = if let Some(cancelled) = cancelled {
-        let Some(status) = run_cancellable(command, cancelled)? else {
+    if include_answers {
+        command.env("AOC_TOOLKIT_RUNNER_INCLUDE_ANSWERS", "1");
+    }
+
+    let (status, stderr) = if let Some(cancelled) = cancelled {
+        command.stdout(Stdio::null());
+        let Some(result) = wait_with_diagnostics(command, cancelled)? else {
             return Ok(None);
         };
-        status
+        result
     } else {
-        command.status()?
+        (command.status()?, Vec::new())
     };
 
     Ok(Some(RunnerReports {
         status,
         progress: read_optional_report(&progress_path)?,
         execution: read_optional_report(&execution_path)?,
+        stderr,
     }))
 }
 
-fn run_cancellable(mut command: Command, cancelled: &AtomicBool) -> io::Result<Option<ExitStatus>> {
-    command.stdout(Stdio::null());
-    wait_cancellable(command, cancelled)
+fn wait_with_diagnostics(
+    mut command: Command,
+    cancelled: &AtomicBool,
+) -> io::Result<Option<(ExitStatus, Vec<u8>)>> {
+    const DIAGNOSTIC_LIMIT: u64 = 32 * 1024;
+    if cancelled.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+
+    let mut stderr = tempfile::tempfile()?;
+    command
+        .env("CARGO_TERM_COLOR", "never")
+        .stderr(stderr.try_clone()?);
+    let Some(status) = wait_cancellable(command, cancelled)? else {
+        return Ok(None);
+    };
+    let mut diagnostics = Vec::new();
+    if !status.success() {
+        let start = stderr.metadata()?.len().saturating_sub(DIAGNOSTIC_LIMIT);
+        stderr.seek(SeekFrom::Start(start))?;
+        if start > 0 {
+            diagnostics.extend_from_slice(b"[Earlier diagnostics omitted]\n");
+        }
+        stderr
+            .take(DIAGNOSTIC_LIMIT)
+            .read_to_end(&mut diagnostics)?;
+    }
+    Ok(Some((status, diagnostics)))
 }
 
 fn wait_cancellable(
@@ -169,7 +203,7 @@ fn wait_cancellable(
         return Ok(None);
     }
 
-    command.stdin(Stdio::null()).stderr(Stdio::null());
+    command.stdin(Stdio::null());
 
     let mut command = CommandWrap::from(command);
     #[cfg(unix)]
@@ -212,7 +246,7 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use super::{output_cancellable, run_cancellable};
+    use super::{output_cancellable, wait_with_diagnostics};
 
     const FIXTURE_ADDRESS: &str = "AOC_TOOLKIT_TEST_PROCESS_TREE_ADDRESS";
     const FIXTURE_LEAF: &str = "AOC_TOOLKIT_TEST_PROCESS_TREE_LEAF";
@@ -222,7 +256,11 @@ mod tests {
         let command = Command::new("aoc-toolkit-nonexistent-test-command");
         let cancelled = AtomicBool::new(true);
 
-        assert!(run_cancellable(command, &cancelled).unwrap().is_none());
+        assert!(
+            wait_with_diagnostics(command, &cancelled)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -278,6 +316,18 @@ mod tests {
 
         assert!(output.status.success());
         assert!(String::from_utf8_lossy(&output.stdout).contains("process_tree_fixture"));
+    }
+
+    #[test]
+    fn captures_failed_background_command_diagnostics() {
+        let mut command = fixture_command();
+        command.arg("--synthetic-unsupported-option");
+        let (status, diagnostics) = wait_with_diagnostics(command, &AtomicBool::new(false))
+            .unwrap()
+            .unwrap();
+
+        assert!(!status.success());
+        assert!(String::from_utf8_lossy(&diagnostics).contains("synthetic-unsupported-option"));
     }
 
     fn accept_fixture(listener: &TcpListener) -> io::Result<TcpStream> {

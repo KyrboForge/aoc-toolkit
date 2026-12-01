@@ -45,7 +45,11 @@ The fetch use case resolves the requested unlocked puzzles through the edition c
 The TUI keeps the terminal event loop on the calling thread and runs one project
 operation at a time on a background worker. It uses the same registry, runner,
 scaffold, and progress services as the CLI. Its startup checks only local
-session and cache metadata. Cancellable Cargo commands run in a process group
+session and cache metadata. For TUI runs, the CLI opts into execution report
+version 2 with solver answers. Older runners can still return version 1.
+Answers stay in the temporary report and the TUI session. Progress reports
+and snapshots use their existing answer-free format. Failed background Cargo
+commands supply a bounded stderr tail for the diagnostics view. Cancellable Cargo commands run in a process group
 on Unix or a Job Object on Windows. The terminal is restored before shutdown
 waits for the worker.
 

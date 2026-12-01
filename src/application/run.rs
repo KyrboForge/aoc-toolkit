@@ -27,7 +27,7 @@ pub struct RunOptions {
 ///
 /// Returns an error if planning, input preparation, or process execution fails.
 pub fn execute(project: &Project, options: &RunOptions) -> Result<ExitStatus, RunError> {
-    execute_inner(project, options, false, None).map(|execution| execution.status)
+    execute_inner(project, options, false, None, false).map(|execution| execution.status)
 }
 
 /// Executes a project's configured runner and requests its reports.
@@ -40,7 +40,7 @@ pub fn execute_with_report(
     project: &Project,
     options: &RunOptions,
 ) -> Result<RunExecution, RunError> {
-    execute_inner(project, options, true, None)
+    execute_inner(project, options, true, None, false)
 }
 
 /// Executes a runner whose execution process can be cancelled by the caller.
@@ -59,13 +59,23 @@ pub fn execute_with_cancellable_runner(
     options: &RunOptions,
     cancelled: &AtomicBool,
 ) -> Result<RunExecution, RunError> {
-    execute_inner(project, options, true, Some(cancelled))
+    execute_inner(project, options, true, Some(cancelled), false)
+}
+
+#[cfg(feature = "tui")]
+pub(crate) fn execute_for_tui(
+    project: &Project,
+    options: &RunOptions,
+    cancelled: &AtomicBool,
+) -> Result<RunExecution, RunError> {
+    execute_inner(project, options, true, Some(cancelled), true)
 }
 
 pub struct RunExecution {
     pub status: ExitStatus,
     pub progress_report: Option<ProgressReport>,
     pub execution_report: Option<RunnerExecutionReport>,
+    pub diagnostics: String,
 }
 
 fn execute_inner(
@@ -73,6 +83,7 @@ fn execute_inner(
     options: &RunOptions,
     request_report: bool,
     cancelled: Option<&AtomicBool>,
+    include_answers: bool,
 ) -> Result<RunExecution, RunError> {
     options.validate()?;
 
@@ -96,6 +107,7 @@ fn execute_inner(
             status: output.status,
             progress_report: None,
             execution_report: None,
+            diagnostics: String::from_utf8_lossy(&output.stderr).into_owned(),
         });
     }
 
@@ -119,22 +131,29 @@ fn execute_inner(
         inputs.get(year, day)?;
     }
 
-    let (status, progress_bytes, execution_bytes) = match project.config.project.language {
+    let (status, progress_bytes, execution_bytes, stderr) = match project.config.project.language {
         Language::Rust if request_report => {
             let reports = adapters::rust::run_with_report(
                 project,
                 options,
                 inputs.account_root(),
                 cancelled,
+                include_answers,
             )?
             .ok_or(RunError::Cancelled)?;
 
-            (reports.status, reports.progress, reports.execution)
+            (
+                reports.status,
+                reports.progress,
+                reports.execution,
+                reports.stderr,
+            )
         }
         Language::Rust => (
             adapters::rust::run(project, options, inputs.account_root())?,
             None,
             None,
+            Vec::new(),
         ),
     };
 
@@ -144,13 +163,16 @@ fn execute_inner(
         .transpose()?;
     let execution_report = execution_bytes
         .as_deref()
-        .map(|bytes| RunnerExecutionReport::decode(bytes, progress_report.as_ref()))
+        .map(|bytes| {
+            RunnerExecutionReport::decode(bytes, progress_report.as_ref(), include_answers)
+        })
         .transpose()?;
 
     Ok(RunExecution {
         status,
         progress_report,
         execution_report,
+        diagnostics: String::from_utf8_lossy(&stderr).into_owned(),
     })
 }
 

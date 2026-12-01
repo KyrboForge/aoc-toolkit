@@ -163,16 +163,20 @@ Use `aoc progress --all --readme --dry-run` to preview the Markdown. See [progre
 
 ## Terminal UI
 
-Run `aoc tui` from an Advent of Code project. The terminal UI shows the edition
-calendar, registered solvers, last local outcomes, cached verified stars, and
-whether the selected input is cached for the recognized session.
+Run `aoc tui` from an Advent of Code project. The dashboard shows the edition
+summary, the latest unlocked puzzle, verified stars, and the last run from
+this session. Browse the calendar for solver registration, local outcomes,
+and the selected puzzle's input cache status.
 
 | Keys | Action |
 | --- | --- |
+| Tab / t | Switch between dashboard and puzzles / jump to the latest puzzle from the dashboard |
 | ← / → | Change year from the day list |
 | ↑ / ↓ | Select a day or part |
 | Enter / Esc | Open day details / return to the day list |
 | r / Enter in details | Run both parts from the day list, or the selected part in details |
+| R / d | Rerun the same day and parts as the last attempt / reopen the result or diagnostics |
+| f | Fetch the selected unlocked puzzle's input |
 | n, then y | Create and register a solver for an unlocked day |
 | o | Open the selected puzzle in the browser |
 | u / s | Reload local project data / refresh verified stars for the year |
@@ -182,12 +186,15 @@ whether the selected input is cached for the recognized session.
 Registry loading and solver runs use the configured local Cargo runner and run
 in the background. Cancellation stops the Cargo process tree during planning
 or execution. An input request already in flight may take until its timeout.
-The results show local outcomes and measured times. Use `aoc run` to print
-answers or investigate compiler diagnostics. The TUI saves progress through the
-same store as the CLI, including an opted-in README refresh after a run.
+The scrollable result shows outcomes, measured times, solver answers, and
+compiler diagnostics. An older project runner can still return timings without
+answers. Update the project's `aoc-toolkit` dependency to enable answer display.
+Answers are transferred through a temporary execution report and are not saved
+in the project's progress or README. The TUI saves progress through the same
+store as the CLI, including an opted-in README refresh after a run.
 
 The account and cache indicators use local data. Opening the TUI does not
-verify the session over the network. Running a solver can fetch its input, and
+verify the session over the network. Running a solver or pressing `f` can fetch its input, and
 `s` explicitly requests a star refresh. `aoc tui --demo` works offline with
 sample data and requires no project.
 

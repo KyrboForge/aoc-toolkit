@@ -91,8 +91,10 @@ impl Command for Run {
         }
 
         if let Some(path) = execution_report_file.as_deref() {
+            let include_answers =
+                std::env::var("AOC_TOOLKIT_RUNNER_INCLUDE_ANSWERS").as_deref() == Ok("1");
             report
-                .write_execution_report(path)
+                .write_execution_report(path, include_answers)
                 .map_err(CommandError::WriteExecutionReport)?;
         }
 

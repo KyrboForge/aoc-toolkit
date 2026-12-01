@@ -12,6 +12,10 @@ pub enum RegistryError {
     #[error("Runner registry command failed ({0})")]
     RunnerFailed(ExitStatus),
 
+    #[cfg(feature = "tui")]
+    #[error("Runner registry command failed ({status})")]
+    RunnerDiagnostics { status: ExitStatus, stderr: String },
+
     #[error("Cannot decode runner registry: {0}")]
     Decode(#[from] serde_json::Error),
 
@@ -40,6 +44,16 @@ pub(crate) fn registered_days_cancellable(
     let output = match project.config.project.language {
         Language::Rust => adapters::rust::registry_cancellable(project, cancelled)?,
     };
+    if let Some(output) = &output
+        && !output.status.success()
+        && !output.stderr.is_empty()
+    {
+        return Err(RegistryError::RunnerDiagnostics {
+            status: output.status,
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        });
+    }
+
     output.as_ref().map(decode_output).transpose()
 }
 

@@ -1,4 +1,6 @@
+mod dashboard;
 mod picker;
+mod result;
 mod view;
 mod work;
 
@@ -85,6 +87,7 @@ fn event_loop(
                 && let Some(project) = project
             {
                 *task = Some(Task::spawn(Arc::clone(project), request)?);
+                picker.started(request);
             }
         }
     }
