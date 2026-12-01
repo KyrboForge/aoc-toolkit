@@ -493,7 +493,7 @@ impl Picker {
                 if let Some(data) = &mut self.data {
                     data.account = account;
                 }
-                notice.into()
+                notice
             }
             Ok(Update::Notice(notice)) => notice.into(),
             Ok(Update::Cancelled) => "Cancelled".into(),

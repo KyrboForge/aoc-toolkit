@@ -963,3 +963,65 @@ fn verify_automatic_readme_update(root: &Path, cache: &Path, readme: &Path, prev
     assert!(!cache.join("download.lock").exists());
     assert!(!account_dir.join("2025.attempt").exists());
 }
+
+#[test]
+fn sync_refreshes_all_readme_editions_from_cache_and_respects_opt_out() {
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    let cache = root.join("cache");
+    prepare_cache(&cache);
+    assert_success(&aoc(root, &cache, &["init", "--name", "sync-readme-test"]));
+    use_local_toolkit(root);
+
+    let config_path = root.join("aoc.toml");
+    let config = fs::read_to_string(&config_path).unwrap();
+    fs::write(&config_path, format!("{config}\n[progress.readme]\nenabled = true\n")).unwrap();
+
+    let readme_path = root.join("README.md");
+    let original = "# Existing project\n\nManual notes.\n";
+    fs::write(&readme_path, original).unwrap();
+    let account_dir = cache.join("stars").join(TEST_ACCOUNT_ID.to_string());
+    fs::create_dir_all(&account_dir).unwrap();
+    fs::write(
+        account_dir.join("2025.json"),
+        br#"{
+            "schema_version": 1,
+            "year": 2025,
+            "synced_at_unix_seconds": 1000,
+            "stars_by_day": [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        }"#,
+    )
+    .unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    fs::write(account_dir.join("2025.attempt"), now.to_string()).unwrap();
+
+    let args = ["progress", "--year", "2025", "--sync"];
+    assert_success(&aoc(root, &cache, &args));
+    let updated = fs::read_to_string(&readme_path).unwrap();
+    assert!(updated.starts_with(original));
+    assert!(updated.contains("| 2025 | 2/24 | 1/12 | 8% |"));
+    assert!(updated.contains("| 2024 | Unknown | Unknown | Unknown |"));
+    assert!(!cache.join("download.lock").exists());
+
+    let output = aoc(root, &cache, &args);
+    assert_success(&output);
+    assert_stdout_contains(&output, "README progress section is already up to date");
+    assert_eq!(fs::read_to_string(&readme_path).unwrap(), updated);
+
+    fs::write(&readme_path, original).unwrap();
+    fs::write(
+        &config_path,
+        format!("{config}\n[progress.readme]\nenabled = true\nupdate_on_sync = false\n"),
+    )
+    .unwrap();
+    assert_success(&aoc(root, &cache, &args));
+    assert_eq!(fs::read_to_string(&readme_path).unwrap(), original);
+
+    let output = aoc(root, &cache, &["progress", "--year", "2025", "--sync", "--readme"]);
+    assert_success(&output);
+    assert_eq!(fs::read_to_string(&readme_path).unwrap(), updated);
+    assert!(!cache.join("download.lock").exists());
+}
