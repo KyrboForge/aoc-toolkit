@@ -491,3 +491,47 @@ fn session_verification_uses_shared_request_lock() {
 
     server.join().unwrap();
 }
+
+#[cfg(feature = "cli")]
+#[test]
+fn fetches_signed_in_edition_calendar() {
+    let (url, server) = serve_once(
+        "200 OK",
+        "Content-Type: text/html\r\n",
+        br#"<a href="/2025/auth/logout">Log Out</a><pre class="calendar"></pre>"#,
+    );
+    let root = tempfile::tempdir().unwrap();
+    let client = AocHttpClient::for_test(&url).unwrap();
+
+    let document = client
+        .fetch_calendar_at(root.path(), 2025, "test-session")
+        .unwrap();
+
+    assert!(has_logout_link(&document));
+    let request = server.join().unwrap();
+    assert!(request.starts_with("GET /2025 HTTP/1.1\r\n"));
+    assert!(
+        request
+            .lines()
+            .any(|line| line.eq_ignore_ascii_case("cookie: session=test-session")),
+    );
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn rejects_a_logged_out_calendar_even_with_http_200() {
+    let (url, server) = serve_once(
+        "200 OK",
+        "Content-Type: text/html\r\n",
+        br#"<a href="/2025/auth/login">Log In</a><pre class="calendar"></pre>"#,
+    );
+    let root = tempfile::tempdir().unwrap();
+    let client = AocHttpClient::for_test(&url).unwrap();
+
+    assert!(matches!(
+        client.fetch_calendar_at(root.path(), 2025, "test-session"),
+        Err(ClientError::InvalidResponse),
+    ));
+
+    server.join().unwrap();
+}

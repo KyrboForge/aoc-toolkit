@@ -116,6 +116,19 @@ impl AocHttpClient {
         Ok(document)
     }
 
+    #[cfg(feature = "cli")]
+    pub(crate) fn fetch_calendar_at(
+        &self,
+        root: &Path,
+        year: usize,
+        session: &str,
+    ) -> Result<Html, ClientError> {
+        let path = format!("/{year}");
+        let _guard = cache::lock(&root.join("download.lock"))?;
+
+        cache::with_request_cooldown(|| self.authenticated_html(&path, session))
+    }
+
     pub(crate) fn verify_session_at(&self, root: &Path, session: &str) -> Result<u64, ClientError> {
         let _guard = cache::lock(&root.join("download.lock"))?;
 
