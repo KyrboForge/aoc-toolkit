@@ -42,6 +42,12 @@ Commands parse arguments, coordinate use cases and determine exit status. Applic
 
 The fetch use case resolves the requested unlocked puzzles through the edition calendar before accessing credentials. Bulk acquisition is sequential, stops on the first error and shares the same cache and download path as run. A persistent `download.lock` file at the cache root coordinates downloads across accounts and processes using the same cache. Cache hits bypass the lock; misses recheck the cache after acquiring it, then download and atomically persist the input if still absent. Settings verification acquires the same lock. Both paths hold it during the operation and for a two-second cooldown after completion, including errors. This does not coordinate different cache roots, other devices, or cooldowns interrupted by process termination.
 
+The global CLI opens the TUI by default only when no subcommand is supplied,
+the TUI feature is enabled, and both stdin and stdout are terminals. Otherwise
+bare invocation prints help. A missing project opens a welcome screen; project
+initialization requires explicit confirmation and uses the existing scaffold
+use case. Malformed or unreadable project configuration remains an error.
+
 The TUI keeps the terminal event loop on the calling thread and runs one project
 operation at a time on a background worker. It uses the same registry, runner,
 scaffold, and progress services as the CLI. Its startup checks only local
