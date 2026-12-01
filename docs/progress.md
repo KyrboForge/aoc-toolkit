@@ -36,6 +36,22 @@ Without a year selector, `aoc progress` shows the current Advent of Code edition
 
 ## README export
 
-The Markdown renderer uses the same edition report as the CLI. Its summary distinguishes an absent snapshot from a verified zero and marks partial coverage as a lower bound. Its daily matrix distinguishes unknown, locked, and out-of-edition days. The README writer requires opt-in through `progress.readme.enabled`, updates only the managed section, and atomically replaces an existing file inside the project. Use `aoc progress --year 2025 --readme` to write the section. The default destination is `README.md`; `progress.readme.path` selects an existing project-relative file. An identical export leaves the file untouched. The managed section requires exactly one start marker followed by one end marker, each on its own line. Replacement preserves the marker lines and surrounding content, and uses the opening marker’s line ending for generated text.
+The Markdown renderer uses the same edition report as the CLI. Its summary distinguishes an absent snapshot from a verified zero and marks partial coverage as a lower bound. Its daily matrix distinguishes unknown, locked, and out-of-edition days. The README writer requires opt-in through `progress.readme.enabled`, updates only the managed section, and atomically replaces an existing file inside the project. Use `aoc progress --year 2025 --readme` to write the section. The default destination is `README.md`; `progress.readme.path` selects an existing project-relative file. An identical export leaves the file untouched.
+
+Set `update_on_run = true` under `[progress.readme]` to refresh the README after a run records part outcomes. This writes the all-editions view from saved progress and does not request a star refresh. A README error is reported as a warning without changing the runner's exit status.
+
+```toml
+[progress.readme]
+enabled = true
+path = "README.md"
+update_on_run = true
+```
+
+Place these markers on separate lines around the section to manage:
+
+```markdown
+<!-- aoc-toolkit:progress:start -->
+<!-- aoc-toolkit:progress:end -->
+``` The managed section requires exactly one start marker followed by one end marker, each on its own line. Replacement preserves the marker lines and surrounding content, and uses the opening marker’s line ending for generated text.
 
 Use `aoc progress --year 2025 --readme --dry-run` to print the generated Markdown without modifying a README. The preview also supports `--all`.
