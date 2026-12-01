@@ -61,4 +61,12 @@ pub enum CliError {
 
     #[error(transparent)]
     ReadmeWrite(#[from] ReadmeWriteError),
+
+    #[cfg(feature = "tui")]
+    #[error("The terminal UI requires an interactive terminal")]
+    TuiTerminalRequired,
+
+    #[cfg(feature = "tui")]
+    #[error("Terminal UI failed: {0}")]
+    Tui(#[source] std::io::Error),
 }

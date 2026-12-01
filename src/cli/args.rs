@@ -37,4 +37,8 @@ pub enum Commands {
 
     /// Read or synchronize verified Advent of Code stars
     Progress(ProgressArgs),
+
+    /// Open the interactive Advent of Code interface
+    #[cfg(feature = "tui")]
+    Tui,
 }
