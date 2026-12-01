@@ -61,3 +61,12 @@ pub(crate) fn execute(args: InitArgs) -> Result<(), CliError> {
 
     Ok(())
 }
+
+#[cfg(feature = "tui")]
+pub(crate) fn execute_current() -> Result<(), CliError> {
+    execute(InitArgs {
+        destination: PathBuf::from("."),
+        name: None,
+        language: LanguageArg::Rust,
+    })
+}
