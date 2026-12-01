@@ -209,7 +209,8 @@ store as the CLI, including an opted-in README refresh after a run.
 The account and cache indicators use local data. Opening the TUI does not
 verify the session over the network. Running a solver or pressing `f` can fetch its input, and
 `s` explicitly requests a star refresh. `aoc tui --demo` works offline with
-sample data and requires no project.
+sample data and requires no project. See the [execution report guide](docs/structured-execution.md)
+for compatibility and cancellation behavior.
 
 ## Cargo features
 
