@@ -28,6 +28,8 @@ The application can explicitly refresh verified stars for the effective account 
 
 A macOS smoke test successfully refreshed the signed-in 2025 calendar, reused the snapshot on an immediate second sync, and read it offline. All three invocations reported the same successful sync timestamp. The live snapshot contained zero stars; synthetic tests cover nonzero star counts.
 
+The edition report combines the local progress model with a matching verified star snapshot. It derives earned stars, possible stars, and completed days for use by both CLI and README renderers.
+
 ## README export
 
 The proposed Markdown export will use the same progress model as the CLI. File updates will be opt-in and scoped to a managed section. Preview will allow inspecting the generated Markdown before writing any changes.
