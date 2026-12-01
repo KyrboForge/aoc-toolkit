@@ -26,9 +26,7 @@ fn explicit_help_and_version_remain_available() {
 
     let version = aoc().arg("--version").output().unwrap();
     assert!(version.status.success());
-    assert!(
-        String::from_utf8_lossy(&version.stdout).contains(env!("CARGO_PKG_VERSION"))
-    );
+    assert!(String::from_utf8_lossy(&version.stdout).contains(env!("CARGO_PKG_VERSION")));
 }
 
 #[test]
