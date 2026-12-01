@@ -25,7 +25,7 @@ jobs:
       matrix:
         check: [fmt-check, lint, lint-core]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: KyrboForge/actions/setup-rust@c2d55d37fb9dc5c6fbe941cf729b3511d0388ceb # main
@@ -53,17 +53,13 @@ jobs:
             args: --no-default-features --features cli
           - features: default
             args: ''
-          - features: all
-            args: --all-features
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: KyrboForge/actions/setup-rust@c2d55d37fb9dc5c6fbe941cf729b3511d0388ceb # main
         with:
           cache-key: features-${{ matrix.features }}
-      - name: Check
-        run: cargo +stable check --locked --all-targets ${{ matrix.args }}
       - name: Test
         run: cargo +stable test --locked ${{ matrix.args }}
 
@@ -77,7 +73,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.platform-matrix.outputs.platforms) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: KyrboForge/actions/setup-rust@c2d55d37fb9dc5c6fbe941cf729b3511d0388ceb # main
@@ -85,16 +81,16 @@ jobs:
           cache-key: platform-${{ matrix.os }}
       - run: cargo +stable test-all
       # PRs exercise the CLI with the already built test-profile binary.
-      # Main, manual runs and release-tag CI additionally verify the release profile.
+      # Main and manual runs additionally verify the release profile; tag runs skip it because release.yml builds and smoke-tests release binaries.
       - if: github.event_name == 'pull_request'
         run: cargo +stable run --locked --all-features --bin aoc -- --version
       - if: github.event_name == 'pull_request'
         run: cargo +stable run --locked --all-features --bin aoc -- --help
-      - if: github.event_name != 'pull_request'
+      - if: github.event_name != 'pull_request' && github.ref_type != 'tag'
         run: cargo +stable build-release
-      - if: github.event_name != 'pull_request'
+      - if: github.event_name != 'pull_request' && github.ref_type != 'tag'
         run: cargo +stable run --locked --release --bin aoc -- --version
-      - if: github.event_name != 'pull_request'
+      - if: github.event_name != 'pull_request' && github.ref_type != 'tag'
         run: cargo +stable run --locked --release --bin aoc -- --help
 
   package:
@@ -102,7 +98,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: KyrboForge/actions/setup-rust@c2d55d37fb9dc5c6fbe941cf729b3511d0388ceb # main

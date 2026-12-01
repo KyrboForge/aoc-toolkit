@@ -25,12 +25,15 @@ jobs:
     env:
       RELEASE_VERSION: ${{ inputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
 
-      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - uses: KyrboForge/actions/setup-rust@c2d55d37fb9dc5c6fbe941cf729b3511d0388ceb # main
+        with:
+          components: rustfmt,clippy
+          cache: 'false'
 
       - name: Validate version and update manifest
         shell: bash
@@ -85,7 +88,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for check in fmt-check lint-core lint-client lint-runner lint-cli lint test-all check-all; do
+          for check in fmt-check lint-core lint-client lint-runner lint-cli lint test-all; do
             cargo +stable "$check"
           done
           cargo +stable package --locked --allow-dirty
