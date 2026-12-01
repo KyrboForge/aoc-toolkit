@@ -81,14 +81,15 @@ impl AocHttpClient {
     }
 
     fn verify_session_response(&self, session: &str) -> Result<u64, ClientError> {
+        let document = self.authenticated_html("/settings", session)?;
+        parse_account_id(&document).ok_or(ClientError::AccountIdentityUnavailable)
+    }
+
+    fn authenticated_html(&self, path: &str, session: &str) -> Result<Html, ClientError> {
         let cookie = session_cookie(session)?;
+        let url = format!("{}{path}", self.base_url);
 
-        let response = self
-            .client
-            .get(format!("{}/settings", self.base_url))
-            .header(COOKIE, cookie)
-            .send()?;
-
+        let response = self.client.get(url).header(COOKIE, cookie).send()?;
         let status = response.status();
 
         if status.is_redirection() {
@@ -105,17 +106,16 @@ impl AocHttpClient {
         validate_mime_type(content_type, "text/html")?;
 
         let bytes = response.bytes()?;
-
         let body = std::str::from_utf8(&bytes).map_err(|_| ClientError::InvalidResponse)?;
-
         let document = Html::parse_document(body);
 
         if !has_logout_link(&document) {
             return Err(ClientError::InvalidResponse);
         }
 
-        parse_account_id(&document).ok_or(ClientError::AccountIdentityUnavailable)
+        Ok(document)
     }
+
     pub(crate) fn verify_session_at(&self, root: &Path, session: &str) -> Result<u64, ClientError> {
         let _guard = cache::lock(&root.join("download.lock"))?;
 
