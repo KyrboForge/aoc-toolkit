@@ -76,23 +76,37 @@ fn run_command(project: &Project, options: &RunOptions, input_dir: &Path) -> Com
     command
 }
 
+pub(crate) struct RunnerReports {
+    pub status: ExitStatus,
+    pub progress: Option<Vec<u8>>,
+    pub execution: Option<Vec<u8>>,
+}
+
 pub(crate) fn run_with_report(
     project: &Project,
     options: &RunOptions,
     input_dir: &Path,
-) -> io::Result<(ExitStatus, Option<Vec<u8>>)> {
+) -> io::Result<RunnerReports> {
     let directory = tempfile::tempdir()?;
-    let report_path = directory.path().join("progress.json");
+    let progress_path = directory.path().join("progress.json");
+    let execution_path = directory.path().join("execution.json");
 
     let status = run_command(project, options, input_dir)
-        .env("AOC_TOOLKIT_RUNNER_REPORT_FILE", &report_path)
+        .env("AOC_TOOLKIT_RUNNER_REPORT_FILE", &progress_path)
+        .env("AOC_TOOLKIT_RUNNER_EXECUTION_REPORT_FILE", &execution_path)
         .status()?;
 
-    let report = match std::fs::read(&report_path) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
+    Ok(RunnerReports {
+        status,
+        progress: read_optional_report(&progress_path)?,
+        execution: read_optional_report(&execution_path)?,
+    })
+}
 
-    Ok((status, report))
+fn read_optional_report(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }

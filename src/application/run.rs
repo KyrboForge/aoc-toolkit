@@ -1,5 +1,9 @@
+mod execution_report;
 mod progress_report;
 
+pub use execution_report::{
+    ExecutionDay, ExecutionDuration, ExecutionPart, ExecutionReportError, RunnerExecutionReport,
+};
 pub use progress_report::{
     DayFailure, DayProgress, PartProgress, PartStatus, ProgressReport, ProgressReportError,
 };
@@ -41,6 +45,7 @@ pub fn execute_with_report(
 pub struct RunExecution {
     pub status: ExitStatus,
     pub progress_report: Option<ProgressReport>,
+    pub execution_report: Option<RunnerExecutionReport>,
 }
 
 fn execute_inner(
@@ -58,6 +63,7 @@ fn execute_inner(
         return Ok(RunExecution {
             status: output.status,
             progress_report: None,
+            execution_report: None,
         });
     }
 
@@ -73,29 +79,35 @@ fn execute_inner(
     }
 
     let mut inputs = InputStore::global()?;
-
     for &(year, day) in &days {
         inputs.get(year, day)?;
     }
 
-    let (status, report_bytes) = match project.config.project.language {
+    let (status, progress_bytes, execution_bytes) = match project.config.project.language {
         Language::Rust if request_report => {
-            adapters::rust::run_with_report(project, options, inputs.account_root())?
+            let reports = adapters::rust::run_with_report(project, options, inputs.account_root())?;
+            (reports.status, reports.progress, reports.execution)
         }
         Language::Rust => (
             adapters::rust::run(project, options, inputs.account_root())?,
             None,
+            None,
         ),
     };
 
-    let progress_report = report_bytes
+    let progress_report = progress_bytes
         .as_deref()
         .map(|bytes| ProgressReport::decode(bytes, &days, options.part))
+        .transpose()?;
+    let execution_report = execution_bytes
+        .as_deref()
+        .map(|bytes| RunnerExecutionReport::decode(bytes, progress_report.as_ref()))
         .transpose()?;
 
     Ok(RunExecution {
         status,
         progress_report,
+        execution_report,
     })
 }
 
@@ -158,4 +170,7 @@ pub enum RunError {
 
     #[error(transparent)]
     InvalidProgressReport(#[from] ProgressReportError),
+
+    #[error(transparent)]
+    InvalidExecutionReport(#[from] ExecutionReportError),
 }
