@@ -1,7 +1,13 @@
+use std::env;
+
 use clap::Args;
 
-use crate::application::progress::{StarSyncOutcome, cached_stars, sync_stars};
+use crate::application::progress::{
+    EditionProgress, LocalProgress, LocalProgressStore, StarSyncOutcome, cached_stars,
+    registered_days, sync_stars,
+};
 use crate::cli::{error::CliError, output};
+use crate::project::{Project, ProjectError};
 
 #[derive(Debug, Args)]
 pub struct ProgressArgs {
@@ -16,21 +22,34 @@ pub struct ProgressArgs {
 
 pub(crate) fn execute(args: &ProgressArgs) -> Result<(), CliError> {
     let year = usize::from(args.year);
+    let cwd = env::current_dir().map_err(CliError::CurrentDirectory)?;
 
-    if args.sync {
-        match sync_stars(year)? {
-            StarSyncOutcome::Refreshed(snapshot) => {
-                output::progress::print_snapshot(year, "Refreshed", &snapshot);
-            }
-            StarSyncOutcome::Cached(snapshot) => {
-                output::progress::print_snapshot(year, "Cached", &snapshot);
-            }
+    let (local, registered) = match Project::discover(&cwd) {
+        Ok(project) => {
+            let store = LocalProgressStore::new(&project.root, project.config.project.language);
+            (store.load()?, registered_days(&project).ok())
         }
-    } else if let Some(snapshot) = cached_stars(year)? {
-        output::progress::print_snapshot(year, "Cached", &snapshot);
+        Err(ProjectError::NotFound { .. }) => (LocalProgress::default(), None),
+        Err(error) => return Err(error.into()),
+    };
+
+    let (source, snapshot) = if args.sync {
+        match sync_stars(year)? {
+            StarSyncOutcome::Refreshed(snapshot) => ("Refreshed", Some(snapshot)),
+            StarSyncOutcome::Cached(snapshot) => ("Cached", Some(snapshot)),
+        }
+    } else {
+        ("Cached", cached_stars(year)?)
+    };
+
+    if let Some(snapshot) = &snapshot {
+        output::progress::print_snapshot(year, source, snapshot);
     } else {
         output::progress::print_missing_snapshot(year);
     }
+
+    let report = EditionProgress::new(year, registered.as_deref(), &local, snapshot.as_ref());
+    output::progress::print_edition(&report);
 
     Ok(())
 }

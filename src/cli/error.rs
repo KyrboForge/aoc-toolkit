@@ -4,7 +4,7 @@ use crate::application::auth::ClientError;
 use crate::application::fetch::FetchError;
 use crate::application::init::InitError;
 use crate::application::new::NewError;
-use crate::application::progress::StarSyncError;
+use crate::application::progress::{LocalProgressStoreError, StarSyncError};
 use crate::application::run::RunError;
 use crate::project::ProjectError;
 
@@ -52,4 +52,7 @@ pub enum CliError {
 
     #[error(transparent)]
     Progress(#[from] StarSyncError),
+
+    #[error(transparent)]
+    LocalProgress(#[from] LocalProgressStoreError),
 }
