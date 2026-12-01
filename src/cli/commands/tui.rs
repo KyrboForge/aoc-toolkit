@@ -2,6 +2,7 @@ mod dashboard;
 mod picker;
 mod result;
 mod view;
+mod welcome;
 mod work;
 
 use std::io::{self, IsTerminal};
@@ -12,7 +13,7 @@ use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier
 use ratatui::DefaultTerminal;
 
 use crate::cli::error::CliError;
-use crate::project::Project;
+use crate::project::{Project, ProjectError};
 
 use picker::Picker;
 use work::{Request, Task};
@@ -26,7 +27,18 @@ pub(crate) fn execute(demo: bool) -> Result<(), CliError> {
         None
     } else {
         let cwd = std::env::current_dir().map_err(CliError::CurrentDirectory)?;
-        Some(Arc::new(Project::discover(&cwd)?))
+        let project = match Project::discover(&cwd) {
+            Ok(project) => project,
+            Err(ProjectError::NotFound { .. }) => {
+                if !welcome::choose_init(&cwd)? {
+                    return Ok(());
+                }
+                super::init::execute_current()?;
+                Project::discover(&cwd)?
+            }
+            Err(error) => return Err(error.into()),
+        };
+        Some(Arc::new(project))
     };
     let mut terminal = match ratatui::try_init() {
         Ok(terminal) => terminal,
