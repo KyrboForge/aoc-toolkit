@@ -9,7 +9,9 @@ on:
 
 permissions:
   contents: read
-
+concurrency:
+  group: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')) && format('ci-ref-{0}', github.ref) || format('ci-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
 jobs:
   quality:
     name: Quality / ${{ matrix.check }}
