@@ -1,4 +1,9 @@
+use std::fs::File;
+use std::io::{self, Write};
+use std::path::Path;
 use std::time::Duration;
+
+use serde_json::{Value, json};
 
 use crate::core::PartResult;
 use crate::runner::error::DayError;
@@ -39,12 +44,19 @@ impl ExecutionReport {
             .sum()
     }
 
-    pub(crate) fn write_progress_report(&self, path: &std::path::Path) -> std::io::Result<()> {
-        use std::fs::File;
-        use std::io::Write;
+    pub(crate) fn write_progress_report(&self, path: &Path) -> io::Result<()> {
+        self.write_report(path, ReportKind::Progress)
+    }
 
-        use serde_json::json;
+    pub(crate) fn write_execution_report(&self, path: &Path) -> io::Result<()> {
+        self.write_report(path, ReportKind::Execution)
+    }
 
+    fn write_report(&self, path: &Path, kind: ReportKind) -> io::Result<()> {
+        File::create_new(path)?.write_all(self.to_json(kind).to_string().as_bytes())
+    }
+
+    fn to_json(&self, kind: ReportKind) -> Value {
         let days: Vec<_> = self
             .days
             .iter()
@@ -52,7 +64,19 @@ impl ExecutionReport {
                 let mut parts: Vec<_> = day
                     .completed
                     .iter()
-                    .map(|result| json!({ "part": result.part as u8, "status": "succeeded" }))
+                    .map(|result| match kind {
+                        ReportKind::Progress => {
+                            json!({ "part": result.part as u8, "status": "succeeded" })
+                        }
+                        ReportKind::Execution => json!({
+                            "part": result.part as u8,
+                            "status": "succeeded",
+                            "duration": {
+                                "seconds": result.duration.as_secs(),
+                                "nanoseconds": result.duration.subsec_nanos(),
+                            },
+                        }),
+                    })
                     .collect();
 
                 let day_error = match &day.outcome {
@@ -74,7 +98,73 @@ impl ExecutionReport {
             })
             .collect();
 
-        let report = json!({ "schema_version": 1, "days": days });
-        File::create_new(path)?.write_all(report.to_string().as_bytes())
+        match kind {
+            ReportKind::Progress => json!({ "schema_version": 1, "days": days }),
+            ReportKind::Execution => {
+                json!({ "kind": "execution", "schema_version": 1, "days": days })
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ReportKind {
+    Progress,
+    Execution,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use serde_json::json;
+
+    use super::{DayReport, ExecutionReport, ReportKind};
+    use crate::core::{Part, PartResult};
+    use crate::runner::error::DayError;
+
+    #[test]
+    fn adds_timings_to_execution_reports_and_preserves_progress_schema() {
+        let report = ExecutionReport {
+            days: vec![DayReport {
+                year: 2025,
+                day: 3,
+                completed: vec![PartResult {
+                    part: Part::One,
+                    answer: "synthetic answer".to_owned(),
+                    duration: Duration::new(1, 42),
+                }],
+                outcome: Err(DayError::PartPanic {
+                    part: Part::Two,
+                    message: "synthetic panic".to_owned(),
+                }),
+            }],
+        };
+
+        let progress = report.to_json(ReportKind::Progress);
+        assert_eq!(
+            progress,
+            json!({
+                "schema_version": 1,
+                "days": [{
+                    "year": 2025,
+                    "day": 3,
+                    "parts": [
+                        { "part": 1, "status": "succeeded" },
+                        { "part": 2, "status": "panicked" }
+                    ],
+                    "day_error": null
+                }]
+            }),
+        );
+
+        let mut expected = progress;
+        expected["kind"] = json!("execution");
+        expected["days"][0]["parts"][0]["duration"] = json!({
+            "seconds": 1,
+            "nanoseconds": 42,
+        });
+
+        assert_eq!(report.to_json(ReportKind::Execution), expected);
     }
 }

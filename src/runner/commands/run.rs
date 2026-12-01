@@ -35,6 +35,9 @@ pub struct Run {
 
     #[arg(long, hide = true, conflicts_with = "plan")]
     report_file: Option<PathBuf>,
+
+    #[arg(long, hide = true, conflicts_with = "plan")]
+    execution_report_file: Option<PathBuf>,
 }
 
 impl Command for Run {
@@ -82,6 +85,12 @@ impl Command for Run {
             report
                 .write_progress_report(path)
                 .map_err(CommandError::WriteProgressReport)?;
+        }
+
+        if let Some(path) = self.execution_report_file.as_deref() {
+            report
+                .write_execution_report(path)
+                .map_err(CommandError::WriteExecutionReport)?;
         }
 
         Ok(CommandOutput::Execution(report))
