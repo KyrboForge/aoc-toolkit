@@ -305,6 +305,25 @@ mod tests {
     }
 
     #[test]
+    fn renders_teardown_panic_failure_line() {
+        let mut rendered = String::new();
+        write_failure(
+            &mut rendered,
+            BenchmarkFailure {
+                stage: FailureStage::Teardown,
+                kind: FailureKind::Panic,
+                phase: Some(FailurePhase::Measured),
+                iteration: Some(2),
+                completed_iterations: 1,
+            },
+        );
+        assert_eq!(
+            rendered,
+            "teardown panic in measured iteration 2 (1 measured iteration completed)"
+        );
+    }
+
+    #[test]
     fn duration_units_use_deterministic_thresholds_and_precision() {
         for (ns, expected) in [
             (0, "0 ns"),

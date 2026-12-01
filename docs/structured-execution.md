@@ -104,11 +104,11 @@ successful report:
     - `"failed"`: carries `failure` with no samples (partial samples of failed parts are discarded).
   - `"input_failed"`: day-level input failure accounting for all planned parts for that day; `failure` must have `stage: "input"`, `kind: "input_unavailable"`, `phase: null`, `iteration: null`, `completed_iterations: 0`.
 - Part `failure` objects (`{ stage, kind, phase, iteration, completed_iterations }`) use only typed fields and must satisfy:
-  - `stage` in `"construction"`, `"parse"`, `"execute"`, or `"verification"` (never `"input"`).
+  - `stage` in `"construction"`, `"parse"`, `"execute"`, `"teardown"`, or `"verification"` (never `"input"`).
   - `phase` (`"warmup"` or `"measured"`) and 1-based `iteration` are required.
   - `"warmup"` failures require `warmup > 0`, `iteration` in `1..=warmup`, and `completed_iterations: 0`.
   - `"measured"` failures require `iteration` in `1..=iterations` and `completed_iterations: iteration - 1`.
-  - `kind` constraints: `"panic"` requires `stage` in `construction|parse|execute`; `"answer_mismatch"` requires `stage: "verification"`; `"internal"` requires `stage` in `parse|execute` and `phase: "measured"`.
+  - `kind` constraints: `"panic"` requires `stage` in `construction|parse|execute|teardown`; `"answer_mismatch"` requires `stage: "verification"`; `"internal"` requires `stage` in `parse|execute` and `phase: "measured"`.
 
 ## Interactive workflow
 

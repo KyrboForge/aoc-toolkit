@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -782,4 +783,170 @@ fn bench_preserves_an_existing_report() {
         .is_err()
     );
     assert_eq!(fs::read_to_string(path).unwrap(), "preexisting report");
+}
+
+#[test]
+fn bench_drop_panic_in_measured_phase_is_reported_as_teardown_and_isolated() {
+    static PART2_CALLS: AtomicU32 = AtomicU32::new(0);
+
+    #[derive(Default)]
+    struct DropPanicSolver {
+        panic_on_drop: Cell<bool>,
+    }
+    impl Drop for DropPanicSolver {
+        fn drop(&mut self) {
+            assert!(
+                !self.panic_on_drop.get() || std::thread::panicking(),
+                "{PANIC_PAYLOAD}"
+            );
+        }
+    }
+    impl Day for DropPanicSolver {
+        fn parse(&mut self, _data: String) {}
+        fn task1(&self) -> String {
+            ANSWER.to_owned()
+        }
+        fn task2(&self) -> String {
+            let call = PART2_CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+            // Warmup = 1, measured = 3 -> panic on drop in measured iteration 2 (call 3).
+            if call == 3 {
+                self.panic_on_drop.set(true);
+            }
+            ANSWER.to_owned()
+        }
+    }
+
+    #[derive(Default)]
+    struct HealthySolver;
+    impl Day for HealthySolver {
+        fn parse(&mut self, _data: String) {}
+        fn task1(&self) -> String {
+            ANSWER.to_owned()
+        }
+        fn task2(&self) -> String {
+            ANSWER.to_owned()
+        }
+    }
+
+    static DAYS: &[RegisteredDay] = &[
+        RegisteredDay::new::<DropPanicSolver>(2025, 1),
+        RegisteredDay::new::<HealthySolver>(2025, 2),
+    ];
+    static REGISTRY: Registry = Registry::new(&[DAYS]);
+
+    let dir = tempfile::tempdir().unwrap();
+    prepare_input(dir.path(), 1, "stable");
+    prepare_input(dir.path(), 2, "stable");
+    let result = execute_bench(
+        &REGISTRY,
+        dir.path(),
+        &["--all", "--iterations", "3", "--warmup", "1"],
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    assert!(!result.is_success());
+
+    let report = read_report(dir.path());
+    validate_report(&report, 3, 1, &[1, 2], &[Part::One, Part::Two]);
+    assert!(report.has_failures());
+
+    let DayBenchmarkOutcome::Measured { parts: day1_parts } = &report.days[0].outcome else {
+        panic!("expected measured day 1");
+    };
+    assert!(matches!(
+        &day1_parts[0].outcome,
+        PartBenchmarkOutcome::Completed {
+            parse_ns,
+            execute_ns,
+        } if parse_ns.len() == 3 && execute_ns.len() == 3
+    ));
+    let expected_failure = BenchmarkFailure {
+        stage: FailureStage::Teardown,
+        kind: FailureKind::Panic,
+        phase: Some(FailurePhase::Measured),
+        iteration: Some(2),
+        completed_iterations: 1,
+    };
+    assert_eq!(
+        day1_parts[1].outcome,
+        PartBenchmarkOutcome::Failed {
+            failure: expected_failure,
+        }
+    );
+    assert_failure_text_safe(&expected_failure);
+
+    let DayBenchmarkOutcome::Measured { parts: day2_parts } = &report.days[1].outcome else {
+        panic!("expected measured day 2");
+    };
+    for part in day2_parts {
+        assert!(matches!(
+            &part.outcome,
+            PartBenchmarkOutcome::Completed {
+                parse_ns,
+                execute_ns,
+            } if parse_ns.len() == 3 && execute_ns.len() == 3
+        ));
+    }
+}
+
+#[test]
+fn bench_drop_panic_in_warmup_phase_is_reported_as_teardown() {
+    #[derive(Default)]
+    struct WarmupDropPanicSolver {
+        panic_on_drop: Cell<bool>,
+    }
+    impl Drop for WarmupDropPanicSolver {
+        fn drop(&mut self) {
+            assert!(
+                !self.panic_on_drop.get() || std::thread::panicking(),
+                "{PANIC_PAYLOAD}"
+            );
+        }
+    }
+    impl Day for WarmupDropPanicSolver {
+        fn parse(&mut self, _data: String) {}
+        fn task1(&self) -> String {
+            self.panic_on_drop.set(true);
+            ANSWER.to_owned()
+        }
+        fn task2(&self) -> String {
+            ANSWER.to_owned()
+        }
+    }
+
+    static DAYS: &[RegisteredDay] = &[RegisteredDay::new::<WarmupDropPanicSolver>(2025, 1)];
+    static REGISTRY: Registry = Registry::new(&[DAYS]);
+
+    let dir = tempfile::tempdir().unwrap();
+    prepare_input(dir.path(), 1, "stable");
+    let result = execute_bench(
+        &REGISTRY,
+        dir.path(),
+        &["-d", "1", "--iterations", "2", "--warmup", "1"],
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    assert!(!result.is_success());
+
+    let report = read_report(dir.path());
+    validate_report(&report, 2, 1, &[1], &[Part::One, Part::Two]);
+
+    let DayBenchmarkOutcome::Measured { parts } = &report.days[0].outcome else {
+        panic!("expected measured day");
+    };
+    assert_eq!(
+        parts[0].outcome,
+        failed_part_outcome(
+            FailureStage::Teardown,
+            FailureKind::Panic,
+            FailurePhase::Warmup,
+            1,
+            0,
+        )
+    );
+    assert!(matches!(
+        &parts[1].outcome,
+        PartBenchmarkOutcome::Completed {
+            parse_ns,
+            execute_ns,
+        } if parse_ns.len() == 2 && execute_ns.len() == 2
+    ));
 }

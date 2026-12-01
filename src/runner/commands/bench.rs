@@ -12,7 +12,7 @@ use crate::benchmark::{
     DEFAULT_ITERATIONS, DEFAULT_WARMUP, DayBenchmark, DayBenchmarkOutcome, FailureKind,
     FailurePhase, FailureStage, MAX_SAMPLE_NS, PartBenchmark, PartBenchmarkOutcome,
 };
-use crate::core::{Part, RegisteredDay};
+use crate::core::{Day, Part, RegisteredDay};
 use crate::runner::commands::result::CommandOutput;
 use crate::runner::commands::selection::Selection;
 use crate::runner::commands::{Command, CommandResult};
@@ -126,6 +126,38 @@ impl MeasureProgress {
             completed_iterations: self.completed_iterations,
         }
     }
+
+    fn set(
+        progress: &Cell<Self>,
+        stage: FailureStage,
+        phase: FailurePhase,
+        iteration: u32,
+        completed_iterations: u32,
+    ) {
+        progress.set(Self {
+            stage,
+            phase,
+            iteration,
+            completed_iterations,
+        });
+    }
+}
+
+fn teardown_solver(
+    solver: Box<dyn Day>,
+    progress: &Cell<MeasureProgress>,
+    phase: FailurePhase,
+    iteration: u32,
+    completed_iterations: u32,
+) {
+    MeasureProgress::set(
+        progress,
+        FailureStage::Teardown,
+        phase,
+        iteration,
+        completed_iterations,
+    );
+    drop(solver);
 }
 
 fn benchmark_day(
@@ -188,108 +220,160 @@ fn measure_part(
     let mut first_answer = None;
 
     for iteration in 1..=warmup {
-        progress.set(MeasureProgress {
-            stage: FailureStage::Construction,
-            phase: FailurePhase::Warmup,
-            iteration,
-            completed_iterations: 0,
-        });
-        let mut solver = day.new_solver();
-        let input = input.to_owned();
-
-        progress.set(MeasureProgress {
-            stage: FailureStage::Parse,
-            phase: FailurePhase::Warmup,
-            iteration,
-            completed_iterations: 0,
-        });
-        solver.parse(input);
-
-        progress.set(MeasureProgress {
-            stage: FailureStage::Execute,
-            phase: FailurePhase::Warmup,
-            iteration,
-            completed_iterations: 0,
-        });
-        let answer = black_box(part.execute(solver.as_ref()));
-
-        progress.set(MeasureProgress {
-            stage: FailureStage::Verification,
-            phase: FailurePhase::Warmup,
-            iteration,
-            completed_iterations: 0,
-        });
-        verify_answer(
-            &mut first_answer,
-            answer,
-            FailurePhase::Warmup,
-            iteration,
-            0,
-        )?;
+        run_warmup_iteration(day, input, part, iteration, &mut first_answer, progress)?;
     }
 
     for iteration in 1..=iterations {
-        let completed_iterations = iteration - 1;
-        progress.set(MeasureProgress {
-            stage: FailureStage::Construction,
-            phase: FailurePhase::Measured,
-            iteration,
-            completed_iterations,
-        });
-        let mut solver = day.new_solver();
-        let input = input.to_owned();
-
-        progress.set(MeasureProgress {
-            stage: FailureStage::Parse,
-            phase: FailurePhase::Measured,
-            iteration,
-            completed_iterations,
-        });
-        let start = Instant::now();
-        solver.parse(input);
-        let parse_time = start.elapsed();
-        parse_ns.push(sample_ns(
-            parse_time,
-            FailureStage::Parse,
-            iteration,
-            completed_iterations,
-        )?);
-
-        progress.set(MeasureProgress {
-            stage: FailureStage::Execute,
-            phase: FailurePhase::Measured,
-            iteration,
-            completed_iterations,
-        });
-        let start = Instant::now();
-        let answer = black_box(part.execute(solver.as_ref()));
-        let execute_time = start.elapsed();
-        execute_ns.push(sample_ns(
-            execute_time,
-            FailureStage::Execute,
-            iteration,
-            completed_iterations,
-        )?);
-
-        progress.set(MeasureProgress {
-            stage: FailureStage::Verification,
-            phase: FailurePhase::Measured,
-            iteration,
-            completed_iterations,
-        });
-        verify_answer(
-            &mut first_answer,
-            answer,
-            FailurePhase::Measured,
-            iteration,
-            completed_iterations,
-        )?;
+        let (parse_sample, execute_sample) =
+            run_measured_iteration(day, input, part, iteration, &mut first_answer, progress)?;
+        parse_ns.push(parse_sample);
+        execute_ns.push(execute_sample);
     }
 
     Ok(PartBenchmarkOutcome::Completed {
         parse_ns,
         execute_ns,
     })
+}
+
+fn run_warmup_iteration(
+    day: &RegisteredDay,
+    input: &str,
+    part: Part,
+    iteration: u32,
+    first_answer: &mut Option<String>,
+    progress: &Cell<MeasureProgress>,
+) -> Result<(), BenchmarkFailure> {
+    MeasureProgress::set(
+        progress,
+        FailureStage::Construction,
+        FailurePhase::Warmup,
+        iteration,
+        0,
+    );
+    let mut solver = day.new_solver();
+    let input = input.to_owned();
+
+    MeasureProgress::set(
+        progress,
+        FailureStage::Parse,
+        FailurePhase::Warmup,
+        iteration,
+        0,
+    );
+    solver.parse(input);
+
+    MeasureProgress::set(
+        progress,
+        FailureStage::Execute,
+        FailurePhase::Warmup,
+        iteration,
+        0,
+    );
+    let answer = black_box(part.execute(solver.as_ref()));
+
+    teardown_solver(solver, progress, FailurePhase::Warmup, iteration, 0);
+
+    MeasureProgress::set(
+        progress,
+        FailureStage::Verification,
+        FailurePhase::Warmup,
+        iteration,
+        0,
+    );
+    verify_answer(first_answer, answer, FailurePhase::Warmup, iteration, 0)
+}
+
+fn run_measured_iteration(
+    day: &RegisteredDay,
+    input: &str,
+    part: Part,
+    iteration: u32,
+    first_answer: &mut Option<String>,
+    progress: &Cell<MeasureProgress>,
+) -> Result<(u64, u64), BenchmarkFailure> {
+    let completed_iterations = iteration - 1;
+    MeasureProgress::set(
+        progress,
+        FailureStage::Construction,
+        FailurePhase::Measured,
+        iteration,
+        completed_iterations,
+    );
+    let mut solver = day.new_solver();
+    let input = input.to_owned();
+
+    MeasureProgress::set(
+        progress,
+        FailureStage::Parse,
+        FailurePhase::Measured,
+        iteration,
+        completed_iterations,
+    );
+    let start = Instant::now();
+    solver.parse(input);
+    let parse_time = start.elapsed();
+    let parse_sample = match sample_ns(
+        parse_time,
+        FailureStage::Parse,
+        iteration,
+        completed_iterations,
+    ) {
+        Ok(ns) => ns,
+        Err(failure) => {
+            teardown_solver(
+                solver,
+                progress,
+                FailurePhase::Measured,
+                iteration,
+                completed_iterations,
+            );
+            return Err(failure);
+        }
+    };
+
+    MeasureProgress::set(
+        progress,
+        FailureStage::Execute,
+        FailurePhase::Measured,
+        iteration,
+        completed_iterations,
+    );
+    let start = Instant::now();
+    let answer = black_box(part.execute(solver.as_ref()));
+    let execute_time = start.elapsed();
+    let execute_sample = sample_ns(
+        execute_time,
+        FailureStage::Execute,
+        iteration,
+        completed_iterations,
+    );
+
+    teardown_solver(
+        solver,
+        progress,
+        FailurePhase::Measured,
+        iteration,
+        completed_iterations,
+    );
+    let execute_sample = execute_sample?;
+
+    MeasureProgress::set(
+        progress,
+        FailureStage::Verification,
+        FailurePhase::Measured,
+        iteration,
+        completed_iterations,
+    );
+    verify_answer(
+        first_answer,
+        answer,
+        FailurePhase::Measured,
+        iteration,
+        completed_iterations,
+    )?;
+
+    Ok((parse_sample, execute_sample))
 }
 
 fn verify_answer(

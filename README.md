@@ -5,7 +5,7 @@
 
 A developer toolkit for [Advent of Code](https://adventofcode.com/), built in Rust and designed to support multiple solution languages through a unified CLI.
 
-**Alpha.3 documentation:** Rust is currently the only implemented adapter. This version supports project initialization, day scaffolding, solution execution, secure session storage, account-specific global input caching, and calendar-aware input fetching. Progress tracking, benchmarking, an interactive terminal UI, and other language adapters remain planned. The alpha.3 release candidate may be ahead of the latest published version; see GitHub Releases.
+**Alpha.3 documentation:** Rust is currently the only implemented adapter. This version supports project initialization, day scaffolding, solution execution, secure session storage, account-specific global input caching, calendar-aware input fetching, progress tracking, and benchmarking. An interactive terminal UI (present in development builds under the default `tui` feature) and other language adapters remain planned. The alpha.3 release candidate may be ahead of the latest published version; see GitHub Releases.
 
 ## Installation
 
@@ -258,7 +258,7 @@ Any I/O inside a solver (file reads, `stdin`/`stdout`/`stderr` printing, network
 - [x] Cross-platform build and test matrix
 - [x] Project initialization and day scaffolding
 - [x] Desktop authentication, global input caching and fetch (manual platform limits above)
-- [ ] Progress tracking and benchmarking
+- [x] Progress tracking and benchmarking
 - [ ] Interactive terminal UI
 - [ ] Additional language adapters
 

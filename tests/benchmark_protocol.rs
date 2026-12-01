@@ -406,6 +406,15 @@ fn rejects_invalid_part_failure_phase_and_iteration() {
 }
 
 #[test]
+fn accepts_teardown_panic_on_wire_report() {
+    let expected = expected_two_days();
+    let mut wire_report = valid_wire_report();
+    wire_report["days"][0]["outcome"]["parts"][1]["outcome"]["failure"] =
+        part_failure_json("teardown", "panic", Some("measured"), Some(2), 1);
+    assert_eq!(validate_wire_report(wire_report, &expected), Ok(()));
+}
+
+#[test]
 fn rejects_invalid_part_failure_stage_and_kind_combinations() {
     assert_invalid_part_failures(&[
         (
@@ -423,6 +432,40 @@ fn rejects_invalid_part_failure_stage_and_kind_combinations() {
                 part: 2,
                 stage: FailureStage::Verification,
                 kind: FailureKind::Panic,
+            },
+        ),
+        (
+            "answer_mismatch with stage teardown",
+            json!({
+                "stage": "teardown",
+                "kind": "answer_mismatch",
+                "phase": "measured",
+                "iteration": 1,
+                "completed_iterations": 0
+            }),
+            BenchmarkReportError::InvalidPartFailureKind {
+                year: 2025,
+                day: 7,
+                part: 2,
+                stage: FailureStage::Teardown,
+                kind: FailureKind::AnswerMismatch,
+            },
+        ),
+        (
+            "internal with stage teardown",
+            json!({
+                "stage": "teardown",
+                "kind": "internal",
+                "phase": "measured",
+                "iteration": 1,
+                "completed_iterations": 0
+            }),
+            BenchmarkReportError::InvalidPartFailureKind {
+                year: 2025,
+                day: 7,
+                part: 2,
+                stage: FailureStage::Teardown,
+                kind: FailureKind::Internal,
             },
         ),
         (

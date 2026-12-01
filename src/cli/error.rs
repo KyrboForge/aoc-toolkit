@@ -33,6 +33,9 @@ pub enum CliError {
     #[error(transparent)]
     Run(#[from] RunError),
 
+    #[error("Cannot install the Ctrl+C handler needed to cancel benchmarks safely: {0}")]
+    CancelHandler(#[source] ctrlc::Error),
+
     #[error(transparent)]
     Benchmark(#[from] BenchmarkError),
 

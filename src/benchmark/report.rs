@@ -73,6 +73,7 @@ pub enum FailureStage {
     Construction,
     Parse,
     Execute,
+    Teardown,
     Verification,
 }
 
@@ -100,6 +101,7 @@ impl FailureStage {
             Self::Construction => "construction",
             Self::Parse => "parse",
             Self::Execute => "execute",
+            Self::Teardown => "teardown",
             Self::Verification => "verification",
         }
     }
@@ -472,7 +474,10 @@ fn validate_part_failure(
     let valid_kind = match failure.kind {
         FailureKind::Panic => matches!(
             failure.stage,
-            FailureStage::Construction | FailureStage::Parse | FailureStage::Execute
+            FailureStage::Construction
+                | FailureStage::Parse
+                | FailureStage::Execute
+                | FailureStage::Teardown
         ),
         FailureKind::AnswerMismatch => failure.stage == FailureStage::Verification,
         FailureKind::Internal => {
@@ -1052,6 +1057,20 @@ mod tests {
                 completed_iterations: 2,
             },
             BenchmarkFailure {
+                stage: FailureStage::Teardown,
+                kind: FailureKind::Panic,
+                phase: Some(FailurePhase::Warmup),
+                iteration: Some(1),
+                completed_iterations: 0,
+            },
+            BenchmarkFailure {
+                stage: FailureStage::Teardown,
+                kind: FailureKind::Panic,
+                phase: Some(FailurePhase::Measured),
+                iteration: Some(3),
+                completed_iterations: 2,
+            },
+            BenchmarkFailure {
                 stage: FailureStage::Verification,
                 kind: FailureKind::AnswerMismatch,
                 phase: Some(FailurePhase::Warmup),
@@ -1122,7 +1141,9 @@ mod tests {
             (FailureStage::Construction, FailureKind::AnswerMismatch),
             (FailureStage::Parse, FailureKind::AnswerMismatch),
             (FailureStage::Execute, FailureKind::AnswerMismatch),
+            (FailureStage::Teardown, FailureKind::AnswerMismatch),
             (FailureStage::Construction, FailureKind::Internal),
+            (FailureStage::Teardown, FailureKind::Internal),
             (FailureStage::Verification, FailureKind::Internal),
         ] {
             assert_part_failure(

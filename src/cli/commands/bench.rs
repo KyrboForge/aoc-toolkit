@@ -38,8 +38,7 @@ pub(in crate::cli) fn execute(args: BenchArgs) -> Result<ExitCode, CliError> {
     let request = BenchmarkRequest::try_from(args)?;
     let cwd = env::current_dir().map_err(CliError::CurrentDirectory)?;
     let project = Project::discover(&cwd)?;
-    let cancelled = install_cancel_handler();
-    cancelled.store(false, Ordering::Relaxed);
+    let cancelled = install_cancel_handler()?;
     execute_project(&project, &request, cancelled)
 }
 
@@ -97,17 +96,18 @@ fn print_phase(phase: BenchmarkPhase) {
     }
 }
 
-fn install_cancel_handler() -> &'static Arc<AtomicBool> {
+fn install_cancel_handler() -> Result<&'static Arc<AtomicBool>, CliError> {
     static CANCELLED: OnceLock<Arc<AtomicBool>> = OnceLock::new();
-    CANCELLED.get_or_init(|| {
-        let flag = Arc::new(AtomicBool::new(false));
-        let handler_flag = Arc::clone(&flag);
-        // Tolerate an already-installed handler (for example across in-process tests).
-        let _ = ctrlc::set_handler(move || {
-            handler_flag.store(true, Ordering::Relaxed);
-        });
-        flag
+    if let Some(flag) = CANCELLED.get() {
+        return Ok(flag);
+    }
+    let flag = Arc::new(AtomicBool::new(false));
+    let handler_flag = Arc::clone(&flag);
+    ctrlc::set_handler(move || {
+        handler_flag.store(true, Ordering::Relaxed);
     })
+    .map_err(CliError::CancelHandler)?;
+    Ok(CANCELLED.get_or_init(|| flag))
 }
 
 #[cfg(test)]
@@ -126,6 +126,18 @@ mod tests {
             panic!("expected a bench command");
         };
         args
+    }
+
+    #[test]
+    fn cancel_handler_error_formats_actionably_with_source() {
+        use std::error::Error;
+
+        let error = CliError::CancelHandler(ctrlc::Error::MultipleHandlers);
+        assert_eq!(
+            error.to_string(),
+            "Cannot install the Ctrl+C handler needed to cancel benchmarks safely: Ctrl-C error: Ctrl-C signal handler already registered"
+        );
+        assert!(error.source().is_some());
     }
 
     #[test]
