@@ -90,7 +90,7 @@ mod tests {
     use crossterm::event::KeyModifiers;
     use ratatui::{Terminal, backend::TestBackend};
 
-    use super::*;
+    use super::{KeyCode, KeyEvent, Path, draw, handle_key};
 
     fn press(code: KeyCode, confirming: &mut bool) -> Option<bool> {
         handle_key(KeyEvent::new(code, KeyModifiers::NONE), confirming)
