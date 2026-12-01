@@ -61,6 +61,8 @@ fn event_loop(
         *task = Some(Task::spawn(Arc::clone(project), Request::Load)?);
     }
 
+    // Keep ownership of copied text while the TUI is open on X11 and Wayland.
+    let mut clipboard = None;
     loop {
         if task.as_ref().is_some_and(Task::is_finished)
             && let Some(finished) = task.take()
@@ -75,6 +77,13 @@ fn event_loop(
         if let Event::Key(key) = event::read()? {
             if should_quit(key) {
                 return Ok(());
+            }
+            if task.is_none()
+                && handle_copy(picker, key, |answer| {
+                    copy_answer(&mut clipboard, answer).is_ok()
+                })
+            {
+                continue;
             }
             if key.kind == KeyEventKind::Press
                 && key.code == KeyCode::Char('x')
@@ -91,6 +100,29 @@ fn event_loop(
             }
         }
     }
+}
+
+fn handle_copy(picker: &mut Picker, key: KeyEvent, copy: impl FnOnce(&str) -> bool) -> bool {
+    if key.kind != KeyEventKind::Press || !key.modifiers.is_empty() {
+        return false;
+    }
+    let Some((part, answer)) = picker.copy_target(key.code) else {
+        return false;
+    };
+    let copied = copy(answer);
+    picker.copy_feedback(part, copied);
+    true
+}
+
+fn copy_answer(
+    clipboard: &mut Option<arboard::Clipboard>,
+    answer: &str,
+) -> Result<(), arboard::Error> {
+    let clipboard = match clipboard {
+        Some(clipboard) => clipboard,
+        None => clipboard.insert(arboard::Clipboard::new()?),
+    };
+    clipboard.set_text(answer)
 }
 
 fn should_quit(key: KeyEvent) -> bool {

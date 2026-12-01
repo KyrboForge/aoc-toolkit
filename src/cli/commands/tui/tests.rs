@@ -5,6 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
 
 use super::{
+    handle_copy,
     picker::Picker,
     should_quit, view,
     work::{Account, ProjectData, Request, Update},
@@ -208,18 +209,18 @@ fn dashboard_reruns_the_original_part_after_browsing_elsewhere() {
     assert_eq!(picker.part.selected(), Some(1));
 }
 
-#[test]
-fn result_renders_multiline_answers_and_registry_errors_as_plain_text() {
-    let mut picker = loaded_picker();
+fn show_solver_result(picker: &mut Picker, version: u8, answers: [Option<&str>; 2]) {
     let execution_report = serde_json::from_value(serde_json::json!({
         "kind": "execution",
-        "schema_version": 2,
+        "schema_version": version,
         "days": [{
             "year": 2025, "day": 12,
-            "parts": [{
-                "part": 1, "status": "succeeded", "answer": "fixture line one\nfixture line two",
-                "duration": {"seconds": 1, "nanoseconds": 0}
-            }]
+            "parts": [
+                {"part": 1, "status": "succeeded", "answer": answers[0],
+                 "duration": {"seconds": 1, "nanoseconds": 0}},
+                {"part": 2, "status": "succeeded", "answer": answers[1],
+                 "duration": {"seconds": 2, "nanoseconds": 0}}
+            ]
         }]
     }))
     .unwrap();
@@ -234,10 +235,13 @@ fn result_renders_multiline_answers_and_registry_errors_as_plain_text() {
                 days: vec![DayProgress {
                     year: 2025,
                     day: 12,
-                    parts: vec![PartProgress {
-                        part: 1,
-                        status: PartStatus::Succeeded,
-                    }],
+                    parts: [1, 2]
+                        .into_iter()
+                        .map(|part| PartProgress {
+                            part,
+                            status: PartStatus::Succeeded,
+                        })
+                        .collect(),
                     day_error: None,
                 }],
             }),
@@ -246,6 +250,19 @@ fn result_renders_multiline_answers_and_registry_errors_as_plain_text() {
         account: Account::Missing,
         warning: None,
     }));
+}
+
+#[test]
+fn result_renders_multiline_answers_and_registry_errors_as_plain_text() {
+    let mut picker = loaded_picker();
+    show_solver_result(
+        &mut picker,
+        2,
+        [
+            Some("fixture line one\nfixture line two"),
+            Some("fixture two"),
+        ],
+    );
     let output = screen(&mut picker, 60, 20);
     assert!(output.contains("fixture line one"));
     assert!(output.contains("fixture line two"));
@@ -266,4 +283,50 @@ fn result_renders_multiline_answers_and_registry_errors_as_plain_text() {
         screen(&mut picker, 60, 20);
     }
     assert!(screen(&mut picker, 60, 20).contains("end of diagnostics"));
+}
+
+#[test]
+fn copies_the_requested_part_with_original_whitespace() {
+    let mut picker = loaded_picker();
+    let multiline = "  fixture one\nfixture line two\n";
+    show_solver_result(&mut picker, 2, [Some(multiline), Some("fixture two")]);
+    assert_eq!(picker.copy_target(KeyCode::Char('c')), Some((1, multiline)));
+    assert_eq!(picker.copy_target(KeyCode::Char('1')), Some((1, multiline)));
+    assert_eq!(
+        picker.copy_target(KeyCode::Char('2')),
+        Some((2, "fixture two"))
+    );
+    picker.part.select(Some(1));
+    assert_eq!(
+        picker.copy_target(KeyCode::Char('c')),
+        Some((2, "fixture two"))
+    );
+    assert!(screen(&mut picker, 100, 28).contains("c Copy part 2"));
+    let copy_key = KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE);
+    assert!(handle_copy(&mut picker, copy_key, |answer| {
+        assert_eq!(answer, multiline);
+        true
+    }));
+    assert!(screen(&mut picker, 100, 28).contains("Copied part 1 answer"));
+    assert!(handle_copy(&mut picker, copy_key, |_| false));
+    assert!(screen(&mut picker, 100, 28).contains("Clipboard unavailable"));
+
+    press(&mut picker, KeyCode::Char('?'));
+    assert_eq!(picker.copy_target(KeyCode::Char('c')), None);
+    press(&mut picker, KeyCode::Esc);
+    press(&mut picker, KeyCode::Esc);
+    show_solver_result(&mut picker, 2, [Some(multiline), Some("")]);
+    assert_eq!(picker.copy_target(KeyCode::Char('c')), Some((1, multiline)));
+    assert_eq!(picker.copy_target(KeyCode::Char('2')), None);
+}
+
+#[test]
+fn legacy_runner_shows_timings_and_upgrade_guidance_without_copy() {
+    let mut picker = loaded_picker();
+    show_solver_result(&mut picker, 1, [None, None]);
+    let output = screen(&mut picker, 100, 28);
+    assert!(output.contains("Time   1.00s"));
+    assert!(output.contains("Update aoc-toolkit in the solver's Cargo.toml"));
+    assert!(!output.contains("Copy"));
+    assert_eq!(picker.copy_target(KeyCode::Char('c')), None);
 }

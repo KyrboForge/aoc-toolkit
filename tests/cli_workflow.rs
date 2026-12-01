@@ -75,30 +75,28 @@ fn assert_success(output: &Output) {
 }
 
 fn use_local_toolkit(root: &Path) {
+    let toolkit = Path::new(env!("CARGO_MANIFEST_DIR"));
+    set_toolkit_path(root, toolkit);
+    fs::copy(toolkit.join("Cargo.lock"), root.join("Cargo.lock")).unwrap();
+}
+
+fn set_toolkit_path(root: &Path, toolkit: &Path) {
     let path = root.join("Cargo.toml");
-
     let source = fs::read_to_string(&path).unwrap();
-
     let mut manifest: toml::Value = toml::from_str(&source).unwrap();
-
     let dependency = manifest["dependencies"]["aoc-toolkit"]
         .as_table_mut()
         .unwrap();
 
-    dependency.remove("version");
-
+    for field in ["version", "git", "rev"] {
+        dependency.remove(field);
+    }
     dependency.insert(
         "path".to_owned(),
-        toml::Value::String(env!("CARGO_MANIFEST_DIR").to_owned()),
+        toml::Value::String(toolkit.to_str().unwrap().to_owned()),
     );
 
     fs::write(path, toml::to_string(&manifest).unwrap()).unwrap();
-
-    fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.lock"),
-        root.join("Cargo.lock"),
-    )
-    .unwrap();
 }
 
 fn prepare_cache(cache: &Path) {
@@ -534,6 +532,73 @@ fn initializes_registers_and_runs_solver() {
     verify_local_runner_failures(&root);
     verify_progress_save_warning(&root, &cache);
     verify_runner_registry(&root, &[(2024, 1), (2025, 1), (2025, 2), (2025, 3)]);
+}
+
+#[test]
+fn existing_project_gets_answers_after_upgrading_the_runner() {
+    const INPUT: &str = "synthetic-upgrade-answer";
+
+    // The native CI matrix supplies the last real v1 runner checkout.
+    let Some(legacy) = std::env::var_os("AOC_TOOLKIT_LEGACY_RUNNER_PATH") else {
+        return;
+    };
+    let legacy = Path::new(&legacy);
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    let cache = root.join("cache");
+
+    prepare_cache(&cache);
+    cache_input(&cache, 2025, 1, INPUT);
+    assert_success(&aoc(
+        root,
+        &cache,
+        &["init", "--name", "runner-upgrade-fixture"],
+    ));
+    set_toolkit_path(root, legacy);
+    fs::copy(legacy.join("Cargo.lock"), root.join("Cargo.lock")).unwrap();
+    assert_success(&aoc(root, &cache, &["new", "--year", "2025", "--day", "1"]));
+    let solver = root.join("src/2025/day1.rs");
+    fs::write(&solver, TEST_SOLVER).unwrap();
+
+    assert_success(&aoc(
+        root,
+        &cache,
+        &["run", "--year", "2025", "--day", "1", "--part", "1"],
+    ));
+    let progress = root.join(".aoc-toolkit/progress/rust.json");
+    let saved_progress = fs::read(&progress).unwrap();
+    let project_config = fs::read(root.join("aoc.toml")).unwrap();
+
+    let old_report = read_answer_report(root, &cache, "legacy.json");
+    assert_eq!(old_report["schema_version"], 1);
+    let old_part = &old_report["days"][0]["parts"][0];
+    assert!(old_part["duration"]["seconds"].is_u64());
+    assert!(old_part.get("answer").is_none());
+
+    // Change the dependency source in the existing project and let Cargo
+    // reconcile its existing lockfile the same way it does on upgrade.
+    set_toolkit_path(root, Path::new(env!("CARGO_MANIFEST_DIR")));
+    let new_report = read_answer_report(root, &cache, "upgraded.json");
+    assert_eq!(new_report["schema_version"], 2);
+    assert_eq!(new_report["days"][0]["parts"][0]["answer"], INPUT);
+    assert_eq!(fs::read_to_string(&solver).unwrap(), TEST_SOLVER);
+    assert_eq!(fs::read(root.join("aoc.toml")).unwrap(), project_config);
+    assert_eq!(fs::read(progress).unwrap(), saved_progress);
+    assert!(!String::from_utf8_lossy(&saved_progress).contains(INPUT));
+    assert!(!cache.join("download.lock").exists());
+}
+
+fn read_answer_report(root: &Path, cache: &Path, filename: &str) -> serde_json::Value {
+    let output_file = cache.join(filename);
+    let output = runner_command(root)
+        .args(["--year", "2025", "--day", "1", "--part", "1", "--input-dir"])
+        .arg(cache.join("inputs").join(TEST_ACCOUNT_ID.to_string()))
+        .env("AOC_TOOLKIT_RUNNER_EXECUTION_REPORT_FILE", &output_file)
+        .env("AOC_TOOLKIT_RUNNER_INCLUDE_ANSWERS", "1")
+        .output()
+        .unwrap();
+    assert_success(&output);
+    serde_json::from_slice(&fs::read(output_file).unwrap()).unwrap()
 }
 
 #[test]
