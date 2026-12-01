@@ -1,15 +1,12 @@
 pub mod markdown;
 
 use crate::application::progress::{
-    DayAvailability, EditionProgress, SolverRegistration, StarSnapshot, VerifiedStar,
+    DayAvailability, EditionProgress, SolverRegistration, VerifiedStar,
 };
 use crate::application::run::PartStatus;
 
-pub(crate) fn print_snapshot(year: usize, source: &str, snapshot: &StarSnapshot) {
-    println!(
-        "{year}: {source} star snapshot (last synced at Unix timestamp {})",
-        snapshot.synced_at_unix_seconds(),
-    );
+pub(crate) fn print_snapshot(year: usize, source: &str, timestamp: u64) {
+    println!("{year}: {source} star snapshot (last synced at Unix timestamp {timestamp})");
 }
 
 pub(crate) fn print_missing_snapshot(year: usize) {

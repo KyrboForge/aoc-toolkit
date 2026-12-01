@@ -22,6 +22,20 @@ pub struct ProgressArgs {
     /// Refresh verified stars from Advent of Code
     #[arg(long)]
     sync: bool,
+
+    #[command(flatten)]
+    readme_output: ReadmeArgs,
+}
+
+#[derive(Debug, Args)]
+struct ReadmeArgs {
+    /// Render progress as Markdown
+    #[arg(long, requires = "dry_run")]
+    readme: bool,
+
+    /// Print the Markdown without changing the README
+    #[arg(long, requires = "readme")]
+    dry_run: bool,
 }
 
 pub(crate) fn execute(args: &ProgressArgs) -> Result<(), CliError> {
@@ -38,23 +52,45 @@ pub(crate) fn execute(args: &ProgressArgs) -> Result<(), CliError> {
         Err(error) => return Err(error.into()),
     };
 
-    if args.all {
-        for year in (2015..=current_year).rev() {
-            print_progress(year, false, registered.as_deref(), &local)?;
-        }
+    let years = if args.all {
+        2015..=current_year
     } else {
-        print_progress(year, args.sync, registered.as_deref(), &local)?;
+        year..=year
+    };
+
+    if args.readme_output.readme {
+        let reports = years
+            .rev()
+            .map(|year| {
+                load_progress(year, args.sync, registered.as_deref(), &local)
+                    .map(|(_, report)| report)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        print!("{}", output::progress::markdown::render(&reports));
+    } else {
+        for year in years.rev() {
+            let (source, report) = load_progress(year, args.sync, registered.as_deref(), &local)?;
+
+            if let Some(timestamp) = report.synced_at_unix_seconds {
+                output::progress::print_snapshot(year, source, timestamp);
+            } else {
+                output::progress::print_missing_snapshot(year);
+            }
+
+            output::progress::print_edition(&report);
+        }
     }
 
     Ok(())
 }
 
-fn print_progress(
+fn load_progress(
     year: usize,
     sync: bool,
     registered: Option<&[(usize, usize)]>,
     local: &LocalProgress,
-) -> Result<(), CliError> {
+) -> Result<(&'static str, EditionProgress), CliError> {
     let (source, snapshot) = if sync {
         match sync_stars(year)? {
             StarSyncOutcome::Refreshed(snapshot) => ("Refreshed", Some(snapshot)),
@@ -64,14 +100,8 @@ fn print_progress(
         ("Cached", cached_stars(year)?)
     };
 
-    if let Some(snapshot) = &snapshot {
-        output::progress::print_snapshot(year, source, snapshot);
-    } else {
-        output::progress::print_missing_snapshot(year);
-    }
-
-    let report = EditionProgress::new(year, registered, local, snapshot.as_ref());
-    output::progress::print_edition(&report);
-
-    Ok(())
+    Ok((
+        source,
+        EditionProgress::new(year, registered, local, snapshot.as_ref()),
+    ))
 }

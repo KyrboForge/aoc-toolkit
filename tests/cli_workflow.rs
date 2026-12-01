@@ -737,3 +737,29 @@ fn selects_current_or_all_progress_editions_without_http() {
 
     assert!(!cache.join("download.lock").exists());
 }
+
+#[test]
+fn previews_readme_progress_without_writing_the_readme() {
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    let cache = root.join("cache");
+    prepare_cache(&cache);
+
+    let readme_path = root.join("README.md");
+    let original = b"# My Advent of Code project\n\nHandwritten content.\n";
+    fs::write(&readme_path, original).unwrap();
+
+    let output = aoc(
+        root,
+        &cache,
+        &["progress", "--year", "2025", "--readme", "--dry-run"],
+    );
+
+    assert_success(&output);
+    let markdown = String::from_utf8_lossy(&output.stdout);
+    assert!(markdown.starts_with("### Advent of Code progress\n"));
+    assert_stdout_contains(&output, "| 2025 | Unknown | Unknown | Unknown |");
+    assert_stdout_excludes(&output, "No verified star snapshot available");
+    assert_eq!(fs::read(readme_path).unwrap().as_slice(), original);
+    assert!(!cache.join("download.lock").exists());
+}
