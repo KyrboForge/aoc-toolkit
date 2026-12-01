@@ -122,7 +122,7 @@ mod tests {
     fn parse(flags: &[&str]) -> BenchArgs {
         let cli =
             Cli::try_parse_from(["aoc", "bench"].into_iter().chain(flags.iter().copied())).unwrap();
-        let Commands::Bench(args) = cli.command else {
+        let Some(Commands::Bench(args)) = cli.command else {
             panic!("expected a bench command");
         };
         args

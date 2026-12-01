@@ -75,6 +75,6 @@ mod tests {
             "0",
         ])
         .unwrap();
-        assert!(matches!(cli.command, Commands::Bench(_)));
+        assert!(matches!(cli.command, Some(Commands::Bench(_))));
     }
 }
