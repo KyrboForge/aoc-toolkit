@@ -52,15 +52,23 @@ impl StarSnapshot {
             return Err(CalendarHtmlError::InvalidCalendar);
         }
 
-        let mut stars = Vec::with_capacity(unlocked_days);
+        let mut stars = vec![None; unlocked_days];
+        let href_prefix = format!("/{year}/day/");
 
-        for (index, link) in calendar.select(&link_selector).enumerate() {
-            let day = index + 1;
-            let href = format!("/{year}/day/{day}");
-            let day_class = format!("calendar-day{day}");
+        // Calendar artwork can arrange day links in any DOM order.
+        for link in calendar.select(&link_selector) {
             let element = link.value();
+            let href = element
+                .attr("href")
+                .ok_or(CalendarHtmlError::InvalidCalendar)?;
+            let day = href
+                .strip_prefix(&href_prefix)
+                .and_then(|value| value.parse::<usize>().ok())
+                .filter(|day| (1..=unlocked_days).contains(day))
+                .ok_or(CalendarHtmlError::InvalidCalendar)?;
+            let day_class = format!("calendar-day{day}");
 
-            if element.attr("href") != Some(href.as_str())
+            if href != format!("{href_prefix}{day}")
                 || !element.classes().any(|class| class == day_class)
             {
                 return Err(CalendarHtmlError::InvalidCalendar);
@@ -78,9 +86,12 @@ impl StarSnapshot {
                     .into()
             };
 
-            stars.push(count);
+            if stars[day - 1].replace(count).is_some() {
+                return Err(CalendarHtmlError::InvalidCalendar);
+            }
         }
 
+        let stars: Vec<_> = stars.into_iter().flatten().collect();
         if stars.len() != unlocked_days {
             return Err(CalendarHtmlError::UnexpectedDays {
                 expected: unlocked_days,
@@ -94,6 +105,8 @@ impl StarSnapshot {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use scraper::Html;
 
     use super::{CalendarHtmlError, StarSnapshot};
@@ -127,6 +140,102 @@ mod tests {
         assert_eq!(snapshot.star(3, 1), VerifiedStar::Missing);
         assert_eq!(snapshot.star(4, 1), VerifiedStar::Unknown);
         assert_eq!(snapshot.synced_at_unix_seconds(), 100);
+    }
+
+    fn calendar_in_order(year: usize, order: &[usize]) -> Html {
+        let mut html = format!(
+            r#"<header><a href="/{year}/auth/logout">Log Out</a></header><pre class="calendar">"#
+        );
+
+        for &day in order {
+            let classes = match day % 3 {
+                1 => " calendar-complete",
+                2 => " calendar-complete calendar-verycomplete",
+                _ => "",
+            };
+            write!(
+                html,
+                r#"<a href="/{year}/day/{day}" class="calendar-day{day}{classes}">{day}</a>"#
+            )
+            .unwrap();
+        }
+
+        html.push_str("</pre>");
+        Html::parse_document(&html)
+    }
+
+    fn assert_calendar_order(year: usize, order: &[usize]) {
+        let document = calendar_in_order(year, order);
+        let snapshot = StarSnapshot::from_calendar_html(&document, year, order.len(), 100).unwrap();
+
+        for day in 1..=order.len() {
+            for part in 1..=2 {
+                let expected = if usize::from(part) <= day % 3 {
+                    VerifiedStar::Earned
+                } else {
+                    VerifiedStar::Missing
+                };
+                assert_eq!(snapshot.star(day, part), expected, "day {day}, part {part}");
+            }
+        }
+
+        assert_eq!(snapshot.star(order.len() + 1, 1), VerifiedStar::Unknown);
+    }
+
+    #[test]
+    fn reads_descending_calendar_days() {
+        let order: Vec<_> = (1..=25).rev().collect();
+        assert_calendar_order(2022, &order);
+    }
+
+    #[test]
+    fn reads_nonsequential_calendar_days() {
+        assert_calendar_order(
+            2023,
+            &[
+                14, 15, 16, 13, 17, 12, 18, 11, 19, 10, 20, 9, 21, 8, 22, 7, 23, 6, 24, 5, 25, 4,
+                3, 2, 1,
+            ],
+        );
+    }
+
+    #[test]
+    fn reads_short_and_partially_unlocked_calendars() {
+        let order: Vec<_> = (1..=12).rev().collect();
+        assert_calendar_order(2025, &order);
+        assert_calendar_order(2025, &[3, 1, 2]);
+    }
+
+    #[test]
+    fn rejects_missing_interior_day() {
+        let document = calendar_in_order(2022, &[3, 1]);
+        assert!(matches!(
+            StarSnapshot::from_calendar_html(&document, 2022, 3, 100),
+            Err(CalendarHtmlError::UnexpectedDays {
+                expected: 3,
+                actual: 2,
+            }),
+        ));
+    }
+
+    #[test]
+    fn rejects_duplicate_day_with_matching_class() {
+        let document = calendar_in_order(2022, &[3, 1, 3]);
+        assert!(matches!(
+            StarSnapshot::from_calendar_html(&document, 2022, 3, 100),
+            Err(CalendarHtmlError::InvalidCalendar),
+        ));
+    }
+
+    #[test]
+    fn rejects_days_outside_unlocked_range() {
+        for order in [[0, 1, 2], [4, 1, 2]] {
+            let document = calendar_in_order(2022, &order);
+            assert!(matches!(
+                StarSnapshot::from_calendar_html(&document, 2022, 3, 100),
+                Err(CalendarHtmlError::InvalidCalendar),
+            ));
+        }
     }
 
     #[test]
@@ -165,7 +274,14 @@ mod tests {
             }),
         ));
 
-        for href in ["/2025/day/1", "/2024/day/2"] {
+        for href in [
+            "/2025/day/1",
+            "/2024/day/2",
+            "/2025/day/02",
+            "/2025/day/2/extra",
+            "/2025/day/3",
+            "/2025/day/invalid",
+        ] {
             let html = SIGNED_IN_CALENDAR.replace("/2025/day/2", href);
             let document = Html::parse_document(&html);
 
