@@ -36,4 +36,4 @@ Without a year selector, `aoc progress` shows the current Advent of Code edition
 
 ## README export
 
-The Markdown renderer uses the same edition report as the CLI. Its summary distinguishes an absent snapshot from a verified zero and marks partial coverage as a lower bound. Its daily matrix distinguishes unknown, locked, and out-of-edition days. File updates will be opt-in and scoped to a managed section. Preview will allow inspecting the generated Markdown before writing any changes.
+The Markdown renderer uses the same edition report as the CLI. Its summary distinguishes an absent snapshot from a verified zero and marks partial coverage as a lower bound. Its daily matrix distinguishes unknown, locked, and out-of-edition days. File updates will be opt-in and scoped to a managed section. Use `aoc progress --year 2025 --readme --dry-run` to print the generated Markdown without modifying a README. The preview also supports `--all`.
