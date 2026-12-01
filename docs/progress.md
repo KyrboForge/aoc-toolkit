@@ -26,6 +26,8 @@ The HTTP client has a shared authenticated HTML reader that validates status, co
 
 The application can explicitly refresh verified stars for the effective account and selected edition. Calendar attempts are throttled per account and edition for 15 minutes, including after a failed attempt. A throttled refresh can return the previous snapshot, and a failed refresh preserves its last successful sync time. Use `aoc progress --year 2025 --sync` to request a refresh or `aoc progress --year 2025` to read the saved snapshot without HTTP. Both commands report the source and last successful sync time when a snapshot is available. If set, `AOC_TOOLKIT_CONTACT` adds the user's contact details to the sync client's User-Agent.
 
+A macOS smoke test successfully refreshed the signed-in 2025 calendar, reused the snapshot on an immediate second sync, and read it offline. All three invocations reported the same successful sync timestamp. The live snapshot contained zero stars; synthetic tests cover nonzero star counts.
+
 ## README export
 
 The proposed Markdown export will use the same progress model as the CLI. File updates will be opt-in and scoped to a managed section. Preview will allow inspecting the generated Markdown before writing any changes.
