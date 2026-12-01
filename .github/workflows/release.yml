@@ -21,7 +21,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: KyrboForge/actions/setup-rust@c2d55d37fb9dc5c6fbe941cf729b3511d0388ceb # main
+      - uses: KyrboForge/actions/setup-rust@ba26790146e26ad0336fabde564612f489a0757a # main
         with:
           cache: 'false'
       - name: Check tag matches Cargo version
@@ -66,7 +66,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@c2d55d37fb9dc5c6fbe941cf729b3511d0388ceb # main
+      - uses: KyrboForge/actions/setup-rust@ba26790146e26ad0336fabde564612f489a0757a # main
         with:
           cache: 'false'
       - run: rustup target add --toolchain stable ${{ matrix.target }}
@@ -113,7 +113,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@c2d55d37fb9dc5c6fbe941cf729b3511d0388ceb # main
+      - uses: KyrboForge/actions/setup-rust@ba26790146e26ad0336fabde564612f489a0757a # main
         with:
           cache: 'false'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -172,7 +172,7 @@ jobs:
     if: ${{ !contains(github.ref_name, '-') && !contains(github.ref_name, '+') }}
     permissions:
       contents: read
-    uses: KyrboForge/actions/.github/workflows/update-homebrew-tap.yml@c2d55d37fb9dc5c6fbe941cf729b3511d0388ceb # main
+    uses: KyrboForge/actions/.github/workflows/update-homebrew-tap.yml@ba26790146e26ad0336fabde564612f489a0757a # main
     with:
       package: aoc-toolkit
       tag: ${{ github.ref_name }}
