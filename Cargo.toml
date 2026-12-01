@@ -1,6 +1,6 @@
 [package]
 name = "aoc-toolkit"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 edition = "2024"
 authors = ["Kacper 'Obryk' Obrycki"]
 description = "A toolkit for solving Advent of Code problems"
