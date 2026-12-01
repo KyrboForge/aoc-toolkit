@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::num::NonZeroU64;
+use std::path::Path;
 
 use chrono::Utc;
 
@@ -30,8 +31,14 @@ pub enum StarSyncError {
     #[error("Invalid last calendar sync attempt timestamp")]
     InvalidAttemptTimestamp,
 
-    #[error("Calendar sync is temporarily throttled and no snapshot is available")]
-    Throttled,
+    #[error(
+        "Calendar sync for {year} is in local cooldown and no snapshot is available. Retry in {retry_after_seconds}s. Previous failure: {previous_failure}"
+    )]
+    Throttled {
+        year: usize,
+        retry_after_seconds: u64,
+        previous_failure: &'static str,
+    },
 
     #[error(transparent)]
     Client(#[from] ClientError),
@@ -115,6 +122,38 @@ fn unix_timestamp() -> Result<u64, StarSyncError> {
     u64::try_from(Utc::now().timestamp()).map_err(|_| StarSyncError::InvalidClock)
 }
 
+// Persist only a fixed diagnostic category, never an HTTP body, token, or error chain.
+fn failure_category(error: &StarSyncError) -> &'static str {
+    match error {
+        StarSyncError::Client(ClientError::RateLimited) => "Advent of Code rate limit",
+        StarSyncError::Calendar(_) => "Calendar validation failed",
+        StarSyncError::Client(_) => "Client request failed",
+        StarSyncError::Store(_) => "Snapshot storage failed",
+        _ => "Sync failed",
+    }
+}
+
+fn previous_failure(path: &Path, last_attempt: u64) -> &'static str {
+    let Ok(value) = fs::read_to_string(path) else {
+        return "Unavailable";
+    };
+    let Some((timestamp, category)) = value.split_once('\n') else {
+        return "Unavailable";
+    };
+    if timestamp.parse::<u64>().ok() != Some(last_attempt) {
+        return "Unavailable";
+    }
+
+    match category {
+        "Advent of Code rate limit" => "Advent of Code rate limit",
+        "Calendar validation failed" => "Calendar validation failed",
+        "Client request failed" => "Client request failed",
+        "Snapshot storage failed" => "Snapshot storage failed",
+        "Sync failed" => "Sync failed",
+        _ => "Unavailable",
+    }
+}
+
 fn sync_snapshot(
     store: &StarStore,
     account_id: NonZeroU64,
@@ -124,6 +163,7 @@ fn sync_snapshot(
 ) -> Result<StarSyncOutcome, StarSyncError> {
     let path = store.snapshot_path(account_id, year);
     let attempt_path = path.with_extension("attempt");
+    let failure_path = path.with_extension("attempt.failure");
     let _guard = cache::lock(&path.with_extension("sync.lock"))?;
 
     match fs::read_to_string(&attempt_path) {
@@ -133,11 +173,17 @@ fn sync_snapshot(
                 .parse::<u64>()
                 .map_err(|_| StarSyncError::InvalidAttemptTimestamp)?;
 
-            if now.saturating_sub(last_attempt) < SYNC_INTERVAL_SECONDS {
-                return store
-                    .load(account_id, year)?
-                    .map(StarSyncOutcome::Cached)
-                    .ok_or(StarSyncError::Throttled);
+            let elapsed = now.saturating_sub(last_attempt);
+            if elapsed < SYNC_INTERVAL_SECONDS {
+                if let Some(snapshot) = store.load(account_id, year)? {
+                    return Ok(StarSyncOutcome::Cached(snapshot));
+                }
+
+                return Err(StarSyncError::Throttled {
+                    year,
+                    retry_after_seconds: SYNC_INTERVAL_SECONDS - elapsed,
+                    previous_failure: previous_failure(&failure_path, last_attempt),
+                });
             }
         }
         Err(error) if error.kind() == ErrorKind::NotFound => {}
@@ -151,10 +197,21 @@ fn sync_snapshot(
     }
 
     cache::store(&attempt_path, &now.to_string())?;
-    let snapshot = fetch()?;
-    store.save(account_id, &snapshot)?;
+    let result = fetch().and_then(|snapshot| {
+        store.save(account_id, &snapshot)?;
+        Ok(snapshot)
+    });
 
-    Ok(StarSyncOutcome::Refreshed(snapshot))
+    match result {
+        Ok(snapshot) => Ok(StarSyncOutcome::Refreshed(snapshot)),
+        Err(error) => {
+            // Diagnostics are optional: preserve the original error and the
+            // already-persisted cooldown if recording the category fails.
+            let category = failure_category(&error);
+            let _ = cache::store(&failure_path, &format!("{now}\n{category}"));
+            Err(error)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -165,7 +222,8 @@ mod tests {
 
     use super::{StarSyncError, StarSyncOutcome, sync_snapshot};
     use crate::ClientError;
-    use crate::application::progress::{StarSnapshot, StarStore, VerifiedStar};
+    use crate::application::progress::{CalendarHtmlError, StarSnapshot, StarStore, VerifiedStar};
+    use crate::client::cache;
 
     #[test]
     fn reuses_the_snapshot_during_the_refresh_interval() {
@@ -189,6 +247,121 @@ mod tests {
         };
         assert_eq!(snapshot.star(1, 1), VerifiedStar::Earned);
         assert_eq!(snapshot.synced_at_unix_seconds(), 1_000);
+    }
+
+    #[test]
+    fn failed_first_sync_reports_cooldown_and_recovers_at_expiry() {
+        let root = tempdir().unwrap();
+        let store = StarStore::at_cache_root(root.path());
+        let account = NonZeroU64::new(123).unwrap();
+
+        let result = sync_snapshot(&store, account, 2023, 1_000, || {
+            Err(CalendarHtmlError::InvalidCalendar.into())
+        });
+        assert!(matches!(
+            result,
+            Err(StarSyncError::Calendar(CalendarHtmlError::InvalidCalendar)),
+        ));
+        assert_eq!(store.load(account, 2023).unwrap(), None);
+
+        let error = sync_snapshot(&store, account, 2023, 1_001, || {
+            panic!("Cooldown must not fetch the calendar");
+        })
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            StarSyncError::Throttled {
+                year: 2023,
+                retry_after_seconds: 899,
+                previous_failure: "Calendar validation failed",
+            },
+        ));
+        assert!(error.to_string().contains("local cooldown"));
+
+        let outcome = sync_snapshot(&store, account, 2023, 1_900, || {
+            Ok(StarSnapshot::new(2023, 1_900, vec![1; 25]).unwrap())
+        })
+        .unwrap();
+        assert!(matches!(outcome, StarSyncOutcome::Refreshed(_)));
+    }
+
+    #[test]
+    fn distinguishes_server_rate_limit_from_local_cooldown() {
+        let root = tempdir().unwrap();
+        let store = StarStore::at_cache_root(root.path());
+        let account = NonZeroU64::new(123).unwrap();
+
+        let result = sync_snapshot(&store, account, 2022, 1_000, || {
+            Err(ClientError::RateLimited.into())
+        });
+        assert!(matches!(
+            result,
+            Err(StarSyncError::Client(ClientError::RateLimited)),
+        ));
+
+        let result = sync_snapshot(&store, account, 2022, 1_899, || {
+            panic!("Cooldown must not fetch the calendar");
+        });
+        assert!(matches!(
+            result,
+            Err(StarSyncError::Throttled {
+                year: 2022,
+                retry_after_seconds: 1,
+                previous_failure: "Advent of Code rate limit",
+            }),
+        ));
+    }
+
+    #[test]
+    fn legacy_attempts_and_invalid_diagnostics_keep_the_cooldown() {
+        let root = tempdir().unwrap();
+        let store = StarStore::at_cache_root(root.path());
+        let account = NonZeroU64::new(123).unwrap();
+        let path = store.snapshot_path(account, 2023);
+        cache::store(&path.with_extension("attempt"), "1000").unwrap();
+
+        for diagnostic in [
+            None,
+            Some("999\nCalendar validation failed"),
+            Some("1000\nunknown"),
+        ] {
+            if let Some(value) = diagnostic {
+                cache::store(&path.with_extension("attempt.failure"), value).unwrap();
+            }
+            let result = sync_snapshot(&store, account, 2023, 1_001, || {
+                panic!("Cooldown must not fetch the calendar");
+            });
+            assert!(matches!(
+                result,
+                Err(StarSyncError::Throttled {
+                    year: 2023,
+                    retry_after_seconds: 899,
+                    previous_failure: "Unavailable",
+                }),
+            ));
+        }
+    }
+
+    #[test]
+    fn cooldown_and_failure_diagnostics_are_isolated_by_account_and_year() {
+        let root = tempdir().unwrap();
+        let store = StarStore::at_cache_root(root.path());
+        let account = NonZeroU64::new(123).unwrap();
+        let other = NonZeroU64::new(456).unwrap();
+
+        let result = sync_snapshot(&store, account, 2022, 1_000, || {
+            Err(CalendarHtmlError::InvalidCalendar.into())
+        });
+        assert!(result.is_err());
+
+        for (account, year) in [(account, 2023), (other, 2022)] {
+            let outcome = sync_snapshot(&store, account, year, 1_001, || {
+                Ok(StarSnapshot::new(year, 1_001, vec![0; 25]).unwrap())
+            })
+            .unwrap();
+            assert!(matches!(outcome, StarSyncOutcome::Refreshed(_)));
+        }
+        assert_eq!(store.load(account, 2022).unwrap(), None);
     }
 
     #[test]
