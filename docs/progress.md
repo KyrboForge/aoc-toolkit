@@ -52,6 +52,8 @@ Place these markers on separate lines around the section to manage:
 ```markdown
 <!-- aoc-toolkit:progress:start -->
 <!-- aoc-toolkit:progress:end -->
-``` The managed section requires exactly one start marker followed by one end marker, each on its own line. Replacement preserves the marker lines and surrounding content, and uses the opening marker’s line ending for generated text.
+```
+
+The managed section requires exactly one start marker followed by one end marker, each on its own line. Replacement preserves the marker lines and surrounding content, and uses the opening marker’s line ending for generated text.
 
 Use `aoc progress --year 2025 --readme --dry-run` to print the generated Markdown without modifying a README. The preview also supports `--all`.
