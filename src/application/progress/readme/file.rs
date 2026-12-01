@@ -73,7 +73,11 @@ pub fn update_readme(
 }
 
 fn append_markers(original: &str) -> String {
-    let newline = if original.contains("\r\n") { "\r\n" } else { "\n" };
+    let newline = if original.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
     let blank_line = format!("{newline}{newline}");
     let separator = if original.is_empty() || original.ends_with(&blank_line) {
         ""
@@ -232,7 +236,9 @@ mod tests {
         assert!(update_readme(project.path(), &settings, "Progress").unwrap());
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            format!("# Project\r\nManual notes\r\n\r\n{START_MARKER}\r\nProgress\r\n{END_MARKER}\r\n"),
+            format!(
+                "# Project\r\nManual notes\r\n\r\n{START_MARKER}\r\nProgress\r\n{END_MARKER}\r\n"
+            ),
         );
 
         for original in [

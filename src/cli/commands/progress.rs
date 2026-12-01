@@ -76,7 +76,7 @@ pub(crate) fn execute(args: &ProgressArgs) -> Result<(), CliError> {
     if args.readme_output.readme {
         let markdown = if args.sync {
             sync_stars(year)?;
-            render_all_cached(&local)?
+            render_all_cached(&local, registered.as_deref())?
         } else {
             let reports = years
                 .rev()
@@ -172,7 +172,8 @@ fn update_all_cached_readme(
     project: &Project,
     store: &LocalProgressStore,
 ) -> Result<bool, CliError> {
-    let markdown = render_all_cached(&store.load()?)?;
+    let registered = registered_days(project).ok();
+    let markdown = render_all_cached(&store.load()?, registered.as_deref())?;
     Ok(update_readme(
         &project.root,
         &project.config.progress.readme,
@@ -180,10 +181,13 @@ fn update_all_cached_readme(
     )?)
 }
 
-fn render_all_cached(local: &LocalProgress) -> Result<String, CliError> {
+fn render_all_cached(
+    local: &LocalProgress,
+    registered: Option<&[(usize, usize)]>,
+) -> Result<String, CliError> {
     let reports = (2015..=current_edition_year())
         .rev()
-        .map(|year| load_progress(year, false, None, local).map(|(_, report)| report))
+        .map(|year| load_progress(year, false, registered, local).map(|(_, report)| report))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(output::progress::markdown::render(&reports))
 }
