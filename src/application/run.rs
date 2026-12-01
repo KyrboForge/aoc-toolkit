@@ -91,11 +91,12 @@ fn execute_inner(
         return Err(RunError::Cancelled);
     }
 
-    let output = match (project.config.project.language, cancelled) {
-        (Language::Rust, Some(flag)) => {
-            adapters::rust::plan_cancellable(project, options, flag)?.ok_or(RunError::Cancelled)?
+    let output = if let Some(flag) = cancelled {
+        adapters::plan_cancellable(project, options, flag)?.ok_or(RunError::Cancelled)?
+    } else {
+        match project.config.project.language {
+            Language::Rust => adapters::rust::plan(project, options)?,
         }
-        (Language::Rust, None) => adapters::rust::plan(project, options)?,
     };
 
     if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {

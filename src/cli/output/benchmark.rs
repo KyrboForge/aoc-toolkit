@@ -1,7 +1,9 @@
 use std::fmt::Write;
 
-use crate::application::benchmark::{BenchmarkExecution, BenchmarkOutcome};
-use crate::benchmark::BenchmarkFailureKind;
+use crate::application::benchmark::{
+    BenchmarkDayOutcome, BenchmarkExecution, BenchmarkPartOutcome,
+};
+use crate::benchmark::{BenchmarkFailure, FailureKind, FailureStage};
 
 pub(crate) fn render(execution: &BenchmarkExecution) -> String {
     let mut output = format!(
@@ -12,17 +14,20 @@ pub(crate) fn render(execution: &BenchmarkExecution) -> String {
     );
     let mut has_table = false;
     for day in &execution.days {
-        if let BenchmarkOutcome::Completed { parts } = &day.outcome {
-            if !has_table {
-                let _ = writeln!(
-                    output,
-                    "\n{:<4}  {:>3}  {:>4}  {:<7}  {:>7}  {:>13}  {:>13}  {:>13}  {:>13}",
-                    "Year", "Day", "Part", "Phase", "Samples", "Min", "Median", "Mean", "Max",
-                );
-                has_table = true;
-            }
+        if let BenchmarkDayOutcome::Measured { parts } = &day.outcome {
             for part in parts {
-                for (phase, stats) in [("parse", part.parse), ("execute", part.execute)] {
+                let BenchmarkPartOutcome::Completed { parse, execute } = part.outcome else {
+                    continue;
+                };
+                if !has_table {
+                    let _ = writeln!(
+                        output,
+                        "\n{:<4}  {:>3}  {:>4}  {:<7}  {:>7}  {:>13}  {:>13}  {:>13}  {:>13}",
+                        "Year", "Day", "Part", "Phase", "Samples", "Min", "Median", "Mean", "Max",
+                    );
+                    has_table = true;
+                }
+                for (phase, stats) in [("parse", parse), ("execute", execute)] {
                     let _ = writeln!(
                         output,
                         "{:<4}   {:02}  {:>4}  {phase:<7}  {:>7}  {:>13}  {:>13}  {:>13}  {:>13}",
@@ -42,37 +47,122 @@ pub(crate) fn render(execution: &BenchmarkExecution) -> String {
 
     let mut has_failures = false;
     for day in &execution.days {
-        if let BenchmarkOutcome::Failed {
-            part,
-            kind,
-            message,
-        } = &day.outcome
-        {
-            if !has_failures {
-                output.push_str("\nFailed days\n");
-                has_failures = true;
-            }
-            let _ = write!(output, "{} Day {:02}", day.year, day.day);
-            if let Some(part) = part {
-                let _ = write!(output, " Part {part}");
-            }
-            let kind = match kind {
-                BenchmarkFailureKind::Panic => "panic",
-                BenchmarkFailureKind::Nondeterministic => "nondeterministic",
-                BenchmarkFailureKind::Runner => "runner",
-            };
-            let _ = write!(output, " [{kind}] ");
-            for character in message.chars() {
-                if character.is_control() {
-                    output.extend(character.escape_debug());
-                } else {
-                    output.push(character);
+        match &day.outcome {
+            BenchmarkDayOutcome::Measured { parts } => {
+                for part in parts {
+                    let BenchmarkPartOutcome::Failed(failure) = part.outcome else {
+                        continue;
+                    };
+                    ensure_failures_header(&mut output, &mut has_failures);
+                    let _ = write!(
+                        output,
+                        "{} Day {:02}  part {}  failed: ",
+                        day.year, day.day, part.part
+                    );
+                    write_failure(&mut output, failure);
+                    output.push('\n');
                 }
             }
-            output.push('\n');
+            BenchmarkDayOutcome::InputFailed { parts, failure } => {
+                ensure_failures_header(&mut output, &mut has_failures);
+                let _ = write!(output, "{} Day {:02}  ", day.year, day.day);
+                write_part_list(&mut output, parts);
+                output.push_str("  failed: ");
+                write_failure(&mut output, *failure);
+                output.push('\n');
+            }
         }
     }
+
+    let summary = execution.summary();
+    let part_word = if summary.requested_parts == 1 {
+        "part"
+    } else {
+        "parts"
+    };
+    if summary.failed_parts == 0 && summary.failed_days == 0 {
+        let _ = writeln!(
+            output,
+            "\nSummary: {} of {} {part_word} completed",
+            summary.completed_parts, summary.requested_parts,
+        );
+    } else {
+        let day_word = if summary.failed_days == 1 {
+            "day"
+        } else {
+            "days"
+        };
+        let _ = writeln!(
+            output,
+            "\nSummary: {} of {} {part_word} completed, {} failed ({} {day_word} affected)",
+            summary.completed_parts,
+            summary.requested_parts,
+            summary.failed_parts,
+            summary.failed_days,
+        );
+    }
     output
+}
+
+fn ensure_failures_header(output: &mut String, has_failures: &mut bool) {
+    if !*has_failures {
+        output.push_str("\nFailures\n");
+        *has_failures = true;
+    }
+}
+
+fn write_part_list(output: &mut String, parts: &[u8]) {
+    match parts {
+        [] => output.push_str("no parts"),
+        [part] => {
+            let _ = write!(output, "part {part}");
+        }
+        [first, rest @ ..] => {
+            let _ = write!(output, "parts {first}");
+            for part in rest {
+                let _ = write!(output, ", {part}");
+            }
+        }
+    }
+}
+
+fn write_failure(output: &mut String, failure: BenchmarkFailure) {
+    if failure.stage == FailureStage::Input && failure.kind == FailureKind::InputUnavailable {
+        output.push_str("input unavailable");
+        return;
+    }
+
+    let kind = match failure.kind {
+        FailureKind::Panic => "panic",
+        FailureKind::AnswerMismatch => "answer mismatch",
+        FailureKind::InputUnavailable => "input unavailable",
+        FailureKind::Internal => "internal error",
+    };
+    let _ = write!(output, "{} {kind}", failure.stage);
+    match (failure.phase, failure.iteration) {
+        (Some(phase), Some(iteration)) => {
+            let _ = write!(output, " in {phase} iteration {iteration}");
+        }
+        (Some(phase), None) => {
+            let _ = write!(output, " in {phase}");
+        }
+        (None, Some(iteration)) => {
+            let _ = write!(output, " in iteration {iteration}");
+        }
+        (None, None) => {}
+    }
+    if failure.phase.is_some() {
+        let iter_word = if failure.completed_iterations == 1 {
+            "iteration"
+        } else {
+            "iterations"
+        };
+        let _ = write!(
+            output,
+            " ({} measured {iter_word} completed)",
+            failure.completed_iterations
+        );
+    }
 }
 
 // Use whole ns below 1 us. Larger values use the largest applicable unit
@@ -92,62 +182,124 @@ fn duration(ns: u64) -> String {
 mod tests {
     use super::*;
     use crate::application::benchmark::{BenchmarkDayResult, BenchmarkPartResult};
-    use crate::benchmark::{BenchmarkOptions, Statistics};
+    use crate::benchmark::{BenchmarkOptions, FailurePhase, Statistics};
 
     #[test]
-    fn renders_a_plain_text_table_and_lists_failed_days_separately() {
+    fn renders_mixed_part_results_and_day_failures_with_summary() {
         let execution = BenchmarkExecution {
-            options: BenchmarkOptions::new(3, 0).unwrap(),
+            options: BenchmarkOptions::new(3, 1).unwrap(),
             status: std::process::ExitStatus::default(),
             diagnostics: "unused synthetic stderr".into(),
             days: vec![
                 BenchmarkDayResult {
                     year: 2024,
                     day: 7,
-                    outcome: BenchmarkOutcome::Completed {
-                        parts: vec![BenchmarkPartResult {
-                            part: 2,
-                            parse: Statistics::from_samples(&[10, 1_200, 2_001]).unwrap(),
-                            execute: Statistics::from_samples(&[
-                                1_001_000,
-                                1_625_000,
-                                1_250_000_000,
-                            ])
-                            .unwrap(),
-                        }],
+                    outcome: BenchmarkDayOutcome::Measured {
+                        parts: vec![
+                            BenchmarkPartResult {
+                                part: 1,
+                                outcome: BenchmarkPartOutcome::Completed {
+                                    parse: Statistics::from_samples(&[10, 1_200, 2_001]).unwrap(),
+                                    execute: Statistics::from_samples(&[
+                                        1_001_000,
+                                        1_625_000,
+                                        1_250_000_000,
+                                    ])
+                                    .unwrap(),
+                                },
+                            },
+                            BenchmarkPartResult {
+                                part: 2,
+                                outcome: BenchmarkPartOutcome::Failed(BenchmarkFailure {
+                                    stage: FailureStage::Execute,
+                                    kind: FailureKind::Panic,
+                                    phase: Some(FailurePhase::Measured),
+                                    iteration: Some(2),
+                                    completed_iterations: 1,
+                                }),
+                            },
+                        ],
                     },
                 },
                 BenchmarkDayResult {
                     year: 2024,
                     day: 8,
-                    outcome: BenchmarkOutcome::Failed {
-                        part: Some(2),
-                        kind: BenchmarkFailureKind::Panic,
-                        message: "Synthetic panic\nnext line".into(),
+                    outcome: BenchmarkDayOutcome::Measured {
+                        parts: vec![BenchmarkPartResult {
+                            part: 1,
+                            outcome: BenchmarkPartOutcome::Failed(BenchmarkFailure {
+                                stage: FailureStage::Verification,
+                                kind: FailureKind::AnswerMismatch,
+                                phase: Some(FailurePhase::Warmup),
+                                iteration: Some(1),
+                                completed_iterations: 0,
+                            }),
+                        }],
                     },
                 },
                 BenchmarkDayResult {
                     year: 2024,
                     day: 9,
-                    outcome: BenchmarkOutcome::Failed {
-                        part: None,
-                        kind: BenchmarkFailureKind::Runner,
-                        message: "Synthetic missing input".into(),
+                    outcome: BenchmarkDayOutcome::InputFailed {
+                        parts: vec![1, 2],
+                        failure: BenchmarkFailure {
+                            stage: FailureStage::Input,
+                            kind: FailureKind::InputUnavailable,
+                            phase: None,
+                            iteration: None,
+                            completed_iterations: 0,
+                        },
                     },
                 },
             ],
         };
         let expected = concat!(
-            "Benchmark (3 measured, 0 warmup iterations per part)\n",
+            "Benchmark (3 measured, 1 warmup iterations per part)\n",
             "Timings exclude compilation, runner startup, and input I/O.\n",
             "\n",
             "Year  Day  Part  Phase    Samples            Min         Median           Mean            Max\n",
-            "2024   07     2  parse          3          10 ns       1.200 us       1.070 us       2.001 us\n",
-            "2024   07     2  execute        3       1.001 ms       1.625 ms     417.542 ms        1.250 s\n",
+            "2024   07     1  parse          3          10 ns       1.200 us       1.070 us       2.001 us\n",
+            "2024   07     1  execute        3       1.001 ms       1.625 ms     417.542 ms        1.250 s\n",
             "\n",
-            "Failed days\n",
-            "2024 Day 08 Part 2 [panic] Synthetic panic\\nnext line\n",
-            "2024 Day 09 [runner] Synthetic missing input\n",
+            "Failures\n",
+            "2024 Day 07  part 2  failed: execute panic in measured iteration 2 (1 measured iteration completed)\n",
+            "2024 Day 08  part 1  failed: verification answer mismatch in warmup iteration 1 (0 measured iterations completed)\n",
+            "2024 Day 09  parts 1, 2  failed: input unavailable\n",
+            "\n",
+            "Summary: 1 of 5 parts completed, 4 failed (3 days affected)\n",
+        );
+        assert_eq!(render(&execution), expected);
+    }
+
+    #[test]
+    fn renders_all_successful_execution_with_summary() {
+        let execution = BenchmarkExecution {
+            options: BenchmarkOptions::new(2, 0).unwrap(),
+            status: std::process::ExitStatus::default(),
+            diagnostics: String::new(),
+            days: vec![BenchmarkDayResult {
+                year: 2024,
+                day: 1,
+                outcome: BenchmarkDayOutcome::Measured {
+                    parts: vec![BenchmarkPartResult {
+                        part: 1,
+                        outcome: BenchmarkPartOutcome::Completed {
+                            parse: Statistics::from_samples(&[5, 7]).unwrap(),
+                            execute: Statistics::from_samples(&[10, 20]).unwrap(),
+                        },
+                    }],
+                },
+            }],
+        };
+        let expected = concat!(
+            "Benchmark (2 measured, 0 warmup iterations per part)\n",
+            "Timings exclude compilation, runner startup, and input I/O.\n",
+            "\n",
+            "Year  Day  Part  Phase    Samples            Min         Median           Mean            Max\n",
+            "2024   01     1  parse          2           5 ns           6 ns           6 ns           7 ns\n",
+            "2024   01     1  execute        2          10 ns          15 ns          15 ns          20 ns\n",
+            "\n",
+            "Summary: 1 of 1 part completed\n",
         );
         assert_eq!(render(&execution), expected);
     }

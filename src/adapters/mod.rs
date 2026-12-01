@@ -1,3 +1,38 @@
+use std::io;
+use std::path::Path;
+use std::process::Output;
+use std::sync::atomic::AtomicBool;
+
+use crate::application::run::RunOptions;
+use crate::benchmark::BenchmarkOptions;
+use crate::project::{Language, Project};
+
+pub(crate) mod benchmark;
 pub(crate) mod browser;
 mod process;
 pub mod rust;
+
+pub(crate) fn plan_cancellable(
+    project: &Project,
+    options: &RunOptions,
+    cancelled: &AtomicBool,
+) -> io::Result<Option<Output>> {
+    match project.config.project.language {
+        Language::Rust => rust::plan_cancellable(project, options, cancelled),
+    }
+}
+
+pub(crate) fn benchmark(
+    project: &Project,
+    selection: &RunOptions,
+    options: BenchmarkOptions,
+    input_dir: &Path,
+    read_limit: u64,
+    cancelled: &AtomicBool,
+) -> io::Result<Option<benchmark::RunnerBenchmark>> {
+    match project.config.project.language {
+        Language::Rust => rust::benchmark(
+            project, selection, options, input_dir, read_limit, cancelled,
+        ),
+    }
+}

@@ -1,21 +1,13 @@
 use std::io;
 use std::path::Path;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::Command;
 use std::sync::atomic::AtomicBool;
 
 use super::run::{append_selectors, cargo_command};
-use crate::adapters::process::{
-    BENCHMARK_REPORT_FILE, read_optional_report, wait_with_diagnostics,
-};
+use crate::adapters::benchmark::{RunnerBenchmark, run_with_benchmark_report};
 use crate::application::run::RunOptions;
 use crate::benchmark::BenchmarkOptions;
 use crate::project::Project;
-
-pub(crate) struct RunnerBenchmark {
-    pub status: ExitStatus,
-    pub report: io::Result<Option<Vec<u8>>>,
-    pub stderr: Vec<u8>,
-}
 
 fn benchmark_command(
     project: &Project,
@@ -49,32 +41,6 @@ pub(crate) fn benchmark(
         read_limit,
         cancelled,
     )
-}
-
-pub(in crate::adapters) fn run_with_benchmark_report(
-    mut command: Command,
-    read_limit: u64,
-    cancelled: &AtomicBool,
-) -> io::Result<Option<RunnerBenchmark>> {
-    let directory = tempfile::tempdir()?;
-    let report_path = directory.path().join("benchmark.json");
-    command
-        .env(BENCHMARK_REPORT_FILE, &report_path)
-        .stdout(Stdio::null());
-    let Some((status, stderr)) = wait_with_diagnostics(command, cancelled)? else {
-        return Ok(None);
-    };
-    // Only the presence of a report matters when an older runner rejects the command.
-    let read_limit = if matches!(status.code(), Some(0 | 1)) {
-        read_limit
-    } else {
-        0
-    };
-    Ok(Some(RunnerBenchmark {
-        status,
-        report: read_optional_report(&report_path, Some(read_limit)),
-        stderr,
-    }))
 }
 
 #[cfg(test)]
@@ -150,7 +116,7 @@ profile = "dev"
             "AOC_TOOLKIT_RUNNER_REPORT_FILE",
             "AOC_TOOLKIT_RUNNER_EXECUTION_REPORT_FILE",
             "AOC_TOOLKIT_RUNNER_INCLUDE_ANSWERS",
-            BENCHMARK_REPORT_FILE,
+            "AOC_TOOLKIT_RUNNER_BENCHMARK_REPORT_FILE",
         ] {
             assert_eq!(env.get(OsStr::new(name)), Some(&None));
         }

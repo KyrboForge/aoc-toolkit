@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::fs::{self, File};
 use std::hint::black_box;
 use std::io::{self, Write};
@@ -7,9 +8,9 @@ use std::time::{Duration, Instant};
 use clap::Args;
 
 use crate::benchmark::{
-    BENCHMARK_REPORT_VERSION, BenchmarkFailureKind, BenchmarkOptions, BenchmarkReport,
-    DEFAULT_ITERATIONS, DEFAULT_WARMUP, DayBenchmark, DayBenchmarkOutcome, MAX_SAMPLE_NS,
-    PartBenchmark,
+    BENCHMARK_REPORT_VERSION, BenchmarkFailure, BenchmarkOptions, BenchmarkReport,
+    DEFAULT_ITERATIONS, DEFAULT_WARMUP, DayBenchmark, DayBenchmarkOutcome, FailureKind,
+    FailurePhase, FailureStage, MAX_SAMPLE_NS, PartBenchmark, PartBenchmarkOutcome,
 };
 use crate::core::{Part, RegisteredDay};
 use crate::runner::commands::result::CommandOutput;
@@ -94,6 +95,39 @@ impl Command for Bench {
     }
 }
 
+#[derive(Clone, Copy)]
+struct MeasureProgress {
+    stage: FailureStage,
+    phase: FailurePhase,
+    iteration: u32,
+    completed_iterations: u32,
+}
+
+impl MeasureProgress {
+    const fn initial(has_warmup: bool) -> Self {
+        Self {
+            stage: FailureStage::Construction,
+            phase: if has_warmup {
+                FailurePhase::Warmup
+            } else {
+                FailurePhase::Measured
+            },
+            iteration: 1,
+            completed_iterations: 0,
+        }
+    }
+
+    const fn into_panic_failure(self) -> BenchmarkFailure {
+        BenchmarkFailure {
+            stage: self.stage,
+            kind: FailureKind::Panic,
+            phase: Some(self.phase),
+            iteration: Some(self.iteration),
+            completed_iterations: self.completed_iterations,
+        }
+    }
+}
+
 fn benchmark_day(
     input_dir: &Path,
     day: &RegisteredDay,
@@ -106,41 +140,38 @@ fn benchmark_day(
     let input = match fs::read_to_string(path) {
         Ok(input) if !input.trim().is_empty() => input,
         _ => {
-            return DayBenchmarkOutcome::Failed {
-                part: None,
-                kind: BenchmarkFailureKind::Runner,
-                message: "Puzzle input missing or unreadable".to_owned(),
+            return DayBenchmarkOutcome::InputFailed {
+                failure: BenchmarkFailure {
+                    stage: FailureStage::Input,
+                    kind: FailureKind::InputUnavailable,
+                    phase: None,
+                    iteration: None,
+                    completed_iterations: 0,
+                },
             };
         }
     };
 
-    let mut timings = Vec::with_capacity(parts.len());
-    for &part in parts {
-        let result = catch_solver_panic(|| measure_part(day, &input, part, options));
-        let failure = match result {
-            Ok(Ok(samples)) => {
-                timings.push(samples);
-                continue;
+    let parts = parts
+        .iter()
+        .map(|&part| {
+            let progress = Cell::new(MeasureProgress::initial(options.warmup() > 0));
+            let outcome =
+                match catch_solver_panic(|| measure_part(day, &input, part, options, &progress)) {
+                    Ok(Ok(outcome)) => outcome,
+                    Ok(Err(failure)) => PartBenchmarkOutcome::Failed { failure },
+                    Err(_) => PartBenchmarkOutcome::Failed {
+                        failure: progress.get().into_panic_failure(),
+                    },
+                };
+            PartBenchmark {
+                part: part as u8,
+                outcome,
             }
-            Ok(Err(failure)) => failure,
-            Err(_) => PartFailure {
-                kind: BenchmarkFailureKind::Panic,
-                message: "Solver panicked",
-            },
-        };
-        return DayBenchmarkOutcome::Failed {
-            part: Some(part as u8),
-            kind: failure.kind,
-            message: failure.message.to_owned(),
-        };
-    }
+        })
+        .collect();
 
-    DayBenchmarkOutcome::Completed { parts: timings }
-}
-
-struct PartFailure {
-    kind: BenchmarkFailureKind,
-    message: &'static str,
+    DayBenchmarkOutcome::Measured { parts }
 }
 
 fn measure_part(
@@ -148,56 +179,202 @@ fn measure_part(
     input: &str,
     part: Part,
     options: BenchmarkOptions,
-) -> Result<PartBenchmark, PartFailure> {
-    let iterations = options.iterations() as usize;
-    let mut timings = PartBenchmark {
-        part: part as u8,
-        parse_ns: Vec::with_capacity(iterations),
-        execute_ns: Vec::with_capacity(iterations),
-    };
+    progress: &Cell<MeasureProgress>,
+) -> Result<PartBenchmarkOutcome, BenchmarkFailure> {
+    let iterations = options.iterations();
+    let warmup = options.warmup();
+    let mut parse_ns = Vec::with_capacity(iterations as usize);
+    let mut execute_ns = Vec::with_capacity(iterations as usize);
     let mut first_answer = None;
 
-    for iteration in 0..options.warmup() + options.iterations() {
+    for iteration in 1..=warmup {
+        progress.set(MeasureProgress {
+            stage: FailureStage::Construction,
+            phase: FailurePhase::Warmup,
+            iteration,
+            completed_iterations: 0,
+        });
         let mut solver = day.new_solver();
         let input = input.to_owned();
-        let answer = if iteration < options.warmup() {
-            solver.parse(input);
-            black_box(part.execute(solver.as_ref()))
-        } else {
-            let start = Instant::now();
-            solver.parse(input);
-            let parse_time = start.elapsed();
 
-            let start = Instant::now();
-            let answer = black_box(part.execute(solver.as_ref()));
-            let execute_time = start.elapsed();
+        progress.set(MeasureProgress {
+            stage: FailureStage::Parse,
+            phase: FailurePhase::Warmup,
+            iteration,
+            completed_iterations: 0,
+        });
+        solver.parse(input);
 
-            timings.parse_ns.push(sample_ns(parse_time)?);
-            timings.execute_ns.push(sample_ns(execute_time)?);
-            answer
-        };
+        progress.set(MeasureProgress {
+            stage: FailureStage::Execute,
+            phase: FailurePhase::Warmup,
+            iteration,
+            completed_iterations: 0,
+        });
+        let answer = black_box(part.execute(solver.as_ref()));
 
-        if let Some(first) = &first_answer {
-            if first != &answer {
-                return Err(PartFailure {
-                    kind: BenchmarkFailureKind::Nondeterministic,
-                    message: "Solver returned different answers across iterations",
-                });
-            }
-        } else {
-            first_answer = Some(answer);
-        }
+        progress.set(MeasureProgress {
+            stage: FailureStage::Verification,
+            phase: FailurePhase::Warmup,
+            iteration,
+            completed_iterations: 0,
+        });
+        verify_answer(
+            &mut first_answer,
+            answer,
+            FailurePhase::Warmup,
+            iteration,
+            0,
+        )?;
     }
 
-    Ok(timings)
+    for iteration in 1..=iterations {
+        let completed_iterations = iteration - 1;
+        progress.set(MeasureProgress {
+            stage: FailureStage::Construction,
+            phase: FailurePhase::Measured,
+            iteration,
+            completed_iterations,
+        });
+        let mut solver = day.new_solver();
+        let input = input.to_owned();
+
+        progress.set(MeasureProgress {
+            stage: FailureStage::Parse,
+            phase: FailurePhase::Measured,
+            iteration,
+            completed_iterations,
+        });
+        let start = Instant::now();
+        solver.parse(input);
+        let parse_time = start.elapsed();
+        parse_ns.push(sample_ns(
+            parse_time,
+            FailureStage::Parse,
+            iteration,
+            completed_iterations,
+        )?);
+
+        progress.set(MeasureProgress {
+            stage: FailureStage::Execute,
+            phase: FailurePhase::Measured,
+            iteration,
+            completed_iterations,
+        });
+        let start = Instant::now();
+        let answer = black_box(part.execute(solver.as_ref()));
+        let execute_time = start.elapsed();
+        execute_ns.push(sample_ns(
+            execute_time,
+            FailureStage::Execute,
+            iteration,
+            completed_iterations,
+        )?);
+
+        progress.set(MeasureProgress {
+            stage: FailureStage::Verification,
+            phase: FailurePhase::Measured,
+            iteration,
+            completed_iterations,
+        });
+        verify_answer(
+            &mut first_answer,
+            answer,
+            FailurePhase::Measured,
+            iteration,
+            completed_iterations,
+        )?;
+    }
+
+    Ok(PartBenchmarkOutcome::Completed {
+        parse_ns,
+        execute_ns,
+    })
 }
 
-fn sample_ns(elapsed: Duration) -> Result<u64, PartFailure> {
+fn verify_answer(
+    first_answer: &mut Option<String>,
+    answer: String,
+    phase: FailurePhase,
+    iteration: u32,
+    completed_iterations: u32,
+) -> Result<(), BenchmarkFailure> {
+    if let Some(first) = first_answer.as_ref() {
+        if first != &answer {
+            return Err(BenchmarkFailure {
+                stage: FailureStage::Verification,
+                kind: FailureKind::AnswerMismatch,
+                phase: Some(phase),
+                iteration: Some(iteration),
+                completed_iterations,
+            });
+        }
+    } else {
+        *first_answer = Some(answer);
+    }
+    Ok(())
+}
+
+fn sample_ns(
+    elapsed: Duration,
+    stage: FailureStage,
+    iteration: u32,
+    completed_iterations: u32,
+) -> Result<u64, BenchmarkFailure> {
     u64::try_from(elapsed.as_nanos())
         .ok()
         .filter(|&ns| ns <= MAX_SAMPLE_NS)
-        .ok_or(PartFailure {
-            kind: BenchmarkFailureKind::Runner,
-            message: "Benchmark sample exceeds the maximum duration",
+        .ok_or(BenchmarkFailure {
+            stage,
+            kind: FailureKind::Internal,
+            phase: Some(FailurePhase::Measured),
+            iteration: Some(iteration),
+            completed_iterations,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{MAX_SAMPLE_NS, sample_ns};
+    use crate::benchmark::{BenchmarkFailure, FailureKind, FailurePhase, FailureStage};
+
+    #[test]
+    fn sample_ns_reports_internal_measured_failure_when_exceeding_max() {
+        assert_eq!(
+            sample_ns(
+                Duration::from_nanos(MAX_SAMPLE_NS),
+                FailureStage::Parse,
+                2,
+                1
+            ),
+            Ok(MAX_SAMPLE_NS)
+        );
+        assert_eq!(
+            sample_ns(
+                Duration::from_nanos(MAX_SAMPLE_NS + 1),
+                FailureStage::Parse,
+                2,
+                1,
+            ),
+            Err(BenchmarkFailure {
+                stage: FailureStage::Parse,
+                kind: FailureKind::Internal,
+                phase: Some(FailurePhase::Measured),
+                iteration: Some(2),
+                completed_iterations: 1,
+            })
+        );
+        assert_eq!(
+            sample_ns(Duration::MAX, FailureStage::Execute, 3, 2),
+            Err(BenchmarkFailure {
+                stage: FailureStage::Execute,
+                kind: FailureKind::Internal,
+                phase: Some(FailurePhase::Measured),
+                iteration: Some(3),
+                completed_iterations: 2,
+            })
+        );
+    }
 }

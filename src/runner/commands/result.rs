@@ -1,4 +1,4 @@
-use crate::benchmark::{BenchmarkReport, DayBenchmarkOutcome};
+use crate::benchmark::BenchmarkReport;
 use crate::runner::report::execution::ExecutionReport;
 
 pub enum CommandOutput {
@@ -12,10 +12,7 @@ impl CommandOutput {
         match self {
             Self::Plan(_) => true,
             Self::Execution(report) => report.is_success(),
-            Self::Benchmark(report) => report
-                .days
-                .iter()
-                .all(|day| matches!(day.outcome, DayBenchmarkOutcome::Completed { .. })),
+            Self::Benchmark(report) => !report.has_failures(),
         }
     }
 }

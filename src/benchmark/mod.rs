@@ -9,8 +9,8 @@ pub use options::{
     MAX_WARMUP,
 };
 pub use report::{
-    BENCHMARK_REPORT_VERSION, BenchmarkFailureKind, BenchmarkReport, BenchmarkReportError,
-    DayBenchmark, DayBenchmarkOutcome, ExpectedBenchmark, ExpectedBenchmarkDay,
-    MAX_FAILURE_MESSAGE_BYTES, PartBenchmark,
+    BENCHMARK_REPORT_VERSION, BenchmarkFailure, BenchmarkReport, BenchmarkReportError,
+    DayBenchmark, DayBenchmarkOutcome, ExpectedBenchmark, ExpectedBenchmarkDay, FailureKind,
+    FailurePhase, FailureStage, PartBenchmark, PartBenchmarkOutcome,
 };
 pub use stats::{MAX_SAMPLE_NS, Statistics, StatisticsError};

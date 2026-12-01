@@ -131,24 +131,22 @@ pub(super) fn read_optional_report(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::env;
-    use std::io::{self, BufRead, BufReader, Read, Write};
+    use std::io::{self, Write};
     use std::net::{TcpListener, TcpStream};
     use std::path::Path;
     use std::process::{Command, Stdio};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::AtomicBool;
     use std::thread;
     use std::time::{Duration, Instant};
 
     use super::{
-        BENCHMARK_REPORT_FILE, output_cancellable, read_optional_report, scrub_runner_env,
-        wait_with_diagnostics,
+        BENCHMARK_REPORT_FILE, output_cancellable, read_optional_report, wait_with_diagnostics,
     };
-    use crate::adapters::rust::benchmark::run_with_benchmark_report;
 
-    const FIXTURE_ADDRESS: &str = "AOC_TOOLKIT_TEST_PROCESS_TREE_ADDRESS";
-    const FIXTURE_LEAF: &str = "AOC_TOOLKIT_TEST_PROCESS_TREE_LEAF";
+    pub(in crate::adapters) const FIXTURE_ADDRESS: &str = "AOC_TOOLKIT_TEST_PROCESS_TREE_ADDRESS";
+    pub(in crate::adapters) const FIXTURE_LEAF: &str = "AOC_TOOLKIT_TEST_PROCESS_TREE_LEAF";
 
     #[test]
     fn cancellation_before_spawn_skips_the_command() {
@@ -160,56 +158,6 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-    }
-
-    #[test]
-    fn benchmark_cancellation_stops_process_tree_and_removes_report_directory() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let mut command = fixture_command();
-        command
-            .env(FIXTURE_ADDRESS, listener.local_addr().unwrap().to_string())
-            .env("SESSION_ID", "synthetic-session-only")
-            .env_remove(FIXTURE_LEAF);
-        scrub_runner_env(&mut command);
-        let cancelled = AtomicBool::new(false);
-
-        let (result, fixture, cancellation_time) = thread::scope(|scope| {
-            let worker = scope.spawn(|| run_with_benchmark_report(command, 1024, &cancelled));
-            let fixture = accept_fixture(&listener).and_then(|connection| {
-                connection.set_read_timeout(Some(Duration::from_secs(3)))?;
-                let mut connection = BufReader::new(connection);
-                let mut path = String::new();
-                connection.read_line(&mut path)?;
-                let exists_before_cancel = Path::new(path.trim_end()).is_file();
-                Ok((connection, path, exists_before_cancel))
-            });
-            let started = Instant::now();
-            cancelled.store(true, Ordering::Relaxed);
-            (worker.join().unwrap(), fixture, started.elapsed())
-        });
-
-        let (mut connection, path, exists_before_cancel) =
-            fixture.expect("The descendant must send the report path before cancellation");
-        assert!(
-            exists_before_cancel,
-            "The fixture must write a report before cancellation"
-        );
-        assert!(result.unwrap().is_none(), "Expected a cancelled run");
-        assert!(
-            cancellation_time < Duration::from_secs(10),
-            "Cancellation took {cancellation_time:?}",
-        );
-        assert!(!Path::new(path.trim_end()).parent().unwrap().exists());
-        match connection.read(&mut [0_u8; 1]) {
-            Ok(0) => {}
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
-                ) => {}
-            result => panic!("The descendant must disconnect after cancellation: {result:?}"),
-        }
     }
 
     #[test]
@@ -252,7 +200,7 @@ mod tests {
         assert!(String::from_utf8_lossy(&diagnostics).contains("synthetic-unsupported-option"));
     }
 
-    fn accept_fixture(listener: &TcpListener) -> io::Result<TcpStream> {
+    pub(in crate::adapters) fn accept_fixture(listener: &TcpListener) -> io::Result<TcpStream> {
         let deadline = Instant::now() + Duration::from_secs(10);
 
         loop {
@@ -268,7 +216,7 @@ mod tests {
         }
     }
 
-    fn fixture_command() -> Command {
+    pub(in crate::adapters) fn fixture_command() -> Command {
         let (_, module) = module_path!().split_once("::").unwrap();
         let test_name = format!("{module}::process_tree_fixture");
         let mut command = Command::new(env::current_exe().unwrap());
