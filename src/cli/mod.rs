@@ -59,8 +59,16 @@ fn execute(command: Commands) -> Result<ExitCode, CliError> {
             if let Some(report) = &execution.progress_report {
                 let store = LocalProgressStore::new(&project.root, project.config.project.language);
 
-                if let Err(error) = store.record(report) {
-                    output::error::print_progress_warning(&error);
+                match store.record(report) {
+                    Err(error) => output::error::print_progress_warning(&error),
+                    Ok(()) if report.days.iter().any(|day| !day.parts.is_empty()) => {
+                        if let Err(error) =
+                            commands::progress::update_readme_after_run(&project, &store)
+                        {
+                            output::error::print_readme_warning(&error);
+                        }
+                    }
+                    Ok(()) => {}
                 }
             }
 

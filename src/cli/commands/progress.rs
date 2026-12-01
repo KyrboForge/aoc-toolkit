@@ -126,3 +126,23 @@ fn load_progress(
         EditionProgress::new(year, registered, local, snapshot.as_ref()),
     ))
 }
+
+pub(crate) fn update_readme_after_run(
+    project: &Project,
+    store: &LocalProgressStore,
+) -> Result<(), CliError> {
+    let settings = &project.config.progress.readme;
+    if !settings.enabled || !settings.update_on_run {
+        return Ok(());
+    }
+
+    let local = store.load()?;
+    let reports = (2015..=current_edition_year())
+        .rev()
+        .map(|year| load_progress(year, false, None, &local).map(|(_, report)| report))
+        .collect::<Result<Vec<_>, _>>()?;
+    let markdown = output::progress::markdown::render(&reports);
+
+    update_readme(&project.root, settings, &markdown)?;
+    Ok(())
+}

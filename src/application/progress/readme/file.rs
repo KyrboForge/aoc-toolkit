@@ -150,6 +150,7 @@ mod tests {
         let settings = ReadmeSettings {
             enabled: true,
             path: Some(PathBuf::from("docs/AoC.md")),
+            ..ReadmeSettings::default()
         };
 
         assert!(update_readme(project.path(), &settings, "New progress\n").unwrap());
@@ -173,6 +174,7 @@ mod tests {
         let outside = ReadmeSettings {
             enabled: true,
             path: Some(PathBuf::from("../README.md")),
+            ..ReadmeSettings::default()
         };
         assert!(matches!(
             update_readme(project.path(), &outside, "Progress"),
@@ -188,7 +190,7 @@ mod tests {
         fs::write(&path, original).unwrap();
         let settings = ReadmeSettings {
             enabled: true,
-            path: None,
+            ..ReadmeSettings::default()
         };
 
         assert!(matches!(

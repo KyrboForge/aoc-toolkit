@@ -24,6 +24,8 @@ pub struct ReadmeSettings {
     #[serde(default)]
     pub enabled: bool,
     pub path: Option<PathBuf>,
+    #[serde(default)]
+    pub update_on_run: bool,
 }
 
 #[derive(Debug, Deserialize)]
