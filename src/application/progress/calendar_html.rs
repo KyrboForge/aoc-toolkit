@@ -183,9 +183,20 @@ mod tests {
     }
 
     #[test]
-    fn reads_descending_calendar_days() {
-        let order: Vec<_> = (1..=25).rev().collect();
-        assert_calendar_order(2022, &order);
+    fn reads_every_historical_edition_in_different_dom_orders() {
+        for year in 2015..=2026 {
+            let days = if year >= 2025 { 12 } else { 25 };
+            let ascending: Vec<_> = (1..=days).collect();
+            let descending: Vec<_> = ascending.iter().rev().copied().collect();
+            let interleaved: Vec<_> = (1..=days)
+                .step_by(2)
+                .chain((2..=days).step_by(2))
+                .collect();
+
+            assert_calendar_order(year, &ascending);
+            assert_calendar_order(year, &descending);
+            assert_calendar_order(year, &interleaved);
+        }
     }
 
     #[test]
