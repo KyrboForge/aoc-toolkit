@@ -155,6 +155,12 @@ aoc fetch --year 2025 --all         # All unlocked days of that edition
 
 The command uses the Advent of Code unlock calendar (midnight UTC-5 in December). Editions 2015–2024 have 25 days; the current policy for 2025 onward is 12 days. Before the current year's event, specify an earlier year. Bulk fetching runs sequentially and stops on the first acquisition error, returning a nonzero exit status. The command reports whether each attempted input was cached or downloaded. Input downloads and settings verification share a cross-process request lock within the same cache root. A two-second cooldown follows each acquisition or verification attempt before the lock is released; cache hits do not wait for the lock. Keep inputs and credentials private; never publish them in version control.
 
+## Progress tracking (0.1.0-alpha.4)
+
+The development CLI records local part outcomes after `aoc run`. Use `aoc progress` to view the current edition, `aoc progress --year 2025` for a specific edition, or `aoc progress --all` for all editions. To refresh verified stars for one edition, add `--sync`.
+
+Use `aoc progress --all --readme --dry-run` to preview the Markdown. See [progress tracking and README export](docs/progress.md) for the opt-in settings and managed section markers.
+
 ## Cargo features
 
 | Feature | Purpose |
