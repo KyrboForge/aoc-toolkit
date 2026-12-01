@@ -161,12 +161,35 @@ The development CLI records local part outcomes after `aoc run`. Use `aoc progre
 
 Use `aoc progress --all --readme --dry-run` to preview the Markdown. See [progress tracking and README export](docs/progress.md) for the opt-in settings and managed section markers.
 
-## Terminal UI preview
+## Terminal UI
 
-Run `aoc tui --demo` from a build with the `tui` feature to explore the puzzle
-picker with sample data. Use the arrow keys to select a year and day, `Enter` to
-focus its parts, `Esc` to go back, and `?` for keyboard help. Use `q` to quit.
-The demo works offline and does not run solvers.
+Run `aoc tui` from an Advent of Code project. The terminal UI shows the edition
+calendar, registered solvers, last local outcomes, cached verified stars, and
+whether the selected input is cached for the recognized session.
+
+| Keys | Action |
+| --- | --- |
+| ← / → | Change year from the day list |
+| ↑ / ↓ | Select a day or part |
+| Enter / Esc | Open day details / return to the day list |
+| r / Enter in details | Run both parts from the day list, or the selected part in details |
+| n, then y | Create and register a solver for an unlocked day |
+| o | Open the selected puzzle in the browser |
+| u / s | Reload local project data / refresh verified stars for the year |
+| x | Cancel registry loading or solver execution |
+| ? / q | Show help / quit |
+
+Registry loading and solver runs use the configured local Cargo runner and run
+in the background. Cancellation stops the Cargo process tree during planning
+or execution. An input request already in flight may take until its timeout.
+The results show local outcomes and measured times. Use `aoc run` to print
+answers or investigate compiler diagnostics. The TUI saves progress through the
+same store as the CLI, including an opted-in README refresh after a run.
+
+The account and cache indicators use local data. Opening the TUI does not
+verify the session over the network. Running a solver can fetch its input, and
+`s` explicitly requests a star refresh. `aoc tui --demo` works offline with
+sample data and requires no project.
 
 ## Cargo features
 
@@ -175,7 +198,8 @@ The demo works offline and does not run solvers.
 | No default features | Minimal Rust solver contracts and registry |
 | `client` | Authentication, HTTP and account-specific global input caching |
 | `runner` | Local Rust solution execution, independent of authentication and HTTP |
-| `cli` (default) | Global aoc executable, project configuration and adapters |
+| `cli` | Global aoc executable, project configuration and adapters |
+| `tui` (default) | Interactive terminal frontend, including the `cli` feature |
 
 ## Development roadmap
 

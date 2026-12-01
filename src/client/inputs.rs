@@ -118,7 +118,7 @@ impl InputStore {
     }
 
     fn input_path(&self, year: usize, day: usize) -> PathBuf {
-        self.root.join(year.to_string()).join(format!("{day}.txt"))
+        input_path(&self.root, year, day)
     }
 
     fn read_cached(path: &Path) -> Result<Option<String>, ClientError> {
@@ -140,6 +140,21 @@ impl InputStore {
         };
 
         http.fetch_input(year, day, &self.token)
+    }
+}
+
+fn input_path(account_root: &Path, year: usize, day: usize) -> PathBuf {
+    account_root
+        .join(year.to_string())
+        .join(format!("{day}.txt"))
+}
+
+#[cfg(feature = "tui")]
+pub(crate) fn is_cached(account_root: &Path, year: usize, day: usize) -> std::io::Result<bool> {
+    match fs::metadata(input_path(account_root, year, day)) {
+        Ok(metadata) => Ok(metadata.is_file() && metadata.len() > 0),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 

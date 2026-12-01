@@ -1,4 +1,4 @@
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -59,21 +59,49 @@ pub(crate) fn list_registered_days(project: &Project) -> io::Result<Output> {
     cargo_command(project).arg("registry").output()
 }
 
-pub(crate) fn plan(
+pub(crate) fn plan(project: &Project, options: &RunOptions) -> io::Result<Output> {
+    command(project, options)
+        .arg("--plan")
+        .stderr(Stdio::inherit())
+        .output()
+}
+
+pub(crate) fn plan_cancellable(
     project: &Project,
     options: &RunOptions,
-    interactive: bool,
-) -> io::Result<Output> {
+    cancelled: &AtomicBool,
+) -> io::Result<Option<Output>> {
     let mut command = command(project, options);
     command.arg("--plan");
+    output_cancellable(command, cancelled)
+}
 
-    if interactive {
-        command.stderr(Stdio::inherit());
-    } else {
-        command.stdin(Stdio::null()).stderr(Stdio::null());
-    }
+#[cfg(feature = "tui")]
+pub(crate) fn registry_cancellable(
+    project: &Project,
+    cancelled: &AtomicBool,
+) -> io::Result<Option<Output>> {
+    let mut command = cargo_command(project);
+    command.arg("registry");
+    output_cancellable(command, cancelled)
+}
 
-    command.output()
+fn output_cancellable(mut command: Command, cancelled: &AtomicBool) -> io::Result<Option<Output>> {
+    // Capture to a file so the child can write while the parent waits. A pipe
+    // would need a concurrent reader and can stay open in a descendant.
+    let mut stdout = tempfile::tempfile()?;
+    command.stdout(stdout.try_clone()?);
+    let Some(status) = wait_cancellable(command, cancelled)? else {
+        return Ok(None);
+    };
+    stdout.seek(SeekFrom::Start(0))?;
+    let mut bytes = Vec::new();
+    stdout.read_to_end(&mut bytes)?;
+    Ok(Some(Output {
+        status,
+        stdout: bytes,
+        stderr: Vec::new(),
+    }))
 }
 
 /// Executes the local Rust runner using prepared puzzle inputs.
@@ -129,14 +157,19 @@ pub(crate) fn run_with_report(
 }
 
 fn run_cancellable(mut command: Command, cancelled: &AtomicBool) -> io::Result<Option<ExitStatus>> {
+    command.stdout(Stdio::null());
+    wait_cancellable(command, cancelled)
+}
+
+fn wait_cancellable(
+    mut command: Command,
+    cancelled: &AtomicBool,
+) -> io::Result<Option<ExitStatus>> {
     if cancelled.load(Ordering::Relaxed) {
         return Ok(None);
     }
 
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    command.stdin(Stdio::null()).stderr(Stdio::null());
 
     let mut command = CommandWrap::from(command);
     #[cfg(unix)]
@@ -179,7 +212,7 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use super::run_cancellable;
+    use super::{output_cancellable, run_cancellable};
 
     const FIXTURE_ADDRESS: &str = "AOC_TOOLKIT_TEST_PROCESS_TREE_ADDRESS";
     const FIXTURE_LEAF: &str = "AOC_TOOLKIT_TEST_PROCESS_TREE_LEAF";
@@ -204,7 +237,7 @@ mod tests {
 
         let cancelled = AtomicBool::new(false);
         let (result, connection, cancellation_time) = thread::scope(|scope| {
-            let worker = scope.spawn(|| run_cancellable(command, &cancelled));
+            let worker = scope.spawn(|| output_cancellable(command, &cancelled));
             let connection = accept_fixture(&listener);
 
             let started = Instant::now();
@@ -233,6 +266,18 @@ mod tests {
                 ) => {}
             result => panic!("The descendant must disconnect after cancellation: {result:?}"),
         }
+    }
+
+    #[test]
+    fn captures_planning_stdout_without_inheriting_the_terminal() {
+        let mut command = fixture_command();
+        command.arg("--list");
+        let output = output_cancellable(command, &AtomicBool::new(false))
+            .unwrap()
+            .unwrap();
+
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stdout).contains("process_tree_fixture"));
     }
 
     fn accept_fixture(listener: &TcpListener) -> io::Result<TcpStream> {
