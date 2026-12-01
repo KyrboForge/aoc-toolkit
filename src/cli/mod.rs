@@ -50,12 +50,11 @@ fn default_tui(stdin_is_terminal: bool, stdout_is_terminal: bool) -> Option<Comm
 }
 
 fn execute_or_help(command: Option<Commands>) -> Result<ExitCode, CliError> {
-    match command {
-        Some(command) => execute(command),
-        None => {
-            Cli::command().print_help().map_err(CliError::PrintHelp)?;
-            Ok(ExitCode::SUCCESS)
-        }
+    if let Some(command) = command {
+        execute(command)
+    } else {
+        Cli::command().print_help().map_err(CliError::PrintHelp)?;
+        Ok(ExitCode::SUCCESS)
     }
 }
 
