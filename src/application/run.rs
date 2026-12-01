@@ -11,6 +11,7 @@ pub use progress_report::{
 use crate::project::{Language, Project};
 use crate::{ClientError, InputStore, adapters};
 use std::process::ExitStatus;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RunOptions {
@@ -26,20 +27,36 @@ pub struct RunOptions {
 ///
 /// Returns an error if planning, input preparation, or process execution fails.
 pub fn execute(project: &Project, options: &RunOptions) -> Result<ExitStatus, RunError> {
-    execute_inner(project, options, false).map(|execution| execution.status)
+    execute_inner(project, options, false, None).map(|execution| execution.status)
 }
 
-/// Executes a project's configured runner and requests a progress report.
+/// Executes a project's configured runner and requests its reports.
 ///
 /// # Errors
 ///
 /// Returns an error if planning, input preparation, process execution,
-/// or report file I/O fails.
+/// or report loading fails.
 pub fn execute_with_report(
     project: &Project,
     options: &RunOptions,
 ) -> Result<RunExecution, RunError> {
-    execute_inner(project, options, true)
+    execute_inner(project, options, true, None)
+}
+
+/// Executes a runner whose execution process can be cancelled by the caller.
+///
+/// Planning and an individual input request finish before cancellation is checked.
+///
+/// # Errors
+///
+/// Returns `RunError::Cancelled` if cancellation is observed before or during
+/// execution. Also returns errors from planning, input preparation, and reporting.
+pub fn execute_with_cancellable_runner(
+    project: &Project,
+    options: &RunOptions,
+    cancelled: &AtomicBool,
+) -> Result<RunExecution, RunError> {
+    execute_inner(project, options, true, Some(cancelled))
 }
 
 pub struct RunExecution {
@@ -52,6 +69,7 @@ fn execute_inner(
     project: &Project,
     options: &RunOptions,
     request_report: bool,
+    cancelled: Option<&AtomicBool>,
 ) -> Result<RunExecution, RunError> {
     options.validate()?;
 
@@ -80,12 +98,23 @@ fn execute_inner(
 
     let mut inputs = InputStore::global()?;
     for &(year, day) in &days {
+        if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(RunError::Cancelled);
+        }
+
         inputs.get(year, day)?;
     }
 
     let (status, progress_bytes, execution_bytes) = match project.config.project.language {
         Language::Rust if request_report => {
-            let reports = adapters::rust::run_with_report(project, options, inputs.account_root())?;
+            let reports = adapters::rust::run_with_report(
+                project,
+                options,
+                inputs.account_root(),
+                cancelled,
+            )?
+            .ok_or(RunError::Cancelled)?;
+
             (reports.status, reports.progress, reports.execution)
         }
         Language::Rust => (
@@ -173,4 +202,7 @@ pub enum RunError {
 
     #[error(transparent)]
     InvalidExecutionReport(#[from] ExecutionReportError),
+
+    #[error("Runner execution was cancelled")]
+    Cancelled,
 }

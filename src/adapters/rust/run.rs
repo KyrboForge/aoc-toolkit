@@ -1,6 +1,11 @@
 use std::io;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use process_wrap::std::CommandWrap;
 
 use crate::application::run::RunOptions;
 use crate::project::Project;
@@ -86,21 +91,59 @@ pub(crate) fn run_with_report(
     project: &Project,
     options: &RunOptions,
     input_dir: &Path,
-) -> io::Result<RunnerReports> {
+    cancelled: Option<&AtomicBool>,
+) -> io::Result<Option<RunnerReports>> {
     let directory = tempfile::tempdir()?;
     let progress_path = directory.path().join("progress.json");
     let execution_path = directory.path().join("execution.json");
 
-    let status = run_command(project, options, input_dir)
+    let mut command = run_command(project, options, input_dir);
+    command
         .env("AOC_TOOLKIT_RUNNER_REPORT_FILE", &progress_path)
-        .env("AOC_TOOLKIT_RUNNER_EXECUTION_REPORT_FILE", &execution_path)
-        .status()?;
+        .env("AOC_TOOLKIT_RUNNER_EXECUTION_REPORT_FILE", &execution_path);
 
-    Ok(RunnerReports {
+    let status = if let Some(cancelled) = cancelled {
+        let Some(status) = run_cancellable(command, cancelled)? else {
+            return Ok(None);
+        };
+        status
+    } else {
+        command.status()?
+    };
+
+    Ok(Some(RunnerReports {
         status,
         progress: read_optional_report(&progress_path)?,
         execution: read_optional_report(&execution_path)?,
-    })
+    }))
+}
+
+fn run_cancellable(command: Command, cancelled: &AtomicBool) -> io::Result<Option<ExitStatus>> {
+    if cancelled.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+
+    let mut command = CommandWrap::from(command);
+    #[cfg(unix)]
+    command.wrap(process_wrap::std::ProcessGroup::leader());
+    #[cfg(windows)]
+    command.wrap(process_wrap::std::JobObject);
+
+    let mut child = command.spawn()?;
+
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+
+        if cancelled.load(Ordering::Relaxed) {
+            child.start_kill()?;
+            child.wait()?;
+            return Ok(None);
+        }
+
+        thread::sleep(Duration::from_millis(25));
+    }
 }
 
 fn read_optional_report(path: &Path) -> io::Result<Option<Vec<u8>>> {
@@ -108,5 +151,21 @@ fn read_optional_report(path: &Path) -> io::Result<Option<Vec<u8>>> {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+    use std::sync::atomic::AtomicBool;
+
+    use super::run_cancellable;
+
+    #[test]
+    fn cancellation_before_spawn_skips_the_command() {
+        let command = Command::new("aoc-toolkit-nonexistent-test-command");
+        let cancelled = AtomicBool::new(true);
+
+        assert!(run_cancellable(command, &cancelled).unwrap().is_none());
     }
 }
