@@ -59,11 +59,21 @@ pub(crate) fn list_registered_days(project: &Project) -> io::Result<Output> {
     cargo_command(project).arg("registry").output()
 }
 
-pub(crate) fn plan(project: &Project, options: &RunOptions) -> io::Result<Output> {
-    command(project, options)
-        .arg("--plan")
-        .stderr(Stdio::inherit())
-        .output()
+pub(crate) fn plan(
+    project: &Project,
+    options: &RunOptions,
+    interactive: bool,
+) -> io::Result<Output> {
+    let mut command = command(project, options);
+    command.arg("--plan");
+
+    if interactive {
+        command.stderr(Stdio::inherit());
+    } else {
+        command.stdin(Stdio::null()).stderr(Stdio::null());
+    }
+
+    command.output()
 }
 
 /// Executes the local Rust runner using prepared puzzle inputs.
@@ -118,10 +128,15 @@ pub(crate) fn run_with_report(
     }))
 }
 
-fn run_cancellable(command: Command, cancelled: &AtomicBool) -> io::Result<Option<ExitStatus>> {
+fn run_cancellable(mut command: Command, cancelled: &AtomicBool) -> io::Result<Option<ExitStatus>> {
     if cancelled.load(Ordering::Relaxed) {
         return Ok(None);
     }
+
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
 
     let mut command = CommandWrap::from(command);
     #[cfg(unix)]
