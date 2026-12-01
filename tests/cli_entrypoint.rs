@@ -10,7 +10,7 @@ fn aoc() -> Command {
 fn no_arguments_in_noninteractive_terminal_prints_help() {
     let output = aoc().output().unwrap();
     assert!(output.status.success());
-    assert!(output.stderr.is_empty());
+    assert_eq!(output.stderr, [] as [u8; 0]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Usage: aoc"));
     assert!(stdout.contains("Commands:"));
