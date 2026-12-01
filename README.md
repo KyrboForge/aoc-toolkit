@@ -212,6 +212,24 @@ verify the session over the network. Running a solver or pressing `f` can fetch 
 sample data and requires no project. See the [execution report guide](docs/structured-execution.md)
 for compatibility and cancellation behavior.
 
+## Benchmarking
+
+Measure parse and execute timings for registered solvers locally without submitting answers or modifying progress:
+
+```sh
+aoc bench                         # Latest registered day (both parts)
+aoc bench --year 2025 --day 1     # Both parts of 2025 day 1
+aoc bench -y 2025 -d 1 -p 2       # Part 2 only
+aoc bench --all                   # All registered solutions
+aoc bench --iterations 200 --warmup 20
+```
+
+Each selected part runs `--warmup` untimed iterations (default `10`, range `0`–`10000`) followed by `--iterations` measured iterations (default `100`, range `1`–`100000`) with a fresh solver instance and pre-cloned input per iteration. `parse` and `execute` are timed separately; answers are checked for consistency across iterations and never reported.
+
+Parts are benchmarked independently: a failure in one part (panic, answer mismatch, or measurement error) does not skip other parts or days, though partial samples of a failed part are discarded. Pressing `Ctrl+C` (including during compilation) stops the runner process tree, cleans up temporary report files, and exits with status `130`.
+
+Any I/O inside a solver (file reads, `stdin`/`stdout`/`stderr` printing, network calls, sleeping, or environment access) is included in the measured workload and can distort results; keep solvers pure and leave input reading outside the solver. See [the benchmarking guide](docs/benchmarking.md) for output details, failure metadata, and caveats.
+
 ## Cargo features
 
 | Feature | Purpose |

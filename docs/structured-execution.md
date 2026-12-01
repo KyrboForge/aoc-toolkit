@@ -16,7 +16,7 @@ that execution outcomes and timing values match the progress report.
 | Progress v1 | Local part outcomes and day-level failures. The project progress snapshot and README export use the same answer-free data as before. |
 | Execution v1 | Part outcomes and elapsed times, with durations represented as integer seconds and nanoseconds. |
 | Execution v2 | Execution v1 data with answers for completed parts. The TUI requests this version, and the runner returns answers through a temporary report. |
-| Benchmark v1 | Answer-free `parse_ns` and `execute_ns` raw integer-nanosecond sample series per completed part, or per-day failure metadata (`panic`, `nondeterministic`, or `runner`). See [the benchmarking guide](benchmarking.md) for `aoc bench` usage and timing semantics. |
+| Benchmark v1 | Answer-free `parse_ns` and `execute_ns` raw integer-nanosecond sample series per completed part, or language-neutral typed failure metadata (`input_failed` per day or `failed` per part). See [the benchmarking guide](benchmarking.md) for `aoc bench` usage and timing semantics. |
 
 A runner that returns only a progress report remains compatible with
 `aoc run`. The TUI shows outcomes and any available timings with older
@@ -33,8 +33,9 @@ the CLI fails and instructs the user to upgrade the project's runner.
 ### Benchmark report schema (v1)
 
 Benchmark reports are written by the local runner as JSON (`schema_version: 1`)
-without answers, inputs, or tokens. Unknown fields are rejected at every object
-level (`BenchmarkReport`, `DayBenchmark`, `DayBenchmarkOutcome`, `PartBenchmark`).
+without free-text messages, answers, inputs, panic payloads, or tokens. Unknown
+fields are rejected at every object level (`BenchmarkReport`, `DayBenchmark`,
+`DayBenchmarkOutcome`, `PartBenchmark`, `PartBenchmarkOutcome`, `BenchmarkFailure`).
 
 ```json
 {
@@ -46,9 +47,29 @@ level (`BenchmarkReport`, `DayBenchmark`, `DayBenchmarkOutcome`, `PartBenchmark`
       "year": 2025,
       "day": 1,
       "outcome": {
-        "status": "completed",
+        "status": "measured",
         "parts": [
-          { "part": 1, "parse_ns": [420, 415], "execute_ns": [1250, 1210] }
+          {
+            "part": 1,
+            "outcome": {
+              "status": "completed",
+              "parse_ns": [420, 415],
+              "execute_ns": [1250, 1210]
+            }
+          },
+          {
+            "part": 2,
+            "outcome": {
+              "status": "failed",
+              "failure": {
+                "stage": "verification",
+                "kind": "answer_mismatch",
+                "phase": "measured",
+                "iteration": 2,
+                "completed_iterations": 1
+              }
+            }
+          }
         ]
       }
     },
@@ -56,10 +77,14 @@ level (`BenchmarkReport`, `DayBenchmark`, `DayBenchmarkOutcome`, `PartBenchmark`
       "year": 2025,
       "day": 2,
       "outcome": {
-        "status": "failed",
-        "part": 2,
-        "kind": "nondeterministic",
-        "message": "Solver returned different answers across iterations"
+        "status": "input_failed",
+        "failure": {
+          "stage": "input",
+          "kind": "input_unavailable",
+          "phase": null,
+          "iteration": null,
+          "completed_iterations": 0
+        }
       }
     }
   ]
@@ -67,13 +92,23 @@ level (`BenchmarkReport`, `DayBenchmark`, `DayBenchmarkOutcome`, `PartBenchmark`
 ```
 
 The host validates the report against the requested options and ordered
-execution plan:
+execution plan, and rejects exit `0` with failures or exit `1` with an entirely
+successful report:
 
 - `schema_version` must equal `1`.
 - `iterations` and `warmup` must match the requested options.
 - `days` must match the planned `(year, day)` sequence in order with no duplicates.
-- Completed days must match the planned parts (`[1, 2]` or the single selected part) in order with no duplicates; `parse_ns` and `execute_ns` must each have `iterations` samples, all at most `2^53 - 1` (`9007199254740991`) nanoseconds.
-- Failed days may specify `part` (`null` or one of the planned parts for that day), `kind` (`"panic"`, `"nondeterministic"`, or `"runner"`), and a `message` of at most `256` UTF-8 bytes.
+- Day outcomes are tagged by `status`:
+  - `"measured"`: `parts` must match the planned parts (`[1, 2]` or the single selected part) in plan order with no duplicates. Each part outcome is tagged by `status`:
+    - `"completed"`: `parse_ns` and `execute_ns` must each have `iterations` samples, all at most `2^53 - 1` (`9007199254740991`) nanoseconds.
+    - `"failed"`: carries `failure` with no samples (partial samples of failed parts are discarded).
+  - `"input_failed"`: day-level input failure accounting for all planned parts for that day; `failure` must have `stage: "input"`, `kind: "input_unavailable"`, `phase: null`, `iteration: null`, `completed_iterations: 0`.
+- Part `failure` objects (`{ stage, kind, phase, iteration, completed_iterations }`) use only typed fields and must satisfy:
+  - `stage` in `"construction"`, `"parse"`, `"execute"`, or `"verification"` (never `"input"`).
+  - `phase` (`"warmup"` or `"measured"`) and 1-based `iteration` are required.
+  - `"warmup"` failures require `warmup > 0`, `iteration` in `1..=warmup`, and `completed_iterations: 0`.
+  - `"measured"` failures require `iteration` in `1..=iterations` and `completed_iterations: iteration - 1`.
+  - `kind` constraints: `"panic"` requires `stage` in `construction|parse|execute`; `"answer_mismatch"` requires `stage: "verification"`; `"internal"` requires `stage` in `parse|execute` and `phase: "measured"`.
 
 ## Interactive workflow
 
