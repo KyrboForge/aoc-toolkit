@@ -95,7 +95,7 @@ jobs:
 
       - name: Create narrowly scoped release token
         id: app-token
-        uses: KyrboForge/actions/release-token@442d528ca1396d7c52127e49d56742b0b3d16bc7 # main
+        uses: KyrboForge/actions/release-token@c2d55d37fb9dc5c6fbe941cf729b3511d0388ceb # main
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}

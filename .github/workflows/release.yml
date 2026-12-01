@@ -172,7 +172,7 @@ jobs:
     if: ${{ !contains(github.ref_name, '-') && !contains(github.ref_name, '+') }}
     permissions:
       contents: read
-    uses: KyrboForge/actions/.github/workflows/update-homebrew-tap.yml@c727628e6d49ff1ca7a2194bb1cce586efeb3a62 # main
+    uses: KyrboForge/actions/.github/workflows/update-homebrew-tap.yml@c2d55d37fb9dc5c6fbe941cf729b3511d0388ceb # main
     with:
       package: aoc-toolkit
       tag: ${{ github.ref_name }}
