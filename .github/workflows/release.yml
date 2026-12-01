@@ -157,3 +157,16 @@ jobs:
         run: |
           set -euo pipefail
           gh release edit "$GITHUB_REF_NAME" --draft=false
+
+  update-homebrew-tap:
+    name: Open Homebrew formula update PR
+    needs: publish-release
+    if: ${{ !contains(github.ref_name, '-') && !contains(github.ref_name, '+') }}
+    permissions:
+      contents: read
+    uses: KyrboForge/actions/.github/workflows/update-homebrew-tap.yml@c727628e6d49ff1ca7a2194bb1cce586efeb3a62
+    with:
+      package: aoc-toolkit
+      tag: ${{ github.ref_name }}
+    secrets:
+      release-app-private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
