@@ -197,6 +197,53 @@ impl Picker {
         None
     }
 
+    pub fn copy_target(&self, code: KeyCode) -> Option<(u8, &str)> {
+        let ResultView::Run(puzzle) = self.result_view? else {
+            return None;
+        };
+        if self.show_help {
+            return None;
+        }
+        let day = self
+            .recent
+            .get(&puzzle)?
+            .execution_report
+            .as_ref()?
+            .days
+            .first()?;
+        let answer_for = |part| {
+            let answer = day
+                .parts
+                .iter()
+                .find(|candidate| candidate.part == part)?
+                .answer
+                .as_deref()
+                .filter(|answer| !answer.is_empty())?;
+            Some((part, answer))
+        };
+        match code {
+            KeyCode::Char('1') => answer_for(1),
+            KeyCode::Char('2') => answer_for(2),
+            KeyCode::Char('c') => {
+                let selected = if self.part.selected() == Some(1) {
+                    2
+                } else {
+                    1
+                };
+                answer_for(selected).or_else(|| answer_for(3 - selected))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn copy_feedback(&mut self, part: u8, copied: bool) {
+        self.notice = if copied {
+            format!("Copied part {part} answer")
+        } else {
+            "Clipboard unavailable. Select the answer text to copy it.".into()
+        };
+    }
+
     fn handle_result_key(&mut self, code: KeyCode, busy: bool) -> Option<Request> {
         match code {
             KeyCode::Esc => self.result_view = None,

@@ -79,7 +79,15 @@ jobs:
       - uses: KyrboForge/actions/setup-rust@ba26790146e26ad0336fabde564612f489a0757a # main
         with:
           cache-key: platform-${{ matrix.os }}
+      - name: Check out the v1 project runner fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: cc9fcb7b41610ab581e810fcc2dc6d4d831f9732 # Last runner before optional answer reports
+          path: .test-fixtures/runner-v1
+          persist-credentials: false
       - run: cargo +stable test-all
+        env:
+          AOC_TOOLKIT_LEGACY_RUNNER_PATH: ${{ github.workspace }}/.test-fixtures/runner-v1
       # PRs exercise the CLI with the already built test-profile binary.
       # Main and manual runs additionally verify the release profile; tag runs skip it because release.yml builds and smoke-tests release binaries.
       - if: github.event_name == 'pull_request'

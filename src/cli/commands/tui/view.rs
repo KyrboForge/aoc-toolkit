@@ -1,3 +1,4 @@
+use crossterm::event::KeyCode;
 use std::time::Duration;
 
 use ratatui::{
@@ -66,6 +67,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
                 "n  Create solver    o  Open puzzle    f  Fetch input\n",
                 "Tab  Dashboard / puzzles    t  Latest puzzle (dashboard)\n",
                 "R  Rerun last selection    d  Result or diagnostics\n",
+                "c  Copy answer    1 / 2  Copy a specific part\n",
                 "u  Reload project    s  Sync verified stars\n",
                 "x  Cancel runner    Esc  Back    q / Ctrl+C  Quit"
             )
@@ -169,6 +171,20 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
     }
     if task.is_none() && picker.last_run.is_some() {
         actions.push("R Rerun");
+    }
+    if task.is_none()
+        && let Some((part, _)) = picker.copy_target(KeyCode::Char('c'))
+    {
+        actions.push(if part == 1 {
+            "c Copy part 1"
+        } else {
+            "c Copy part 2"
+        });
+        if picker.copy_target(KeyCode::Char('1')).is_some()
+            && picker.copy_target(KeyCode::Char('2')).is_some()
+        {
+            actions.push("1/2 Copy part");
+        }
     }
     let result_puzzle = if picker.is_dashboard() {
         picker.last_run.map(|(puzzle, _)| puzzle)

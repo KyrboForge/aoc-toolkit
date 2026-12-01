@@ -76,7 +76,7 @@ fn run_lines(run: &RunExecution) -> Vec<Line<'static>> {
                         lines.extend(plain_lines(answer));
                     }
                 } else {
-                    lines.push(Line::from("This runner did not send an answer. Update the project's aoc-toolkit dependency."));
+                    lines.push(Line::from("Answer unavailable. Update aoc-toolkit in the solver's Cargo.toml, then rerun."));
                 }
             }
             lines.push(Line::default());

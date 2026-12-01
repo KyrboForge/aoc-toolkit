@@ -177,6 +177,7 @@ and the selected puzzle's input cache status.
 | r / Enter in details | Run both parts from the day list, or the selected part in details |
 | R / d | Rerun the same day and parts as the last attempt / reopen the result or diagnostics |
 | f | Fetch the selected unlocked puzzle's input |
+| c / 1 / 2 | Copy the selected available answer / copy a specific part from the result view |
 | n, then y | Create and register a solver for an unlocked day |
 | o | Open the selected puzzle in the browser |
 | u / s | Reload local project data / refresh verified stars for the year |
@@ -187,8 +188,20 @@ Registry loading and solver runs use the configured local Cargo runner and run
 in the background. Cancellation stops the Cargo process tree during planning
 or execution. An input request already in flight may take until its timeout.
 The scrollable result shows outcomes, measured times, solver answers, and
-compiler diagnostics. An older project runner can still return timings without
-answers. Update the project's `aoc-toolkit` dependency to enable answer display.
+compiler diagnostics. On the result screen, `c` copies an available answer
+to the system clipboard. When both answers are shown, `1` and `2` copy the
+corresponding part. On Linux, paste while the TUI is open if there is no
+clipboard manager to keep the selection after exit.
+
+If the result tells you to update the runner, update `aoc-toolkit` in the
+solver package's `Cargo.toml` to a version that supports execution report v2.
+Use the runner manifest path configured in `aoc.toml` and keep
+`default-features = false` and `features = ["runner"]`. For a crates.io
+dependency, update the project's lockfile with
+`cargo update --manifest-path <runner-manifest> -p aoc-toolkit`. For a Git or
+local dependency, update its revision or checkout instead. Rerun the same day
+to see the answer. Existing solutions and settings can stay in place.
+
 Answers are transferred through a temporary execution report and are not saved
 in the project's progress or README. The TUI saves progress through the same
 store as the CLI, including an opted-in README refresh after a run.
