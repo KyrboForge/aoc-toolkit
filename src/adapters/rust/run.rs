@@ -156,10 +156,18 @@ fn read_optional_report(path: &Path) -> io::Result<Option<Vec<u8>>> {
 
 #[cfg(test)]
 mod tests {
-    use std::process::Command;
-    use std::sync::atomic::AtomicBool;
+    use std::env;
+    use std::io::{self, Read};
+    use std::net::{TcpListener, TcpStream};
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     use super::run_cancellable;
+
+    const FIXTURE_ADDRESS: &str = "AOC_TOOLKIT_TEST_PROCESS_TREE_ADDRESS";
+    const FIXTURE_LEAF: &str = "AOC_TOOLKIT_TEST_PROCESS_TREE_LEAF";
 
     #[test]
     fn cancellation_before_spawn_skips_the_command() {
@@ -167,5 +175,94 @@ mod tests {
         let cancelled = AtomicBool::new(true);
 
         assert!(run_cancellable(command, &cancelled).unwrap().is_none());
+    }
+
+    #[test]
+    fn cancellation_stops_a_running_process_and_its_descendant() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+
+        let mut command = fixture_command();
+        command
+            .env(FIXTURE_ADDRESS, listener.local_addr().unwrap().to_string())
+            .env_remove(FIXTURE_LEAF);
+
+        let cancelled = AtomicBool::new(false);
+        let (result, connection, cancellation_time) = thread::scope(|scope| {
+            let worker = scope.spawn(|| run_cancellable(command, &cancelled));
+            let connection = accept_fixture(&listener);
+
+            let started = Instant::now();
+            cancelled.store(true, Ordering::Relaxed);
+
+            (worker.join().unwrap(), connection, started.elapsed())
+        });
+
+        let mut connection = connection.expect("The descendant must connect before cancellation");
+        assert!(result.unwrap().is_none(), "Expected a cancelled run");
+        assert!(
+            cancellation_time < Duration::from_secs(10),
+            "Cancellation took {cancellation_time:?}",
+        );
+
+        connection
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+
+        match connection.read(&mut [0_u8; 1]) {
+            Ok(0) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
+                ) => {}
+            result => panic!("The descendant must disconnect after cancellation: {result:?}"),
+        }
+    }
+
+    fn accept_fixture(listener: &TcpListener) -> io::Result<TcpStream> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => return Ok(stream),
+                Err(error)
+                    if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(25));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn fixture_command() -> Command {
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let test_name = format!("{module}::process_tree_fixture");
+        let mut command = Command::new(env::current_exe().unwrap());
+
+        command
+            .args(["--ignored", "--exact", &test_name])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+
+        command
+    }
+
+    #[test]
+    #[ignore = "spawned by the process-tree cancellation test"]
+    fn process_tree_fixture() {
+        let Some(address) = env::var_os(FIXTURE_ADDRESS) else {
+            return;
+        };
+
+        if env::var_os(FIXTURE_LEAF).is_some() {
+            let _connection = TcpStream::connect(address.to_str().unwrap()).unwrap();
+            thread::sleep(Duration::from_secs(30));
+        } else {
+            let mut child = fixture_command().env(FIXTURE_LEAF, "1").spawn().unwrap();
+            assert!(child.wait().unwrap().success());
+        }
     }
 }
