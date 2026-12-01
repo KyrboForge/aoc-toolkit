@@ -161,6 +161,57 @@ The development CLI records local part outcomes after `aoc run`. Use `aoc progre
 
 Use `aoc progress --all --readme --dry-run` to preview the Markdown. See [progress tracking and README export](docs/progress.md) for the opt-in settings and managed section markers.
 
+## Terminal UI
+
+Run `aoc tui` from an Advent of Code project. The dashboard shows the edition
+summary, the latest unlocked puzzle, verified stars, and the last run from
+this session. Browse the calendar for solver registration, local outcomes,
+and the selected puzzle's input cache status.
+
+| Keys | Action |
+| --- | --- |
+| Tab / t | Switch between dashboard and puzzles / jump to the latest puzzle from the dashboard |
+| ← / → | Change year from the day list |
+| ↑ / ↓ | Select a day or part |
+| Enter / Esc | Open day details / return to the day list |
+| r / Enter in details | Run both parts from the day list, or the selected part in details |
+| R / d | Rerun the same day and parts as the last attempt / reopen the result or diagnostics |
+| f | Fetch the selected unlocked puzzle's input |
+| c / 1 / 2 | Copy the selected available answer / copy a specific part from the result view |
+| n, then y | Create and register a solver for an unlocked day |
+| o | Open the selected puzzle in the browser |
+| u / s | Reload local project data / refresh verified stars for the year |
+| x | Cancel registry loading or solver execution |
+| ? / q | Show help / quit |
+
+Registry loading and solver runs use the configured local Cargo runner and run
+in the background. Cancellation stops the Cargo process tree during planning
+or execution. An input request already in flight may take until its timeout.
+The scrollable result shows outcomes, measured times, solver answers, and
+compiler diagnostics. On the result screen, `c` copies an available answer
+to the system clipboard. When both answers are shown, `1` and `2` copy the
+corresponding part. On Linux, paste while the TUI is open if there is no
+clipboard manager to keep the selection after exit.
+
+If the result tells you to update the runner, update `aoc-toolkit` in the
+solver package's `Cargo.toml` to a version that supports execution report v2.
+Use the runner manifest path configured in `aoc.toml` and keep
+`default-features = false` and `features = ["runner"]`. For a crates.io
+dependency, update the project's lockfile with
+`cargo update --manifest-path <runner-manifest> -p aoc-toolkit`. For a Git or
+local dependency, update its revision or checkout instead. Rerun the same day
+to see the answer. Existing solutions and settings can stay in place.
+
+Answers are transferred through a temporary execution report and are not saved
+in the project's progress or README. The TUI saves progress through the same
+store as the CLI, including an opted-in README refresh after a run.
+
+The account and cache indicators use local data. Opening the TUI does not
+verify the session over the network. Running a solver or pressing `f` can fetch its input, and
+`s` explicitly requests a star refresh. `aoc tui --demo` works offline with
+sample data and requires no project. See the [execution report guide](docs/structured-execution.md)
+for compatibility and cancellation behavior.
+
 ## Cargo features
 
 | Feature | Purpose |
@@ -168,7 +219,8 @@ Use `aoc progress --all --readme --dry-run` to preview the Markdown. See [progre
 | No default features | Minimal Rust solver contracts and registry |
 | `client` | Authentication, HTTP and account-specific global input caching |
 | `runner` | Local Rust solution execution, independent of authentication and HTTP |
-| `cli` (default) | Global aoc executable, project configuration and adapters |
+| `cli` | Global aoc executable, project configuration and adapters |
+| `tui` (default) | Interactive terminal frontend, including the `cli` feature |
 
 ## Development roadmap
 

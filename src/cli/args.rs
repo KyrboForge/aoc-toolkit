@@ -37,4 +37,12 @@ pub enum Commands {
 
     /// Read or synchronize verified Advent of Code stars
     Progress(ProgressArgs),
+
+    /// Open the interactive Advent of Code interface
+    #[cfg(feature = "tui")]
+    Tui {
+        /// Explore the puzzle picker with sample data
+        #[arg(long)]
+        demo: bool,
+    },
 }

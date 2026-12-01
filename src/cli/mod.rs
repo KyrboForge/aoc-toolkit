@@ -108,6 +108,11 @@ fn execute(command: Commands) -> Result<ExitCode, CliError> {
 
             Ok(ExitCode::SUCCESS)
         }
+        #[cfg(feature = "tui")]
+        Commands::Tui { demo } => {
+            commands::tui::execute(demo)?;
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }
 

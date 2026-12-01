@@ -43,7 +43,11 @@ fn aoc_command(root: &Path, cache: &Path) -> Command {
 
     command
         .current_dir(root)
-        .env("CARGO_TARGET_DIR", cache.join("test-target"))
+        // Share compiled dependencies across scenarios and test runs.
+        .env(
+            "CARGO_TARGET_DIR",
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-workflow-nested-target"),
+        )
         .env("CARGO_NET_OFFLINE", "true")
         .env("SESSION_ID", TEST_SESSION)
         .env("AOC_TOOLKIT_CACHE_DIR", cache)
@@ -71,30 +75,28 @@ fn assert_success(output: &Output) {
 }
 
 fn use_local_toolkit(root: &Path) {
+    let toolkit = Path::new(env!("CARGO_MANIFEST_DIR"));
+    set_toolkit_path(root, toolkit);
+    fs::copy(toolkit.join("Cargo.lock"), root.join("Cargo.lock")).unwrap();
+}
+
+fn set_toolkit_path(root: &Path, toolkit: &Path) {
     let path = root.join("Cargo.toml");
-
     let source = fs::read_to_string(&path).unwrap();
-
     let mut manifest: toml::Value = toml::from_str(&source).unwrap();
-
     let dependency = manifest["dependencies"]["aoc-toolkit"]
         .as_table_mut()
         .unwrap();
 
-    dependency.remove("version");
-
+    for field in ["version", "git", "rev"] {
+        dependency.remove(field);
+    }
     dependency.insert(
         "path".to_owned(),
-        toml::Value::String(env!("CARGO_MANIFEST_DIR").to_owned()),
+        toml::Value::String(toolkit.to_str().unwrap().to_owned()),
     );
 
     fs::write(path, toml::to_string(&manifest).unwrap()).unwrap();
-
-    fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.lock"),
-        root.join("Cargo.lock"),
-    )
-    .unwrap();
 }
 
 fn prepare_cache(cache: &Path) {
@@ -161,7 +163,7 @@ fn read_failed_runner_report(
     let report_path = cache.join(report_name);
     let ignored_path = report_path.with_extension("ignored.json");
 
-    let mut command = runner_command(root, cache);
+    let mut command = runner_command(root);
     command
         .args(["-y", "2025", "-d", "3", "--input-dir"])
         .arg(input_dir);
@@ -269,6 +271,8 @@ fn verify_runner_failure_paths(root: &Path, cache: &Path) {
         }),
     );
 
+    verify_runner_writes_both_report_formats(root, cache, &report);
+
     let solver = TEST_SOLVER.replace(
         "self.input = data;",
         r#"panic!("synthetic parse failure: {data}");"#,
@@ -297,6 +301,48 @@ fn verify_runner_failure_paths(root: &Path, cache: &Path) {
     );
 }
 
+fn verify_runner_writes_both_report_formats(
+    root: &Path,
+    cache: &Path,
+    expected_progress: &serde_json::Value,
+) {
+    let input_dir = cache.join("inputs").join(TEST_ACCOUNT_ID.to_string());
+    let progress_path = cache.join("combined-progress.json");
+    let execution_path = cache.join("combined-execution.json");
+
+    let output = runner_command(root)
+        .args(["-y", "2025", "-d", "3", "--input-dir"])
+        .arg(input_dir)
+        .env("AOC_TOOLKIT_RUNNER_REPORT_FILE", &progress_path)
+        .env("AOC_TOOLKIT_RUNNER_EXECUTION_REPORT_FILE", &execution_path)
+        .output()
+        .unwrap();
+
+    assert_failure(&output, "Solver panicked in part 2");
+    assert_stdout_contains(&output, "synthetic-part-one-result");
+
+    let progress: serde_json::Value =
+        serde_json::from_slice(&fs::read(progress_path).unwrap()).unwrap();
+    assert_eq!(&progress, expected_progress);
+
+    let mut execution: serde_json::Value =
+        serde_json::from_slice(&fs::read(execution_path).unwrap()).unwrap();
+    assert_eq!(
+        execution.as_object_mut().unwrap().remove("kind"),
+        Some("execution".into())
+    );
+
+    let duration = execution["days"][0]["parts"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("duration")
+        .unwrap();
+    assert!(duration["seconds"].as_u64().is_some());
+    assert!(duration["nanoseconds"].as_u64().unwrap() < 1_000_000_000);
+
+    assert_eq!(execution, progress);
+}
+
 fn verify_saved_partial_progress(root: &Path) {
     use aoc_toolkit::application::progress::LocalProgress;
     use aoc_toolkit::application::run::PartStatus;
@@ -316,12 +362,15 @@ fn verify_saved_partial_progress(root: &Path) {
     assert!(!contents.contains("synthetic second-part failure"));
 }
 
-fn local_runner_command(root: &Path, cache: &Path) -> Command {
+fn local_runner_command(root: &Path) -> Command {
     let mut command = Command::new("cargo");
 
     command
         .current_dir(root)
-        .env("CARGO_TARGET_DIR", cache.join("test-target"))
+        .env(
+            "CARGO_TARGET_DIR",
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-workflow-nested-target"),
+        )
         .env("CARGO_NET_OFFLINE", "true")
         .env_remove("SESSION_ID")
         .args(["run", "--quiet", "--release", "--"]);
@@ -329,17 +378,14 @@ fn local_runner_command(root: &Path, cache: &Path) -> Command {
     command
 }
 
-fn runner_command(root: &Path, cache: &Path) -> Command {
-    let mut command = local_runner_command(root, cache);
+fn runner_command(root: &Path) -> Command {
+    let mut command = local_runner_command(root);
     command.arg("run");
     command
 }
 
-fn verify_runner_registry(root: &Path, cache: &Path, expected: &[(usize, usize)]) {
-    let output = local_runner_command(root, cache)
-        .arg("registry")
-        .output()
-        .unwrap();
+fn verify_runner_registry(root: &Path, expected: &[(usize, usize)]) {
+    let output = local_runner_command(root).arg("registry").output().unwrap();
 
     assert_success(&output);
 
@@ -347,8 +393,8 @@ fn verify_runner_registry(root: &Path, cache: &Path, expected: &[(usize, usize)]
     assert_eq!(registered.as_slice(), expected);
 }
 
-fn verify_local_runner_failures(root: &Path, cache: &Path) {
-    let output = runner_command(root, cache)
+fn verify_local_runner_failures(root: &Path) {
+    let output = runner_command(root)
         .args(["-y", "2025", "-d", "1"])
         .output()
         .unwrap();
@@ -357,7 +403,7 @@ fn verify_local_runner_failures(root: &Path, cache: &Path) {
 
     let empty_inputs = tempdir().unwrap();
 
-    let output = runner_command(root, cache)
+    let output = runner_command(root)
         .args(["-y", "2025", "-d", "1", "--input-dir"])
         .arg(empty_inputs.path())
         .output()
@@ -380,7 +426,7 @@ fn initializes_registers_and_runs_solver() {
     assert_success(&aoc(&root, &cache, &["init", "--name", "test-aoc"]));
 
     use_local_toolkit(&root);
-    verify_runner_registry(&root, &cache, &[]);
+    verify_runner_registry(&root, &[]);
 
     for (year, day, input) in [
         (2024, 1, "synthetic-2024-01"),
@@ -471,7 +517,7 @@ fn initializes_registers_and_runs_solver() {
         "Cached execution must not acquire a download lock",
     );
 
-    let output = runner_command(&root, &cache)
+    let output = runner_command(&root)
         .args(["--plan", "--all"])
         .output()
         .unwrap();
@@ -483,9 +529,76 @@ fn initializes_registers_and_runs_solver() {
     assert_eq!(plan, vec![(2024, 1), (2025, 1), (2025, 2)],);
 
     verify_runner_failure_paths(&root, &cache);
-    verify_local_runner_failures(&root, &cache);
+    verify_local_runner_failures(&root);
     verify_progress_save_warning(&root, &cache);
-    verify_runner_registry(&root, &cache, &[(2024, 1), (2025, 1), (2025, 2), (2025, 3)]);
+    verify_runner_registry(&root, &[(2024, 1), (2025, 1), (2025, 2), (2025, 3)]);
+}
+
+#[test]
+fn existing_project_gets_answers_after_upgrading_the_runner() {
+    const INPUT: &str = "synthetic-upgrade-answer";
+
+    // The native CI matrix supplies the last real v1 runner checkout.
+    let Some(legacy) = std::env::var_os("AOC_TOOLKIT_LEGACY_RUNNER_PATH") else {
+        return;
+    };
+    let legacy = Path::new(&legacy);
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    let cache = root.join("cache");
+
+    prepare_cache(&cache);
+    cache_input(&cache, 2025, 1, INPUT);
+    assert_success(&aoc(
+        root,
+        &cache,
+        &["init", "--name", "runner-upgrade-fixture"],
+    ));
+    set_toolkit_path(root, legacy);
+    fs::copy(legacy.join("Cargo.lock"), root.join("Cargo.lock")).unwrap();
+    assert_success(&aoc(root, &cache, &["new", "--year", "2025", "--day", "1"]));
+    let solver = root.join("src/2025/day1.rs");
+    fs::write(&solver, TEST_SOLVER).unwrap();
+
+    assert_success(&aoc(
+        root,
+        &cache,
+        &["run", "--year", "2025", "--day", "1", "--part", "1"],
+    ));
+    let progress = root.join(".aoc-toolkit/progress/rust.json");
+    let saved_progress = fs::read(&progress).unwrap();
+    let project_config = fs::read(root.join("aoc.toml")).unwrap();
+
+    let old_report = read_answer_report(root, &cache, "legacy.json");
+    assert_eq!(old_report["schema_version"], 1);
+    let old_part = &old_report["days"][0]["parts"][0];
+    assert!(old_part["duration"]["seconds"].is_u64());
+    assert!(old_part.get("answer").is_none());
+
+    // Change the dependency source in the existing project and let Cargo
+    // reconcile its existing lockfile the same way it does on upgrade.
+    set_toolkit_path(root, Path::new(env!("CARGO_MANIFEST_DIR")));
+    let new_report = read_answer_report(root, &cache, "upgraded.json");
+    assert_eq!(new_report["schema_version"], 2);
+    assert_eq!(new_report["days"][0]["parts"][0]["answer"], INPUT);
+    assert_eq!(fs::read_to_string(&solver).unwrap(), TEST_SOLVER);
+    assert_eq!(fs::read(root.join("aoc.toml")).unwrap(), project_config);
+    assert_eq!(fs::read(progress).unwrap(), saved_progress);
+    assert!(!String::from_utf8_lossy(&saved_progress).contains(INPUT));
+    assert!(!cache.join("download.lock").exists());
+}
+
+fn read_answer_report(root: &Path, cache: &Path, filename: &str) -> serde_json::Value {
+    let output_file = cache.join(filename);
+    let output = runner_command(root)
+        .args(["--year", "2025", "--day", "1", "--part", "1", "--input-dir"])
+        .arg(cache.join("inputs").join(TEST_ACCOUNT_ID.to_string()))
+        .env("AOC_TOOLKIT_RUNNER_EXECUTION_REPORT_FILE", &output_file)
+        .env("AOC_TOOLKIT_RUNNER_INCLUDE_ANSWERS", "1")
+        .output()
+        .unwrap();
+    assert_success(&output);
+    serde_json::from_slice(&fs::read(output_file).unwrap()).unwrap()
 }
 
 #[test]

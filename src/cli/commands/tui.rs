@@ -1,0 +1,135 @@
+mod dashboard;
+mod picker;
+mod result;
+mod view;
+mod work;
+
+use std::io::{self, IsTerminal};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::DefaultTerminal;
+
+use crate::cli::error::CliError;
+use crate::project::Project;
+
+use picker::Picker;
+use work::{Request, Task};
+
+pub(crate) fn execute(demo: bool) -> Result<(), CliError> {
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return Err(CliError::TuiTerminalRequired);
+    }
+
+    let project = if demo {
+        None
+    } else {
+        let cwd = std::env::current_dir().map_err(CliError::CurrentDirectory)?;
+        Some(Arc::new(Project::discover(&cwd)?))
+    };
+    let mut terminal = match ratatui::try_init() {
+        Ok(terminal) => terminal,
+        Err(error) => {
+            ratatui::restore();
+            return Err(CliError::Tui(error));
+        }
+    };
+
+    let mut picker = Picker::new(demo);
+    let mut task = None;
+    let result = event_loop(&mut terminal, &mut picker, project.as_ref(), &mut task);
+    if let Some(task) = &task {
+        task.cancel();
+    }
+    let restored = ratatui::try_restore();
+    if let Some(task) = task {
+        // Restore the user's terminal before waiting for a worker to finish.
+        let _ = task.finish();
+    }
+
+    result.and(restored).map_err(CliError::Tui)
+}
+
+fn event_loop(
+    terminal: &mut DefaultTerminal,
+    picker: &mut Picker,
+    project: Option<&Arc<Project>>,
+    task: &mut Option<Task>,
+) -> io::Result<()> {
+    if let Some(project) = project {
+        *task = Some(Task::spawn(Arc::clone(project), Request::Load)?);
+    }
+
+    // Keep ownership of copied text while the TUI is open on X11 and Wayland.
+    let mut clipboard = None;
+    loop {
+        if task.as_ref().is_some_and(Task::is_finished)
+            && let Some(finished) = task.take()
+        {
+            picker.apply(finished.finish());
+        }
+        terminal.draw(|frame| view::draw(frame, picker, task.as_ref()))?;
+
+        if task.is_some() && !event::poll(Duration::from_millis(100))? {
+            continue;
+        }
+        if let Event::Key(key) = event::read()? {
+            if should_quit(key) {
+                return Ok(());
+            }
+            if task.is_none()
+                && handle_copy(picker, key, |answer| {
+                    copy_answer(&mut clipboard, answer).is_ok()
+                })
+            {
+                continue;
+            }
+            if key.kind == KeyEventKind::Press
+                && key.code == KeyCode::Char('x')
+                && let Some(active) = &task
+                && active.request.can_cancel()
+            {
+                active.cancel();
+            }
+            if let Some(request) = picker.handle_key(key, task.is_some())
+                && let Some(project) = project
+            {
+                *task = Some(Task::spawn(Arc::clone(project), request)?);
+                picker.started(request);
+            }
+        }
+    }
+}
+
+fn handle_copy(picker: &mut Picker, key: KeyEvent, copy: impl FnOnce(&str) -> bool) -> bool {
+    if key.kind != KeyEventKind::Press || !key.modifiers.is_empty() {
+        return false;
+    }
+    let Some((part, answer)) = picker.copy_target(key.code) else {
+        return false;
+    };
+    let copied = copy(answer);
+    picker.copy_feedback(part, copied);
+    true
+}
+
+fn copy_answer(
+    clipboard: &mut Option<arboard::Clipboard>,
+    answer: &str,
+) -> Result<(), arboard::Error> {
+    let clipboard = match clipboard {
+        Some(clipboard) => clipboard,
+        None => clipboard.insert(arboard::Clipboard::new()?),
+    };
+    clipboard.set_text(answer)
+}
+
+fn should_quit(key: KeyEvent) -> bool {
+    key.kind == KeyEventKind::Press
+        && (key.code == KeyCode::Char('q')
+            || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL)))
+}
+
+#[cfg(test)]
+mod tests;

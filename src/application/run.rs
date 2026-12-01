@@ -1,5 +1,9 @@
+mod execution_report;
 mod progress_report;
 
+pub use execution_report::{
+    ExecutionDay, ExecutionDuration, ExecutionPart, ExecutionReportError, RunnerExecutionReport,
+};
 pub use progress_report::{
     DayFailure, DayProgress, PartProgress, PartStatus, ProgressReport, ProgressReportError,
 };
@@ -7,6 +11,7 @@ pub use progress_report::{
 use crate::project::{Language, Project};
 use crate::{ClientError, InputStore, adapters};
 use std::process::ExitStatus;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RunOptions {
@@ -22,42 +27,87 @@ pub struct RunOptions {
 ///
 /// Returns an error if planning, input preparation, or process execution fails.
 pub fn execute(project: &Project, options: &RunOptions) -> Result<ExitStatus, RunError> {
-    execute_inner(project, options, false).map(|execution| execution.status)
+    execute_inner(project, options, false, None, false).map(|execution| execution.status)
 }
 
-/// Executes a project's configured runner and requests a progress report.
+/// Executes a project's configured runner and requests its reports.
 ///
 /// # Errors
 ///
 /// Returns an error if planning, input preparation, process execution,
-/// or report file I/O fails.
+/// or report loading fails.
 pub fn execute_with_report(
     project: &Project,
     options: &RunOptions,
 ) -> Result<RunExecution, RunError> {
-    execute_inner(project, options, true)
+    execute_inner(project, options, true, None, false)
+}
+
+/// Executes a runner whose execution process can be cancelled by the caller.
+///
+/// An individual input request finishes before cancellation is checked.
+///
+/// The runner does not use the caller's terminal streams. The caller receives
+/// the process status and any structured reports produced by the runner.
+///
+/// # Errors
+///
+/// Returns `RunError::Cancelled` if cancellation is observed before or during
+/// execution. Also returns errors from planning, input preparation, and reporting.
+pub fn execute_with_cancellable_runner(
+    project: &Project,
+    options: &RunOptions,
+    cancelled: &AtomicBool,
+) -> Result<RunExecution, RunError> {
+    execute_inner(project, options, true, Some(cancelled), false)
+}
+
+#[cfg(feature = "tui")]
+pub(crate) fn execute_for_tui(
+    project: &Project,
+    options: &RunOptions,
+    cancelled: &AtomicBool,
+) -> Result<RunExecution, RunError> {
+    execute_inner(project, options, true, Some(cancelled), true)
 }
 
 pub struct RunExecution {
     pub status: ExitStatus,
     pub progress_report: Option<ProgressReport>,
+    pub execution_report: Option<RunnerExecutionReport>,
+    pub diagnostics: String,
 }
 
 fn execute_inner(
     project: &Project,
     options: &RunOptions,
     request_report: bool,
+    cancelled: Option<&AtomicBool>,
+    include_answers: bool,
 ) -> Result<RunExecution, RunError> {
     options.validate()?;
 
-    let output = match project.config.project.language {
-        Language::Rust => adapters::rust::plan(project, options)?,
+    if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(RunError::Cancelled);
+    }
+
+    let output = match (project.config.project.language, cancelled) {
+        (Language::Rust, Some(flag)) => {
+            adapters::rust::plan_cancellable(project, options, flag)?.ok_or(RunError::Cancelled)?
+        }
+        (Language::Rust, None) => adapters::rust::plan(project, options)?,
     };
+
+    if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(RunError::Cancelled);
+    }
 
     if !output.status.success() {
         return Ok(RunExecution {
             status: output.status,
             progress_report: None,
+            execution_report: None,
+            diagnostics: String::from_utf8_lossy(&output.stderr).into_owned(),
         });
     }
 
@@ -73,29 +123,56 @@ fn execute_inner(
     }
 
     let mut inputs = InputStore::global()?;
-
     for &(year, day) in &days {
+        if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(RunError::Cancelled);
+        }
+
         inputs.get(year, day)?;
     }
 
-    let (status, report_bytes) = match project.config.project.language {
+    let (status, progress_bytes, execution_bytes, stderr) = match project.config.project.language {
         Language::Rust if request_report => {
-            adapters::rust::run_with_report(project, options, inputs.account_root())?
+            let reports = adapters::rust::run_with_report(
+                project,
+                options,
+                inputs.account_root(),
+                cancelled,
+                include_answers,
+            )?
+            .ok_or(RunError::Cancelled)?;
+
+            (
+                reports.status,
+                reports.progress,
+                reports.execution,
+                reports.stderr,
+            )
         }
         Language::Rust => (
             adapters::rust::run(project, options, inputs.account_root())?,
             None,
+            None,
+            Vec::new(),
         ),
     };
 
-    let progress_report = report_bytes
+    let progress_report = progress_bytes
         .as_deref()
         .map(|bytes| ProgressReport::decode(bytes, &days, options.part))
+        .transpose()?;
+    let execution_report = execution_bytes
+        .as_deref()
+        .map(|bytes| {
+            RunnerExecutionReport::decode(bytes, progress_report.as_ref(), include_answers)
+        })
         .transpose()?;
 
     Ok(RunExecution {
         status,
         progress_report,
+        execution_report,
+        diagnostics: String::from_utf8_lossy(&stderr).into_owned(),
     })
 }
 
@@ -158,4 +235,48 @@ pub enum RunError {
 
     #[error(transparent)]
     InvalidProgressReport(#[from] ProgressReportError),
+
+    #[error(transparent)]
+    InvalidExecutionReport(#[from] ExecutionReportError),
+
+    #[error("Runner execution was cancelled")]
+    Cancelled,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use super::{RunError, RunOptions, execute_with_cancellable_runner};
+    use crate::project::{Project, ProjectConfig};
+
+    #[test]
+    fn pre_cancelled_run_skips_planning() {
+        let directory = tempfile::tempdir().unwrap();
+        let config: ProjectConfig = toml::from_str(
+            r#"
+schema_version = 1
+
+[project]
+language = "rust"
+solutions = "src"
+
+[runner]
+manifest = "Cargo.toml"
+profile = "release"
+"#,
+        )
+        .unwrap();
+
+        let project = Project {
+            root: directory.path().join("nonexistent-project"),
+            config,
+        };
+        let cancelled = AtomicBool::new(true);
+
+        assert!(matches!(
+            execute_with_cancellable_runner(&project, &RunOptions::default(), &cancelled),
+            Err(RunError::Cancelled),
+        ));
+    }
 }

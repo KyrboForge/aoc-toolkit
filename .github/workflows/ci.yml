@@ -13,6 +13,9 @@ concurrency:
   group: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')) && format('ci-ref-{0}', github.ref) || format('ci-run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
 jobs:
+  platform-matrix:
+    uses: KyrboForge/actions/.github/workflows/rust-platform-matrix.yml@ba26790146e26ad0336fabde564612f489a0757a # main
+
   quality:
     name: Quality / ${{ matrix.check }}
     runs-on: ubuntu-26.04
@@ -22,10 +25,14 @@ jobs:
       matrix:
         check: [fmt-check, lint, lint-core]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - uses: KyrboForge/actions/setup-rust@ba26790146e26ad0336fabde564612f489a0757a # main
+        with:
+          components: rustfmt,clippy
+          cache: ${{ matrix.check != 'fmt-check' }}
+          cache-key: ${{ matrix.check }}
       - run: cargo +stable ${{ matrix.check }}
 
   features:
@@ -46,45 +53,65 @@ jobs:
             args: --no-default-features --features cli
           - features: default
             args: ''
-          - features: all
-            args: --all-features
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal
-      - name: Check
-        run: cargo +stable check --locked --all-targets ${{ matrix.args }}
+      - uses: KyrboForge/actions/setup-rust@ba26790146e26ad0336fabde564612f489a0757a # main
+        with:
+          cache-key: features-${{ matrix.features }}
       - name: Test
         run: cargo +stable test --locked ${{ matrix.args }}
 
   platforms:
+    needs: platform-matrix
     name: Platform / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025]
+        os: ${{ fromJSON(needs.platform-matrix.outputs.platforms) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal
+      - uses: KyrboForge/actions/setup-rust@ba26790146e26ad0336fabde564612f489a0757a # main
+        with:
+          cache-key: platform-${{ matrix.os }}
+      - name: Check out the v1 project runner fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: cc9fcb7b41610ab581e810fcc2dc6d4d831f9732 # Last runner before optional answer reports
+          path: .test-fixtures/runner-v1
+          persist-credentials: false
       - run: cargo +stable test-all
-      - run: cargo +stable build-release
-      - run: cargo +stable run --locked --release --bin aoc -- --version
-      - run: cargo +stable run --locked --release --bin aoc -- --help
+        env:
+          AOC_TOOLKIT_LEGACY_RUNNER_PATH: ${{ github.workspace }}/.test-fixtures/runner-v1
+      # PRs exercise the CLI with the already built test-profile binary.
+      # Main and manual runs additionally verify the release profile; tag runs skip it because release.yml builds and smoke-tests release binaries.
+      - if: github.event_name == 'pull_request'
+        run: cargo +stable run --locked --all-features --bin aoc -- --version
+      - if: github.event_name == 'pull_request'
+        run: cargo +stable run --locked --all-features --bin aoc -- --help
+      - if: github.event_name != 'pull_request' && github.ref_type != 'tag'
+        run: cargo +stable build-release
+      - if: github.event_name != 'pull_request' && github.ref_type != 'tag'
+        run: cargo +stable run --locked --release --bin aoc -- --version
+      - if: github.event_name != 'pull_request' && github.ref_type != 'tag'
+        run: cargo +stable run --locked --release --bin aoc -- --help
 
   package:
     name: Package verification
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal
+      - uses: KyrboForge/actions/setup-rust@ba26790146e26ad0336fabde564612f489a0757a # main
+        with:
+          cache-key: package
       - run: cargo +stable package --locked
       - name: Verify templates are packaged
         shell: bash
@@ -94,3 +121,15 @@ jobs:
           for template in templates/shared/AGENTS.md.j2 templates/shared/CLAUDE.md.j2 templates/shared/aoc.toml.j2 templates/rust/project/Cargo.toml.j2 templates/rust/puzzle/day.rs.j2 templates/rust/puzzle/year.rs.j2; do
             grep -Fx "$template" /tmp/aoc-package-files
           done
+
+  ci-gate:
+    name: CI Gate
+    if: ${{ always() }}
+    needs: [platform-matrix, quality, features, platforms, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: KyrboForge/actions/ci-gate@ba26790146e26ad0336fabde564612f489a0757a # main
+        with:
+          results: ${{ toJSON(needs) }}

@@ -35,6 +35,9 @@ pub struct Run {
 
     #[arg(long, hide = true, conflicts_with = "plan")]
     report_file: Option<PathBuf>,
+
+    #[arg(long, hide = true, conflicts_with = "plan")]
+    execution_report_file: Option<PathBuf>,
 }
 
 impl Command for Run {
@@ -77,11 +80,22 @@ impl Command for Run {
         let report_file = self
             .report_file
             .or_else(|| std::env::var_os("AOC_TOOLKIT_RUNNER_REPORT_FILE").map(PathBuf::from));
+        let execution_report_file = self.execution_report_file.or_else(|| {
+            std::env::var_os("AOC_TOOLKIT_RUNNER_EXECUTION_REPORT_FILE").map(PathBuf::from)
+        });
 
         if let Some(path) = report_file.as_deref() {
             report
                 .write_progress_report(path)
                 .map_err(CommandError::WriteProgressReport)?;
+        }
+
+        if let Some(path) = execution_report_file.as_deref() {
+            let include_answers =
+                std::env::var("AOC_TOOLKIT_RUNNER_INCLUDE_ANSWERS").as_deref() == Ok("1");
+            report
+                .write_execution_report(path, include_answers)
+                .map_err(CommandError::WriteExecutionReport)?;
         }
 
         Ok(CommandOutput::Execution(report))

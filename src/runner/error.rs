@@ -22,6 +22,9 @@ pub enum CommandError {
 
     #[error("Failed to write runner progress report: {0}")]
     WriteProgressReport(#[source] io::Error),
+
+    #[error("Failed to write runner execution report: {0}")]
+    WriteExecutionReport(#[source] io::Error),
 }
 
 #[derive(Debug, Error)]
