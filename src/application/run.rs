@@ -73,9 +73,17 @@ fn execute_inner(
 ) -> Result<RunExecution, RunError> {
     options.validate()?;
 
+    if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(RunError::Cancelled);
+    }
+
     let output = match project.config.project.language {
         Language::Rust => adapters::rust::plan(project, options)?,
     };
+
+    if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(RunError::Cancelled);
+    }
 
     if !output.status.success() {
         return Ok(RunExecution {
@@ -205,4 +213,42 @@ pub enum RunError {
 
     #[error("Runner execution was cancelled")]
     Cancelled,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use super::{RunError, RunOptions, execute_with_cancellable_runner};
+    use crate::project::{Project, ProjectConfig};
+
+    #[test]
+    fn pre_cancelled_run_skips_planning() {
+        let directory = tempfile::tempdir().unwrap();
+        let config: ProjectConfig = toml::from_str(
+            r#"
+schema_version = 1
+
+[project]
+language = "rust"
+solutions = "src"
+
+[runner]
+manifest = "Cargo.toml"
+profile = "release"
+"#,
+        )
+        .unwrap();
+
+        let project = Project {
+            root: directory.path().join("nonexistent-project"),
+            config,
+        };
+        let cancelled = AtomicBool::new(true);
+
+        assert!(matches!(
+            execute_with_cancellable_runner(&project, &RunOptions::default(), &cancelled),
+            Err(RunError::Cancelled),
+        ));
+    }
 }
