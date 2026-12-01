@@ -50,6 +50,12 @@ Commands parse arguments, coordinate use cases and determine exit status. Applic
 
 The fetch use case resolves the requested unlocked puzzles through the edition calendar before accessing credentials. Bulk acquisition is sequential, stops on the first error and shares the same cache and download path as run. A persistent `download.lock` file at the cache root coordinates downloads across accounts and processes using the same cache. Cache hits bypass the lock; misses recheck the cache after acquiring it, then download and atomically persist the input if still absent. Settings verification acquires the same lock. Both paths hold it during the operation and for a two-second cooldown after completion, including errors. This does not coordinate different cache roots, other devices, or cooldowns interrupted by process termination.
 
+The global CLI opens the TUI by default only when no subcommand is supplied,
+the TUI feature is enabled, and both stdin and stdout are terminals. Otherwise
+bare invocation prints help. A missing project opens a welcome screen; project
+initialization requires explicit confirmation and uses the existing scaffold
+use case. Malformed or unreadable project configuration remains an error.
+
 The TUI keeps the terminal event loop on the calling thread and runs one project
 operation at a time on a background worker. It uses the same registry, runner,
 scaffold, and progress services as the CLI. Its startup checks only local
@@ -60,6 +66,18 @@ and snapshots use their existing answer-free format. Failed background Cargo
 commands supply a bounded stderr tail for the diagnostics view. Cancellable Cargo commands run in a process group
 on Unix or a Job Object on Windows. The terminal is restored before shutdown
 waits for the worker.
+
+## Rust managed registries
+
+Both frontends use the same Rust scaffold plan. When adding a solver, the
+adapter accepts managed registry files with missing registration metadata,
+formatting differences or an omitted final entry comma, provided the actual
+registrations match the supported template structure. Metadata must not
+reference absent registrations; custom code, inconsistent registrations and
+unsupported layouts are rejected. A successful scaffold normalizes the
+affected year file and repairs the main registry if needed, without
+overwriting existing solver files. No directory scan or arbitrary Rust code
+execution is used for recovery.
 
 ## Architectural constraints
 

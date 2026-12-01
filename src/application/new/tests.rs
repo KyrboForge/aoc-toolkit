@@ -176,3 +176,73 @@ fn rejects_missing_day_outside_december() {
 
     assert!(matches!(result, Err(NewError::MissingDay)));
 }
+
+#[test]
+fn repairs_both_managed_files_when_adding_to_existing_year() {
+    let (_directory, project) = fixture();
+    add_day(&project, 2022, 1);
+    add_day(&project, 2023, 1);
+
+    let registry = project.solutions_dir().join("registry.rs");
+    let year = project.year_dir(2022).join("mod.rs");
+    let solver = project.year_dir(2022).join("day1.rs");
+
+    fs::write(&solver, "// User-written solution").unwrap();
+    let registry_source = fs::read_to_string(&registry)
+        .unwrap()
+        .replace("years=2022,2023", "years=")
+        .replace("y2023::DAYS,", "y2023::DAYS");
+    fs::write(&registry, registry_source).unwrap();
+
+    let year_source = fs::read_to_string(&year)
+        .unwrap()
+        .replace("days=1", "days=")
+        .replace("1 => day1,", "1 => day1");
+    fs::write(&year, year_source).unwrap();
+
+    let report = add_day(&project, 2022, 2);
+    assert_eq!(report.created_files.len(), 1);
+    assert_eq!(report.updated_files.len(), 2);
+
+    let repaired_registry = fs::read_to_string(&registry).unwrap();
+    let repaired_year = fs::read_to_string(&year).unwrap();
+
+    assert!(repaired_registry.contains("years=2022,2023"));
+    assert!(repaired_registry.contains("y2023::DAYS,"));
+    assert!(repaired_year.contains("days=1,2"));
+    assert!(repaired_year.contains("1 => day1,"));
+    assert!(repaired_year.contains("2 => day2,"));
+    assert_eq!(
+        fs::read_to_string(solver).unwrap(),
+        "// User-written solution"
+    );
+
+    let next = add_day(&project, 2022, 3);
+    assert_eq!(next.updated_files.len(), 1);
+    assert_eq!(fs::read_to_string(registry).unwrap(), repaired_registry);
+}
+
+#[test]
+fn rejects_custom_year_without_repairing_registry_or_creating_solver() {
+    let (_directory, project) = fixture();
+    add_day(&project, 2022, 1);
+
+    let registry = project.solutions_dir().join("registry.rs");
+    let year = project.year_dir(2022).join("mod.rs");
+    let registry_source = fs::read_to_string(&registry)
+        .unwrap()
+        .replace("years=2022", "years=");
+    fs::write(&registry, &registry_source).unwrap();
+
+    let mut year_source = fs::read_to_string(&year).unwrap();
+    year_source.push_str("\npub mod custom;\n");
+    fs::write(&year, &year_source).unwrap();
+
+    assert!(matches!(
+        execute(&project, &NewOptions { year: 2022, day: 2 }),
+        Err(NewError::Scaffold(ScaffoldError::InvalidManagedFile(_)))
+    ));
+    assert!(!project.year_dir(2022).join("day2.rs").exists());
+    assert_eq!(fs::read_to_string(registry).unwrap(), registry_source);
+    assert_eq!(fs::read_to_string(year).unwrap(), year_source);
+}

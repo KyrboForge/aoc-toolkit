@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use tempfile::NamedTempFile;
 
-use super::{ReadmeSectionError, replace_progress_section};
+use super::{END_MARKER, ReadmeSectionError, START_MARKER, replace_progress_section};
 use crate::ClientError;
 use crate::client::cache;
 use crate::project::ReadmeSettings;
@@ -57,7 +57,12 @@ pub fn update_readme(
     let _guard = cache::lock(&root.join(".aoc-toolkit/readme.lock"))?;
 
     let original = fs::read_to_string(&path).map_err(|source| io_error(&path, source))?;
-    let updated = replace_progress_section(&original, markdown)?;
+    let updated = if original.contains(START_MARKER) || original.contains(END_MARKER) {
+        replace_progress_section(&original, markdown)?
+    } else {
+        let initialized = append_markers(&original);
+        replace_progress_section(&initialized, markdown)?
+    };
 
     if updated == original {
         return Ok(false);
@@ -65,6 +70,24 @@ pub fn update_readme(
 
     replace_file(&path, &updated)?;
     Ok(true)
+}
+
+fn append_markers(original: &str) -> String {
+    let newline = if original.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let blank_line = format!("{newline}{newline}");
+    let separator = if original.is_empty() || original.ends_with(&blank_line) {
+        ""
+    } else if original.ends_with(newline) {
+        newline
+    } else {
+        &blank_line
+    };
+
+    format!("{original}{separator}{START_MARKER}{newline}{END_MARKER}{newline}")
 }
 
 fn resolve_readme_path(root: &Path, configured_path: &Path) -> Result<PathBuf, ReadmeWriteError> {
@@ -183,7 +206,7 @@ mod tests {
     }
 
     #[test]
-    fn preserves_the_original_file_when_markers_are_missing() {
+    fn initializes_a_missing_section_without_touching_manual_content() {
         let project = tempdir().unwrap();
         let path = project.path().join("README.md");
         let original = "# Project\nManual notes\n";
@@ -193,10 +216,43 @@ mod tests {
             ..ReadmeSettings::default()
         };
 
-        assert!(matches!(
-            update_readme(project.path(), &settings, "Progress"),
-            Err(ReadmeWriteError::Section(_)),
-        ));
-        assert_eq!(fs::read_to_string(path).unwrap(), original);
+        assert!(update_readme(project.path(), &settings, "Progress").unwrap());
+        assert!(!update_readme(project.path(), &settings, "Progress").unwrap());
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            format!("{original}\n{START_MARKER}\nProgress\n{END_MARKER}\n"),
+        );
+    }
+
+    #[test]
+    fn initializes_crlf_and_rejects_damaged_markers() {
+        let project = tempdir().unwrap();
+        let path = project.path().join("README.md");
+        let settings = ReadmeSettings {
+            enabled: true,
+            ..ReadmeSettings::default()
+        };
+        fs::write(&path, "# Project\r\nManual notes").unwrap();
+        assert!(update_readme(project.path(), &settings, "Progress").unwrap());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!(
+                "# Project\r\nManual notes\r\n\r\n{START_MARKER}\r\nProgress\r\n{END_MARKER}\r\n"
+            ),
+        );
+
+        for original in [
+            format!("# Project\n{START_MARKER}\n"),
+            format!("# Project\n{END_MARKER}\n{START_MARKER}\n"),
+            format!("# Project\n{START_MARKER}\n{START_MARKER}\n{END_MARKER}\n"),
+            format!("# Project {START_MARKER}\n{END_MARKER}\n"),
+        ] {
+            fs::write(&path, &original).unwrap();
+            assert!(matches!(
+                update_readme(project.path(), &settings, "Progress"),
+                Err(ReadmeWriteError::Section(_)),
+            ));
+            assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        }
     }
 }

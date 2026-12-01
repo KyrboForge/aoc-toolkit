@@ -42,6 +42,10 @@ pub fn replace_progress_section(
 }
 
 fn section_bounds(readme: &str) -> Result<(usize, usize, &'static str), ReadmeSectionError> {
+    if readme.matches(START_MARKER).count() != 1 || readme.matches(END_MARKER).count() != 1 {
+        return Err(ReadmeSectionError::InvalidMarkers);
+    }
+
     let mut start = None;
     let mut end = None;
     let mut newline = "\n";

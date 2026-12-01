@@ -1,31 +1,34 @@
+use std::collections::BTreeSet;
+
 use crate::application::progress::{
-    DayAvailability, EditionProgress, ProgressDayReport, VerifiedStar,
+    DayAvailability, EditionProgress, ProgressDayReport, SolverRegistration, VerifiedStar,
 };
 
-/// Renders a Markdown summary and daily matrix for the supplied editions.
+/// Renders summary and daily progress tables for editions with puzzle activity.
 #[must_use]
 pub fn render(reports: &[EditionProgress]) -> String {
-    let mut lines = vec![
-        "### Advent of Code progress".to_owned(),
-        String::new(),
-        "| Year | Stars | Completed days | Completion |".to_owned(),
-        "| ---: | ---: | ---: | ---: |".to_owned(),
-    ];
-    lines.extend(reports.iter().map(summary_row));
-
-    let max_days = reports
+    let mut lines = vec!["### Advent of Code progress".to_owned(), String::new()];
+    let active: Vec<_> = reports
         .iter()
-        .map(|report| report.days.len())
-        .max()
-        .unwrap_or(0);
-    if max_days > 0 {
+        .filter(|report| report.days.iter().any(has_activity))
+        .collect();
+
+    if active.is_empty() {
+        lines.push("No puzzle activity yet.".to_owned());
+    } else {
+        lines.extend([
+            "| Year | Stars | Completion |".to_owned(),
+            "| :--- | :---: | :---: |".to_owned(),
+        ]);
+        lines.extend(active.iter().map(|report| summary_row(report)));
         lines.push(String::new());
-        lines.push(matrix_header(max_days));
-        lines.push(format!("| ---: |{}", " :---: |".repeat(max_days)));
-        lines.extend(reports.iter().map(|report| matrix_row(report, max_days)));
+        lines.push("#### Daily progress".to_owned());
+        lines.push(String::new());
+        append_daily_table(&mut lines, &active);
         lines.push(String::new());
         lines.push(
-            "`?` unknown · `L` locked · `—` outside the edition · `≥` partial snapshot".to_owned(),
+            "⭐ earned · ☆ not earned · ? not verified · — no activity · ≥ partial snapshot"
+                .to_owned(),
         );
     }
 
@@ -35,49 +38,82 @@ pub fn render(reports: &[EditionProgress]) -> String {
 
 fn summary_row(report: &EditionProgress) -> String {
     let year = report.year;
-    let Some(percent) = report.completion_percent() else {
-        return format!("| {year} | Unknown | Unknown | Unknown |");
+    let (stars, completion) = match report.completion_percent() {
+        Some(percent) => {
+            let prefix = if report.has_complete_star_coverage() {
+                ""
+            } else {
+                "≥"
+            };
+            (
+                format!(
+                    "⭐ {prefix}{}/{}",
+                    report.earned_stars(),
+                    report.possible_stars()
+                ),
+                format!("{prefix}{percent}%"),
+            )
+        }
+        None => ("—".to_owned(), "—".to_owned()),
     };
 
-    let prefix = if report.has_complete_star_coverage() {
-        ""
-    } else {
-        "≥"
-    };
+    format!("| {} | {stars} | {completion} |", year_link(year))
+}
 
+fn year_link(year: usize) -> String {
+    format!("**[{year}](https://adventofcode.com/{year})**")
+}
+
+fn append_daily_table(lines: &mut Vec<String>, reports: &[&EditionProgress]) {
+    let days: BTreeSet<_> = reports
+        .iter()
+        .flat_map(|report| &report.days)
+        .filter(|day| has_activity(day))
+        .map(|day| day.local.day)
+        .collect();
+
+    let mut header = vec!["Year".to_owned()];
+    header.extend(days.iter().map(|day| format!("{day:02}")));
+    lines.push(format!("| {} |", header.join(" | ")));
+    lines.push(format!("| :--- |{}", " :---: |".repeat(days.len())));
+    lines.extend(reports.iter().map(|report| daily_row(report, &days)));
+}
+
+fn daily_row(report: &EditionProgress, days: &BTreeSet<usize>) -> String {
+    let mut cells = vec![year_link(report.year)];
+    cells.extend(days.iter().map(|number| {
+        report
+            .days
+            .iter()
+            .find(|day| day.local.day == *number && has_activity(day))
+            .map_or_else(|| "—".to_owned(), |day| day_label(report.year, day))
+    }));
+    format!("| {} |", cells.join(" | "))
+}
+
+fn has_activity(day: &ProgressDayReport) -> bool {
+    day.local.availability == DayAvailability::Unlocked
+        && (day.local.registration == SolverRegistration::Registered
+            || day.local.part_one.is_some()
+            || day.local.part_two.is_some()
+            || day.star_one == VerifiedStar::Earned
+            || day.star_two == VerifiedStar::Earned)
+}
+
+fn day_label(year: usize, day: &ProgressDayReport) -> String {
+    let number = day.local.day;
     format!(
-        "| {year} | {prefix}{}/{} | {prefix}{}/{} | {prefix}{percent}% |",
-        report.earned_stars(),
-        report.possible_stars(),
-        report.completed_days(),
-        report.days.len(),
+        "[{}{}](https://adventofcode.com/{year}/day/{number})",
+        star_symbol(day.star_one),
+        star_symbol(day.star_two),
     )
 }
 
-fn matrix_header(max_days: usize) -> String {
-    let mut cells = vec!["Year".to_owned()];
-    cells.extend((1..=max_days).map(|day| format!("{day:02}")));
-    format!("| {} |", cells.join(" | "))
-}
-
-fn matrix_row(report: &EditionProgress, max_days: usize) -> String {
-    let mut cells = vec![report.year.to_string()];
-    cells.extend((0..max_days).map(|index| day_cell(report.days.get(index)).to_owned()));
-    format!("| {} |", cells.join(" | "))
-}
-
-fn day_cell(day: Option<&ProgressDayReport>) -> &'static str {
-    let Some(day) = day else {
-        return "—";
-    };
-
-    match (day.local.availability, day.star_one, day.star_two) {
-        (DayAvailability::OutsideEdition, _, _) => "—",
-        (DayAvailability::Locked, _, _) => "L",
-        (_, VerifiedStar::Earned, VerifiedStar::Earned) => "2",
-        (_, VerifiedStar::Earned, VerifiedStar::Missing) => "1",
-        (_, VerifiedStar::Missing, VerifiedStar::Missing) => "0",
-        _ => "?",
+const fn star_symbol(star: VerifiedStar) -> &'static str {
+    match star {
+        VerifiedStar::Earned => "⭐",
+        VerifiedStar::Missing => "☆",
+        VerifiedStar::Unknown => "?",
     }
 }
 
@@ -87,37 +123,52 @@ mod tests {
     use crate::application::progress::{EditionProgress, LocalProgress, StarSnapshot};
 
     #[test]
-    fn renders_partial_and_unknown_editions_with_different_lengths() {
+    fn shows_only_active_days_and_editions_with_verified_star_symbols() {
         let local = LocalProgress::default();
         let snapshot = StarSnapshot::new(2025, 1_000, vec![2, 0, 1]).unwrap();
         let reports = [
-            EditionProgress::new(2025, None, &local, Some(&snapshot)),
+            EditionProgress::new(2025, Some(&[(2025, 5)]), &local, Some(&snapshot)),
             EditionProgress::new(2024, None, &local, None),
         ];
 
         let markdown = render(&reports);
-
-        assert!(markdown.contains("| 2025 | ≥3/24 | ≥1/12 | ≥13% |"));
-        assert!(markdown.contains("| 2024 | Unknown | Unknown | Unknown |"));
-        assert!(markdown.contains("| Year | 01 | 02 |"));
-        assert!(markdown.contains("| 24 | 25 |"));
-
-        let row = markdown
-            .lines()
-            .find(|line| line.starts_with("| 2025 | 2 |"))
-            .unwrap();
-        let cells: Vec<_> = row.trim_matches('|').split('|').map(str::trim).collect();
-        assert_eq!(&cells[..5], &["2025", "2", "0", "1", "?"]);
-        assert_eq!(cells[12], "?");
-        assert_eq!(cells[13], "—");
-        assert_eq!(cells[25], "—");
+        assert!(markdown.contains("⭐ ≥3/24 | ≥13%"));
+        assert!(markdown.contains("| Year | Stars | Completion |"));
+        assert!(markdown.contains("| Year | 01 | 03 | 05 |"));
+        assert!(markdown.contains("[⭐⭐](https://adventofcode.com/2025/day/1)"));
+        assert!(markdown.contains("[⭐☆](https://adventofcode.com/2025/day/3)"));
+        assert!(markdown.contains("[??](https://adventofcode.com/2025/day/5)"));
+        assert!(!markdown.contains("/day/2)"));
+        assert!(!markdown.contains("/day/12)"));
+        assert!(!markdown.contains("2024"));
     }
 
     #[test]
-    fn renders_a_complete_snapshot_with_zero_stars() {
+    fn distinguishes_registered_unsolved_days_from_unknown_stars() {
+        let local = LocalProgress::default();
         let snapshot = StarSnapshot::new(2025, 1_000, vec![0; 12]).unwrap();
-        let report = EditionProgress::new(2025, None, &LocalProgress::default(), Some(&snapshot));
+        let reports = [
+            EditionProgress::new(2025, Some(&[(2025, 1)]), &local, Some(&snapshot)),
+            EditionProgress::new(2024, Some(&[(2024, 3)]), &local, None),
+        ];
 
-        assert!(render(&[report]).contains("| 2025 | 0/24 | 0/12 | 0% |"));
+        let markdown = render(&reports);
+        assert!(markdown.contains("⭐ 0/24 | 0%"));
+        assert!(markdown.contains("| Year | 01 | 03 |"));
+        assert!(markdown.contains("[☆☆](https://adventofcode.com/2025/day/1) | — |"));
+        assert!(markdown.contains("| — | [??](https://adventofcode.com/2024/day/3) |"));
+        assert!(markdown.contains("| — | — |"));
+    }
+
+    #[test]
+    fn omits_empty_editions_even_when_they_have_been_synced() {
+        let local = LocalProgress::default();
+        let snapshot = StarSnapshot::new(2025, 1_000, vec![0; 12]).unwrap();
+        let report = EditionProgress::new(2025, None, &local, Some(&snapshot));
+        let markdown = render(&[report]);
+
+        assert!(markdown.contains("No puzzle activity yet."));
+        assert!(!markdown.contains("2025"));
+        assert!(!markdown.contains("| Year |"));
     }
 }

@@ -163,7 +163,18 @@ Use `aoc progress --all --readme --dry-run` to preview the Markdown. See [progre
 
 ## Terminal UI
 
-Run `aoc tui` from an Advent of Code project. The dashboard shows the edition
+Run `aoc` from an Advent of Code project to open the interactive dashboard.
+`aoc tui` is the explicit equivalent. Both stdin and stdout must be terminals
+for the automatic launch; without a terminal or in a CLI-only build, bare
+`aoc` prints help and exits successfully. Explicit CLI commands, including
+`aoc --help` and `aoc --version`, never open the TUI.
+
+Outside a project, the welcome screen offers initialization in the current
+directory (`i`, then `y`) using the default Rust scaffold and inferred package
+name. Quit with `q` or use `aoc init --help` for custom initialization options.
+Invalid existing project configurations still produce an error.
+
+The dashboard shows the edition
 summary, the latest unlocked puzzle, verified stars, and the last run from
 this session. Browse the calendar for solver registration, local outcomes,
 and the selected puzzle's input cache status.

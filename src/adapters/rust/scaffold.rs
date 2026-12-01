@@ -140,12 +140,6 @@ pub(crate) fn build_new_plan(
         plan.add_file(day_path, render_day(year, day)?)?;
 
         plan.add_file(year_path, render_year(year, &days)?)?;
-
-        plan.update_file(
-            registry_path,
-            registry_source,
-            render_registry(&years, &settings.year_prefix)?,
-        )?;
     } else {
         let year_source = read_file(&project.root, &year_path)?;
 
@@ -158,6 +152,13 @@ pub(crate) fn build_new_plan(
         plan.add_file(day_path, render_day(year, day)?)?;
 
         plan.update_file(year_path, year_source, render_year(year, &days)?)?;
+    }
+
+    // Repair recoverable registry metadata even when adding to an existing
+    // year. Do not rewrite an already canonical registry (including CRLF).
+    let rendered_registry = render_registry(&years, &settings.year_prefix)?;
+    if !registry_source.lines().eq(rendered_registry.lines()) {
+        plan.update_file(registry_path, registry_source, rendered_registry)?;
     }
 
     Ok(plan)
