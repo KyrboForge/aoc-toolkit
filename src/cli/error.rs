@@ -10,6 +10,9 @@ use crate::project::ProjectError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CliError {
+    #[error("Cannot print CLI help: {0}")]
+    PrintHelp(#[source] std::io::Error),
+
     #[error("Cannot determine current directory: {0}")]
     CurrentDirectory(#[source] std::io::Error),
 
