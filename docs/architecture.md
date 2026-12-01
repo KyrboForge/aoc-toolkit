@@ -3,6 +3,7 @@
 The project is a single Cargo package, `aoc-toolkit`, with library `aoc_toolkit` and global executable `aoc`. Internal Rust modules and additive Cargo features separate responsibilities. The core-only build must not require external dependencies.
 
 - `core`: Rust solver contracts, registry and execution primitives; always available.
+- `benchmark`: shared benchmark options, integer-nanosecond statistics and versioned report validation; gated on `any(feature = "runner", feature = "cli")` so core-only builds remain dependency-free.
 - `client`: optional authentication, HTTP and account-specific global input cache.
 - `runner`: local Rust solver execution; independent of the client feature.
 - `application`: use cases independent of presentation.
@@ -22,9 +23,16 @@ The global CLI orchestrates execution through the configured language adapter:
 2. Preparation: resolve the active session and account once, then ensure the required inputs exist in the account-specific cache. The `fetch` command uses the same acquisition logic independently of any project.
 3. Execution: invoke the local runner with the prepared account-specific `--input-dir`. The runner reads the input files, executes solvers, and reports results.
 
+For `aoc bench`, `application/benchmark` coordinates the same three-step flow with clear responsibility boundaries:
+
+- **Planning and preparation**: validate `BenchmarkOptions` (`--iterations` `1..=100000`, default `100`; `--warmup` `0..=10000`, default `10`) and selectors before project discovery, run `run --plan` cancellably, build `ExpectedBenchmark`, and prepare missing inputs into the account-specific cache.
+- **Adapter invocation**: `adapters/rust/benchmark` spawns `cargo run --quiet --profile <profile> --manifest-path <manifest> [--bin <bin>] -- bench` with the shared selectors, `--iterations`, `--warmup`, and hidden `--input-dir <account-root>`. It scrubs `SESSION_ID` and runner report environment variables, creates a temporary directory, passes a new report path via `AOC_TOOLKIT_RUNNER_BENCHMARK_REPORT_FILE`, suppresses stdout, captures up to 32 KiB of stderr on nonzero exit, and enforces a bounded report read limit.
+- **Runner measurement**: the local runner's `bench` subcommand accepts selectors, `--iterations`, `--warmup`, hidden `--input-dir`, and hidden `--report-file` (which takes precedence over `AOC_TOOLKIT_RUNNER_BENCHMARK_REPORT_FILE`). It executes warmup and measured iterations sequentially per day/part, isolates failures per day (`panic`, `nondeterministic`, `runner`), writes the schema-v1 JSON report of raw integer-nanosecond samples with `File::create_new` (failing if the file already exists), and exits `0` when all planned days complete or `1` when any planned day fails or a runner command error occurs.
+- **Host validation and cancellation**: `application/benchmark` rejects missing/oversized/malformed reports, checks `BenchmarkReport::validate` against the plan and options, and computes `Statistics` from raw samples. Exit code `2` with no report and Clap's `error: unrecognized subcommand 'bench'` produces an explicit runner-upgrade error with no fallback to repeated `aoc run`. Cooperative cancellation (`AtomicBool`) stops planning, input preparation (after any in-flight HTTP request), and the runner's Unix process group or Windows Job Object, removing the temporary report directory. See [structured execution reports](structured-execution.md#benchmark-report-schema-v1) and [the benchmarking guide](benchmarking.md).
+
 The Rust adapter currently invokes Cargo twice. The second invocation can reuse compilation artifacts. The protocol is internal and may change before v0.1.0; the CLI and runner must use compatible versions. Input preparation currently fails fast if any planned input cannot be acquired.
 
-The runner does not depend on HTTP, credential storage, session management, or the `client` feature. The Rust adapter removes `SESSION_ID` from subprocess environments. This is a responsibility boundary, not a sandbox for arbitrary solver code.
+The runner does not depend on HTTP, credential storage, session management, or the `client` feature. The Rust adapter removes `SESSION_ID` and runner report environment variables from subprocess environments, and benchmark reports omit puzzle inputs, answers, and panic payloads. This is a responsibility boundary, not a sandbox for arbitrary solver code.
 
 ## Input storage
 
@@ -38,7 +46,7 @@ Session verification requests the fixed AoC settings endpoint without following 
 
 ## CLI presentation
 
-Commands parse arguments, coordinate use cases and determine exit status. Application services return typed results and reports, while `cli/output` renders terminal messages. Interactive input remains in the command layer. The global terminal presentation is centralized in `cli/output` for authentication, browser registration, setup, fetch, scaffold reports and top-level errors. The local runner has its own output layer; the TUI consumes application results and structured runner reports.
+Commands parse arguments, coordinate use cases and determine exit status. Application services return typed results and reports, while `cli/output` renders terminal messages. Interactive input remains in the command layer. The global terminal presentation is centralized in `cli/output` for authentication, browser registration, setup, fetch, benchmark reports, scaffold reports and top-level errors. The local runner has its own output layer; the TUI consumes application results and structured runner reports.
 
 The fetch use case resolves the requested unlocked puzzles through the edition calendar before accessing credentials. Bulk acquisition is sequential, stops on the first error and shares the same cache and download path as run. A persistent `download.lock` file at the cache root coordinates downloads across accounts and processes using the same cache. Cache hits bypass the lock; misses recheck the cache after acquiring it, then download and atomically persist the input if still absent. Settings verification acquires the same lock. Both paths hold it during the operation and for a two-second cooldown after completion, including errors. This does not coordinate different cache roots, other devices, or cooldowns interrupted by process termination.
 

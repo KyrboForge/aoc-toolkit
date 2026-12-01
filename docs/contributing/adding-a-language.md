@@ -8,7 +8,8 @@ Discuss the proposal before implementation. Rust is the reference integration, n
 - Support specific years, days, parts and batch execution where the language claims stable support.
 - Respect the shared project configuration, including configurable year-directory prefixes and the default YYYY layout for new projects.
 - Use shared application logic and reports rather than coupling to Clap or Ratatui.
-- Agree on a versioned process/reporting protocol before adding another language. The current Rust subprocess uses human-readable output; a stable structured protocol is still planned.
+- Agree on a versioned process/reporting protocol before adding another language. The current Rust runner is the reference implementation and uses internal, pre-1.0 JSON report formats (`progress`, `execution`, and [benchmark v1](../structured-execution.md#benchmark-report-schema-v1)); a stable cross-language protocol is still planned.
+- If supporting `aoc bench`, split responsibilities at the existing boundary: the adapter constructs the language runtime command, scrubs sensitive environment variables, manages the temporary report path and cancellation/process lifecycle, and returns the raw report; the language's local runner owns in-process warmup, sequential parse/execute timing, and panic/nondeterminism isolation, writing the schema-v1 JSON report of raw integer-nanosecond samples; the host application owns plan checking, schema validation, and statistics aggregation. Do not claim `aoc bench` support unless end-to-end synthetic tests qualify it.
 - Detect missing or unsupported runtimes and report actionable errors.
 - Pass subprocess arguments without a shell; handle nonzero exits, cancellation and output correctly.
 - Use embedded, language-specific templates and shared educational guidelines (AGENTS.md and CLAUDE.md).
