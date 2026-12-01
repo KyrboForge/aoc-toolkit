@@ -80,6 +80,9 @@ impl Command for Run {
         let report_file = self
             .report_file
             .or_else(|| std::env::var_os("AOC_TOOLKIT_RUNNER_REPORT_FILE").map(PathBuf::from));
+        let execution_report_file = self.execution_report_file.or_else(|| {
+            std::env::var_os("AOC_TOOLKIT_RUNNER_EXECUTION_REPORT_FILE").map(PathBuf::from)
+        });
 
         if let Some(path) = report_file.as_deref() {
             report
@@ -87,7 +90,7 @@ impl Command for Run {
                 .map_err(CommandError::WriteProgressReport)?;
         }
 
-        if let Some(path) = self.execution_report_file.as_deref() {
+        if let Some(path) = execution_report_file.as_deref() {
             report
                 .write_execution_report(path)
                 .map_err(CommandError::WriteExecutionReport)?;

@@ -269,6 +269,8 @@ fn verify_runner_failure_paths(root: &Path, cache: &Path) {
         }),
     );
 
+    verify_runner_writes_both_report_formats(root, cache, &report);
+
     let solver = TEST_SOLVER.replace(
         "self.input = data;",
         r#"panic!("synthetic parse failure: {data}");"#,
@@ -295,6 +297,48 @@ fn verify_runner_failure_paths(root: &Path, cache: &Path) {
             }]
         }),
     );
+}
+
+fn verify_runner_writes_both_report_formats(
+    root: &Path,
+    cache: &Path,
+    expected_progress: &serde_json::Value,
+) {
+    let input_dir = cache.join("inputs").join(TEST_ACCOUNT_ID.to_string());
+    let progress_path = cache.join("combined-progress.json");
+    let execution_path = cache.join("combined-execution.json");
+
+    let output = runner_command(root, cache)
+        .args(["-y", "2025", "-d", "3", "--input-dir"])
+        .arg(input_dir)
+        .env("AOC_TOOLKIT_RUNNER_REPORT_FILE", &progress_path)
+        .env("AOC_TOOLKIT_RUNNER_EXECUTION_REPORT_FILE", &execution_path)
+        .output()
+        .unwrap();
+
+    assert_failure(&output, "Solver panicked in part 2");
+    assert_stdout_contains(&output, "synthetic-part-one-result");
+
+    let progress: serde_json::Value =
+        serde_json::from_slice(&fs::read(progress_path).unwrap()).unwrap();
+    assert_eq!(&progress, expected_progress);
+
+    let mut execution: serde_json::Value =
+        serde_json::from_slice(&fs::read(execution_path).unwrap()).unwrap();
+    assert_eq!(
+        execution.as_object_mut().unwrap().remove("kind"),
+        Some("execution".into())
+    );
+
+    let duration = execution["days"][0]["parts"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("duration")
+        .unwrap();
+    assert!(duration["seconds"].as_u64().is_some());
+    assert!(duration["nanoseconds"].as_u64().unwrap() < 1_000_000_000);
+
+    assert_eq!(execution, progress);
 }
 
 fn verify_saved_partial_progress(root: &Path) {

@@ -7,11 +7,11 @@ use crate::project::Project;
 
 fn cargo_command(project: &Project) -> Command {
     let mut command = Command::new("cargo");
-
     command
         .current_dir(&project.root)
         .env_remove("SESSION_ID")
         .env_remove("AOC_TOOLKIT_RUNNER_REPORT_FILE")
+        .env_remove("AOC_TOOLKIT_RUNNER_EXECUTION_REPORT_FILE")
         .arg("run")
         .arg("--quiet")
         .arg("--profile")
