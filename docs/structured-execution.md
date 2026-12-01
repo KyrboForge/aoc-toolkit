@@ -8,7 +8,7 @@ Alpha.4 provides a structured planning protocol and a progress report for record
 
 The Rust runner can write an execution report identified by `kind: execution` and `schema_version: 1`. Completed parts include integer seconds and nanoseconds. The existing progress report retains its schema. Both file formats omit solver answers and raw error messages. The runner accepts a separate execution report path through `AOC_TOOLKIT_RUNNER_EXECUTION_REPORT_FILE` or its internal command-line flag. An integration test requests both reports from one run and checks their contents after a partial solver failure.
 
-The global CLI will validate the structured report against the execution plan. The runner will remain independent of HTTP, credentials, and terminal UI dependencies. Progress files will continue to store only progress data.
+The Rust adapter requests both reports from a single process. The application validates the progress report against the execution plan, then checks the execution report against the validated outcomes and checks duration bounds. A runner that sends only the progress report remains supported. The runner will remain independent of HTTP, credentials, and terminal UI dependencies. Progress files will continue to store only progress data.
 
 ## Terminal UI
 
