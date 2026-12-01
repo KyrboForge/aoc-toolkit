@@ -57,7 +57,7 @@ impl SessionStore {
         root.join("sessions").join(format!("{fingerprint}.txt"))
     }
 
-    pub(super) fn known_account(root: &Path, token: &str) -> Result<Option<u64>, ClientError> {
+    pub(crate) fn known_account(root: &Path, token: &str) -> Result<Option<u64>, ClientError> {
         let path = Self::account_path(root, token);
 
         let content = match fs::read_to_string(&path) {
@@ -82,7 +82,7 @@ impl SessionStore {
         Ok(Some(account_id))
     }
 
-    pub(super) fn remember_account_at(
+    pub(crate) fn remember_account_at(
         root: &Path,
         token: &str,
         account_id: u64,

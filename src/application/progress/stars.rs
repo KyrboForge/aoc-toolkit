@@ -123,9 +123,13 @@ impl StarStore {
     ///
     /// Returns an error if the toolkit cache directory cannot be resolved.
     pub fn global() -> Result<Self, StarStoreError> {
-        Ok(Self {
-            root: cache::root()?.join("stars"),
-        })
+        Ok(Self::at_cache_root(&cache::root()?))
+    }
+
+    pub(super) fn at_cache_root(root: &Path) -> Self {
+        Self {
+            root: root.join("stars"),
+        }
     }
 
     /// Loads the last successful snapshot for an account and edition.
@@ -176,7 +180,7 @@ impl StarStore {
         Ok(())
     }
 
-    fn snapshot_path(&self, account_id: NonZeroU64, year: usize) -> PathBuf {
+    pub(super) fn snapshot_path(&self, account_id: NonZeroU64, year: usize) -> PathBuf {
         Path::new(&self.root)
             .join(account_id.to_string())
             .join(format!("{year}.json"))

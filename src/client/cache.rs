@@ -58,7 +58,7 @@ pub(super) fn io_error(path: &Path, source: io::Error) -> ClientError {
     }
 }
 
-pub(super) fn lock(path: &Path) -> Result<File, ClientError> {
+pub(crate) fn lock(path: &Path) -> Result<File, ClientError> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())

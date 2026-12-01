@@ -11,7 +11,7 @@ pub use edition::{ProgressDay, SolverRegistration, edition_progress};
 pub use registry::{RegistryError, registered_days};
 pub use stars::{StarSnapshot, StarStore, StarStoreError, VerifiedStar};
 pub use store::{LocalProgressStore, LocalProgressStoreError};
-pub use sync::{StarFetchError, fetch_star_snapshot};
+pub use sync::{StarSyncError, StarSyncOutcome, sync_stars};
 
 use std::collections::BTreeMap;
 
