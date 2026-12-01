@@ -4,7 +4,7 @@ use crate::application::auth::ClientError;
 use crate::application::fetch::FetchError;
 use crate::application::init::InitError;
 use crate::application::new::NewError;
-use crate::application::progress::{LocalProgressStoreError, StarSyncError};
+use crate::application::progress::{LocalProgressStoreError, ReadmeWriteError, StarSyncError};
 use crate::application::run::RunError;
 use crate::project::ProjectError;
 
@@ -55,4 +55,10 @@ pub enum CliError {
 
     #[error(transparent)]
     LocalProgress(#[from] LocalProgressStoreError),
+
+    #[error("Run README updates inside an Advent of Code project")]
+    ReadmeProjectRequired,
+
+    #[error(transparent)]
+    ReadmeWrite(#[from] ReadmeWriteError),
 }

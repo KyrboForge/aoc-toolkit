@@ -763,3 +763,52 @@ fn previews_readme_progress_without_writing_the_readme() {
     assert_eq!(fs::read(readme_path).unwrap().as_slice(), original);
     assert!(!cache.join("download.lock").exists());
 }
+
+#[test]
+fn writes_readme_progress_only_when_enabled() {
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    let cache = root.join("cache");
+    prepare_cache(&cache);
+
+    assert_success(&aoc(root, &cache, &["init", "--name", "readme-test"]));
+    use_local_toolkit(root);
+
+    let readme_path = root.join("README.md");
+    let original = concat!(
+        "# My project\n\n",
+        "<!-- aoc-toolkit:progress:start -->\n",
+        "Old progress\n",
+        "<!-- aoc-toolkit:progress:end -->\n\n",
+        "Manual notes.\n",
+    );
+    fs::write(&readme_path, original).unwrap();
+
+    let args = ["progress", "--year", "2025", "--readme"];
+    let rejected = aoc(root, &cache, &args);
+    assert_failure(&rejected, "README progress updates are disabled");
+    assert_eq!(fs::read_to_string(&readme_path).unwrap(), original);
+
+    let config_path = root.join("aoc.toml");
+    let config = fs::read_to_string(&config_path).unwrap();
+    fs::write(
+        config_path,
+        format!("{config}\n[progress.readme]\nenabled = true\n"),
+    )
+    .unwrap();
+
+    let first = aoc(root, &cache, &args);
+    assert_success(&first);
+    assert_stdout_contains(&first, "Updated README progress section");
+
+    let updated = fs::read_to_string(&readme_path).unwrap();
+    assert!(updated.starts_with("# My project\n\n<!-- aoc-toolkit:progress:start -->\n"));
+    assert!(updated.contains("| 2025 | Unknown | Unknown | Unknown |"));
+    assert!(updated.ends_with("<!-- aoc-toolkit:progress:end -->\n\nManual notes.\n"));
+
+    let second = aoc(root, &cache, &args);
+    assert_success(&second);
+    assert_stdout_contains(&second, "README progress section is already up to date");
+    assert_eq!(fs::read_to_string(readme_path).unwrap(), updated);
+    assert!(!cache.join("download.lock").exists());
+}

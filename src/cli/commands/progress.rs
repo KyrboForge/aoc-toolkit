@@ -3,8 +3,8 @@ use std::env;
 use clap::Args;
 
 use crate::application::progress::{
-    EditionProgress, LocalProgress, LocalProgressStore, StarSyncOutcome, cached_stars,
-    current_edition_year, registered_days, sync_stars,
+    EditionProgress, LocalProgress, LocalProgressStore, ReadmeWriteError, StarSyncOutcome,
+    cached_stars, current_edition_year, registered_days, sync_stars, update_readme,
 };
 use crate::cli::{error::CliError, output};
 use crate::project::{Project, ProjectError};
@@ -29,8 +29,8 @@ pub struct ProgressArgs {
 
 #[derive(Debug, Args)]
 struct ReadmeArgs {
-    /// Render progress as Markdown
-    #[arg(long, requires = "dry_run")]
+    /// Update the managed README progress section
+    #[arg(long)]
     readme: bool,
 
     /// Print the Markdown without changing the README
@@ -43,13 +43,28 @@ pub(crate) fn execute(args: &ProgressArgs) -> Result<(), CliError> {
     let year = args.year.map_or(current_year, usize::from);
     let cwd = env::current_dir().map_err(CliError::CurrentDirectory)?;
 
-    let (local, registered) = match Project::discover(&cwd) {
-        Ok(project) => {
-            let store = LocalProgressStore::new(&project.root, project.config.project.language);
-            (store.load()?, registered_days(&project).ok())
-        }
-        Err(ProjectError::NotFound { .. }) => (LocalProgress::default(), None),
+    let project = match Project::discover(&cwd) {
+        Ok(project) => Some(project),
+        Err(ProjectError::NotFound { .. }) => None,
         Err(error) => return Err(error.into()),
+    };
+
+    let write_target = if args.readme_output.readme && !args.readme_output.dry_run {
+        let project = project.as_ref().ok_or(CliError::ReadmeProjectRequired)?;
+        if !project.config.progress.readme.enabled {
+            return Err(ReadmeWriteError::Disabled.into());
+        }
+
+        Some(project)
+    } else {
+        None
+    };
+
+    let (local, registered) = if let Some(project) = &project {
+        let store = LocalProgressStore::new(&project.root, project.config.project.language);
+        (store.load()?, registered_days(project).ok())
+    } else {
+        (LocalProgress::default(), None)
     };
 
     let years = if args.all {
@@ -66,8 +81,14 @@ pub(crate) fn execute(args: &ProgressArgs) -> Result<(), CliError> {
                     .map(|(_, report)| report)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let markdown = output::progress::markdown::render(&reports);
 
-        print!("{}", output::progress::markdown::render(&reports));
+        if let Some(project) = write_target {
+            let changed = update_readme(&project.root, &project.config.progress.readme, &markdown)?;
+            output::progress::print_readme_result(changed);
+        } else {
+            print!("{markdown}");
+        }
     } else {
         for year in years.rev() {
             let (source, report) = load_progress(year, args.sync, registered.as_deref(), &local)?;

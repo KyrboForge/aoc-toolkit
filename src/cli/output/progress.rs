@@ -71,3 +71,11 @@ fn star_label(star: VerifiedStar) -> &'static str {
         VerifiedStar::Unknown => "Unknown",
     }
 }
+
+pub(crate) fn print_readme_result(changed: bool) {
+    if changed {
+        println!("Updated README progress section");
+    } else {
+        println!("README progress section is already up to date");
+    }
+}
