@@ -188,10 +188,7 @@ mod tests {
             let days = if year >= 2025 { 12 } else { 25 };
             let ascending: Vec<_> = (1..=days).collect();
             let descending: Vec<_> = ascending.iter().rev().copied().collect();
-            let interleaved: Vec<_> = (1..=days)
-                .step_by(2)
-                .chain((2..=days).step_by(2))
-                .collect();
+            let interleaved: Vec<_> = (1..=days).step_by(2).chain((2..=days).step_by(2)).collect();
 
             assert_calendar_order(year, &ascending);
             assert_calendar_order(year, &descending);
