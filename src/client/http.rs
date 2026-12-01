@@ -26,12 +26,25 @@ pub(crate) struct AocHttpClient {
 
 impl AocHttpClient {
     pub(crate) fn new() -> Result<Self, ClientError> {
-        Self::build(BASE_URL, Client::builder())
+        Self::build(
+            BASE_URL,
+            Client::builder(),
+            HeaderValue::from_static(USER_AGENT),
+        )
     }
 
-    fn build(base_url: &str, builder: ClientBuilder) -> Result<Self, ClientError> {
+    #[cfg(feature = "cli")]
+    pub(crate) fn for_star_sync(contact: Option<&str>) -> Result<Self, ClientError> {
+        Self::build(BASE_URL, Client::builder(), star_sync_user_agent(contact)?)
+    }
+
+    fn build(
+        base_url: &str,
+        builder: ClientBuilder,
+        user_agent: HeaderValue,
+    ) -> Result<Self, ClientError> {
         let client = builder
-            .user_agent(USER_AGENT)
+            .user_agent(user_agent)
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
             .redirect(Policy::none())
@@ -45,7 +58,11 @@ impl AocHttpClient {
 
     #[cfg(test)]
     pub(super) fn for_test(base_url: &str) -> Result<Self, ClientError> {
-        Self::build(base_url, Client::builder().no_proxy())
+        Self::build(
+            base_url,
+            Client::builder().no_proxy(),
+            HeaderValue::from_static(USER_AGENT),
+        )
     }
 
     pub(super) fn fetch_input(
@@ -139,6 +156,21 @@ impl AocHttpClient {
     pub(crate) fn verify_session(&self, session: &str) -> Result<u64, ClientError> {
         self.verify_session_at(&cache::root()?, session)
     }
+}
+
+#[cfg(feature = "cli")]
+fn star_sync_user_agent(contact: Option<&str>) -> Result<HeaderValue, ClientError> {
+    let Some(contact) = contact else {
+        return Ok(HeaderValue::from_static(USER_AGENT));
+    };
+
+    let contact = contact.trim();
+    if contact.is_empty() || !contact.is_ascii() {
+        return Err(ClientError::InvalidSyncContact);
+    }
+
+    HeaderValue::from_str(&format!("{USER_AGENT} contact: {contact}"))
+        .map_err(|_| ClientError::InvalidSyncContact)
 }
 
 fn validate_mime_type(content_type: Option<&str>, expected: &str) -> Result<(), ClientError> {

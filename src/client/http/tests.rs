@@ -535,3 +535,30 @@ fn rejects_a_logged_out_calendar_even_with_http_200() {
 
     server.join().unwrap();
 }
+
+#[cfg(feature = "cli")]
+#[test]
+fn star_sync_user_agent_includes_the_configured_contact() {
+    let contact = "maintainer@example.invalid";
+    let header = star_sync_user_agent(Some(contact)).unwrap();
+
+    assert_eq!(
+        header.to_str().unwrap(),
+        format!("{USER_AGENT} contact: {contact}"),
+    );
+    assert_eq!(
+        star_sync_user_agent(None).unwrap(),
+        HeaderValue::from_static(USER_AGENT),
+    );
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn star_sync_user_agent_rejects_invalid_contact_values() {
+    for contact in [" ", "user@example.invalid\r\nX-Injected: yes", "żółć"] {
+        assert!(matches!(
+            star_sync_user_agent(Some(contact)),
+            Err(ClientError::InvalidSyncContact),
+        ));
+    }
+}

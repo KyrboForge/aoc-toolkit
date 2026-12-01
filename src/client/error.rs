@@ -56,4 +56,7 @@ pub enum ClientError {
 
     #[error("Cannot read session configuration from .env")]
     InvalidSessionConfiguration,
+
+    #[error("AOC_TOOLKIT_CONTACT must contain a valid HTTP header value")]
+    InvalidSyncContact,
 }

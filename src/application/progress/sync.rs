@@ -60,7 +60,14 @@ pub fn sync_stars(year: usize) -> Result<StarSyncOutcome, StarSyncError> {
 
     let (session, _) = resolve_session()?.ok_or(ClientError::MissingSession)?;
     let root = cache::root()?;
-    let client = AocHttpClient::new()?;
+    let contact = match std::env::var("AOC_TOOLKIT_CONTACT") {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            return Err(ClientError::InvalidSyncContact.into());
+        }
+    };
+    let client = AocHttpClient::for_star_sync(contact.as_deref())?;
     let account_id = if let Some(account_id) = SessionStore::known_account(&root, &session)? {
         account_id
     } else {
