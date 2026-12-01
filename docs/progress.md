@@ -30,7 +30,7 @@ A macOS smoke test successfully refreshed the signed-in 2025 calendar, reused th
 
 The edition report combines the local progress model with a matching verified star snapshot. It derives earned stars, possible stars, and completed days for use by both CLI and README renderers.
 
-The CLI renders the combined edition report as one row per calendar day. The table shows availability, solver registration, local outcomes, and verified stars separately. Outside a project, cached star data remains available and solver registration is shown as unknown.
+The CLI renders the combined edition report as one row per calendar day. The table shows availability, solver registration, local outcomes, and verified stars separately. Outside a project, cached star data remains available and solver registration is shown as unknown. The offline CLI test covers earned, missing, and unknown stars and verifies that a 12-day edition stops at day 12.
 
 ## README export
 
