@@ -1,6 +1,7 @@
 mod calendar_html;
 mod edition;
 mod registry;
+mod report;
 mod stars;
 mod store;
 mod sync;
@@ -9,6 +10,7 @@ pub use super::calendar::DayAvailability;
 pub use calendar_html::CalendarHtmlError;
 pub use edition::{ProgressDay, SolverRegistration, edition_progress};
 pub use registry::{RegistryError, registered_days};
+pub use report::{EditionProgress, ProgressDayReport};
 pub use stars::{StarSnapshot, StarStore, StarStoreError, VerifiedStar};
 pub use store::{LocalProgressStore, LocalProgressStoreError};
 pub use sync::{StarSyncError, StarSyncOutcome, cached_stars, sync_stars};

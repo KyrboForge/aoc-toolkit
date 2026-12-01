@@ -48,6 +48,10 @@ impl StarSnapshot {
         Ok(snapshot)
     }
 
+    pub(super) fn year(&self) -> usize {
+        self.year
+    }
+
     #[must_use]
     pub fn synced_at_unix_seconds(&self) -> u64 {
         self.synced_at_unix_seconds
