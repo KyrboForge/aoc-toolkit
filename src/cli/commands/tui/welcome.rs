@@ -31,7 +31,7 @@ fn event_loop(terminal: &mut DefaultTerminal, cwd: &Path) -> io::Result<bool> {
     let mut confirming = false;
     loop {
         terminal.draw(|frame| draw(frame, cwd, confirming))?;
-        if let Event::Key(key) = event::read()
+        if let Event::Key(key) = event::read()?
             && let Some(choice) = handle_key(key, &mut confirming)
         {
             return Ok(choice);
