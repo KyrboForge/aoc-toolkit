@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
 jobs:
   platform-matrix:
-    uses: KyrboForge/actions/.github/workflows/rust-platform-matrix.yml@c2d55d37fb9dc5c6fbe941cf729b3511d0388ceb # main
+    uses: KyrboForge/actions/.github/workflows/rust-platform-matrix.yml@ba26790146e26ad0336fabde564612f489a0757a # main
 
   quality:
     name: Quality / ${{ matrix.check }}
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@c2d55d37fb9dc5c6fbe941cf729b3511d0388ceb # main
+      - uses: KyrboForge/actions/setup-rust@ba26790146e26ad0336fabde564612f489a0757a # main
         with:
           components: rustfmt,clippy
           cache: ${{ matrix.check != 'fmt-check' }}
@@ -57,7 +57,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@c2d55d37fb9dc5c6fbe941cf729b3511d0388ceb # main
+      - uses: KyrboForge/actions/setup-rust@ba26790146e26ad0336fabde564612f489a0757a # main
         with:
           cache-key: features-${{ matrix.features }}
       - name: Test
@@ -76,7 +76,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@c2d55d37fb9dc5c6fbe941cf729b3511d0388ceb # main
+      - uses: KyrboForge/actions/setup-rust@ba26790146e26ad0336fabde564612f489a0757a # main
         with:
           cache-key: platform-${{ matrix.os }}
       - run: cargo +stable test-all
@@ -101,7 +101,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@c2d55d37fb9dc5c6fbe941cf729b3511d0388ceb # main
+      - uses: KyrboForge/actions/setup-rust@ba26790146e26ad0336fabde564612f489a0757a # main
         with:
           cache-key: package
       - run: cargo +stable package --locked
@@ -122,6 +122,6 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - uses: KyrboForge/actions/ci-gate@38a37ec209ecbf87fe1b337ea6d85580b0376b27 # main
+      - uses: KyrboForge/actions/ci-gate@ba26790146e26ad0336fabde564612f489a0757a # main
         with:
           results: ${{ toJSON(needs) }}
