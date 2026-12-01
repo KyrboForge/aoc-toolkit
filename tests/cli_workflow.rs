@@ -43,7 +43,11 @@ fn aoc_command(root: &Path, cache: &Path) -> Command {
 
     command
         .current_dir(root)
-        .env("CARGO_TARGET_DIR", cache.join("test-target"))
+        // Share compiled dependencies across scenarios and test runs.
+        .env(
+            "CARGO_TARGET_DIR",
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-workflow-nested-target"),
+        )
         .env("CARGO_NET_OFFLINE", "true")
         .env("SESSION_ID", TEST_SESSION)
         .env("AOC_TOOLKIT_CACHE_DIR", cache)
@@ -161,7 +165,7 @@ fn read_failed_runner_report(
     let report_path = cache.join(report_name);
     let ignored_path = report_path.with_extension("ignored.json");
 
-    let mut command = runner_command(root, cache);
+    let mut command = runner_command(root);
     command
         .args(["-y", "2025", "-d", "3", "--input-dir"])
         .arg(input_dir);
@@ -308,7 +312,7 @@ fn verify_runner_writes_both_report_formats(
     let progress_path = cache.join("combined-progress.json");
     let execution_path = cache.join("combined-execution.json");
 
-    let output = runner_command(root, cache)
+    let output = runner_command(root)
         .args(["-y", "2025", "-d", "3", "--input-dir"])
         .arg(input_dir)
         .env("AOC_TOOLKIT_RUNNER_REPORT_FILE", &progress_path)
@@ -360,12 +364,15 @@ fn verify_saved_partial_progress(root: &Path) {
     assert!(!contents.contains("synthetic second-part failure"));
 }
 
-fn local_runner_command(root: &Path, cache: &Path) -> Command {
+fn local_runner_command(root: &Path) -> Command {
     let mut command = Command::new("cargo");
 
     command
         .current_dir(root)
-        .env("CARGO_TARGET_DIR", cache.join("test-target"))
+        .env(
+            "CARGO_TARGET_DIR",
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-workflow-nested-target"),
+        )
         .env("CARGO_NET_OFFLINE", "true")
         .env_remove("SESSION_ID")
         .args(["run", "--quiet", "--release", "--"]);
@@ -373,17 +380,14 @@ fn local_runner_command(root: &Path, cache: &Path) -> Command {
     command
 }
 
-fn runner_command(root: &Path, cache: &Path) -> Command {
-    let mut command = local_runner_command(root, cache);
+fn runner_command(root: &Path) -> Command {
+    let mut command = local_runner_command(root);
     command.arg("run");
     command
 }
 
-fn verify_runner_registry(root: &Path, cache: &Path, expected: &[(usize, usize)]) {
-    let output = local_runner_command(root, cache)
-        .arg("registry")
-        .output()
-        .unwrap();
+fn verify_runner_registry(root: &Path, expected: &[(usize, usize)]) {
+    let output = local_runner_command(root).arg("registry").output().unwrap();
 
     assert_success(&output);
 
@@ -391,8 +395,8 @@ fn verify_runner_registry(root: &Path, cache: &Path, expected: &[(usize, usize)]
     assert_eq!(registered.as_slice(), expected);
 }
 
-fn verify_local_runner_failures(root: &Path, cache: &Path) {
-    let output = runner_command(root, cache)
+fn verify_local_runner_failures(root: &Path) {
+    let output = runner_command(root)
         .args(["-y", "2025", "-d", "1"])
         .output()
         .unwrap();
@@ -401,7 +405,7 @@ fn verify_local_runner_failures(root: &Path, cache: &Path) {
 
     let empty_inputs = tempdir().unwrap();
 
-    let output = runner_command(root, cache)
+    let output = runner_command(root)
         .args(["-y", "2025", "-d", "1", "--input-dir"])
         .arg(empty_inputs.path())
         .output()
@@ -424,7 +428,7 @@ fn initializes_registers_and_runs_solver() {
     assert_success(&aoc(&root, &cache, &["init", "--name", "test-aoc"]));
 
     use_local_toolkit(&root);
-    verify_runner_registry(&root, &cache, &[]);
+    verify_runner_registry(&root, &[]);
 
     for (year, day, input) in [
         (2024, 1, "synthetic-2024-01"),
@@ -515,7 +519,7 @@ fn initializes_registers_and_runs_solver() {
         "Cached execution must not acquire a download lock",
     );
 
-    let output = runner_command(&root, &cache)
+    let output = runner_command(&root)
         .args(["--plan", "--all"])
         .output()
         .unwrap();
@@ -527,9 +531,9 @@ fn initializes_registers_and_runs_solver() {
     assert_eq!(plan, vec![(2024, 1), (2025, 1), (2025, 2)],);
 
     verify_runner_failure_paths(&root, &cache);
-    verify_local_runner_failures(&root, &cache);
+    verify_local_runner_failures(&root);
     verify_progress_save_warning(&root, &cache);
-    verify_runner_registry(&root, &cache, &[(2024, 1), (2025, 1), (2025, 2), (2025, 3)]);
+    verify_runner_registry(&root, &[(2024, 1), (2025, 1), (2025, 2), (2025, 3)]);
 }
 
 #[test]
