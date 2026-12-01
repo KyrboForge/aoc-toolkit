@@ -30,7 +30,7 @@ pub(crate) fn execute(demo: bool) -> Result<(), CliError> {
         let project = match Project::discover(&cwd) {
             Ok(project) => project,
             Err(ProjectError::NotFound { .. }) => {
-                if !welcome::choose_init()? {
+                if !welcome::choose_init(&cwd)? {
                     return Ok(());
                 }
                 super::init::execute_current()?;
