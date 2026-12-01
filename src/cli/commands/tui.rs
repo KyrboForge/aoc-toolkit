@@ -1,3 +1,5 @@
+mod picker;
+
 use std::io::{self, IsTerminal};
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -5,7 +7,7 @@ use ratatui::{DefaultTerminal, Frame, widgets::Paragraph};
 
 use crate::cli::error::CliError;
 
-pub(crate) fn execute() -> Result<(), CliError> {
+pub(crate) fn execute(demo: bool) -> Result<(), CliError> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(CliError::TuiTerminalRequired);
     }
@@ -18,34 +20,46 @@ pub(crate) fn execute() -> Result<(), CliError> {
         }
     };
 
-    let result = event_loop(&mut terminal);
+    let result = event_loop(&mut terminal, demo);
     let restored = ratatui::try_restore();
 
     result.and(restored).map_err(CliError::Tui)
 }
 
-fn event_loop(terminal: &mut DefaultTerminal) -> io::Result<()> {
+fn event_loop(terminal: &mut DefaultTerminal, demo: bool) -> io::Result<()> {
+    let mut picker = demo.then(picker::Picker::default);
     loop {
-        terminal.draw(draw)?;
+        terminal.draw(|frame| match &mut picker {
+            Some(picker) => picker.draw(frame),
+            None => draw(frame),
+        })?;
 
-        if let Event::Key(key) = event::read()?
-            && should_quit(key)
-        {
-            return Ok(());
+        if let Event::Key(key) = event::read()? {
+            if should_quit(key)
+                || (picker.is_none() && key.kind == KeyEventKind::Press && key.code == KeyCode::Esc)
+            {
+                return Ok(());
+            }
+            if let Some(picker) = &mut picker {
+                picker.handle_key(key);
+            }
         }
     }
 }
 
 fn draw(frame: &mut Frame<'_>) {
     frame.render_widget(
-        Paragraph::new("Advent of Code\n\nq / Esc  Quit"),
+        Paragraph::new(concat!(
+            "Advent of Code\n\nq / Esc  Quit\n\n",
+            "Try aoc tui --demo to explore the puzzle picker."
+        )),
         frame.area(),
     );
 }
 
 fn should_quit(key: KeyEvent) -> bool {
     key.kind == KeyEventKind::Press
-        && (matches!(key.code, KeyCode::Esc | KeyCode::Char('q'))
+        && (key.code == KeyCode::Char('q')
             || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL)))
 }
 
@@ -68,14 +82,17 @@ mod tests {
     }
 
     #[test]
-    fn quits_on_q_escape_and_control_c() {
+    fn quits_on_q_and_control_c() {
         for key in [
             KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE),
-            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
             KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
         ] {
             assert!(should_quit(key));
         }
+        assert!(!should_quit(KeyEvent::new(
+            KeyCode::Esc,
+            KeyModifiers::NONE
+        )));
 
         assert!(!should_quit(KeyEvent::new(
             KeyCode::Char('c'),
