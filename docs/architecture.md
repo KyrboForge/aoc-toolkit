@@ -10,7 +10,7 @@ The project is a single Cargo package, `aoc-toolkit`, with library `aoc_toolkit`
 - `adapters`: language-specific execution and scaffolding.
 - `scaffold`: template rendering, filesystem planning and safe application.
 - `cli`: argument parsing and terminal presentation.
-- Future TUI: a Ratatui frontend using the same application use cases.
+- `tui`: a Ratatui frontend using the same application use cases.
 
 The global CLI discovers a project through aoc.toml and invokes its configured language adapter. The Rust adapter invokes Cargo; the local runner is compiled with the user's solutions. No dynamic Rust plugin ABI is required.
 
@@ -38,9 +38,16 @@ Session verification requests the fixed AoC settings endpoint without following 
 
 ## CLI presentation
 
-Commands parse arguments, coordinate use cases and determine exit status. Application services return typed results and reports, while `cli/output` renders terminal messages. Interactive input remains in the command layer. The global terminal presentation is centralized in `cli/output` for authentication, browser registration, setup, fetch, scaffold reports and top-level errors. The local runner has its own output layer; a future TUI should consume application results rather than terminal strings.
+Commands parse arguments, coordinate use cases and determine exit status. Application services return typed results and reports, while `cli/output` renders terminal messages. Interactive input remains in the command layer. The global terminal presentation is centralized in `cli/output` for authentication, browser registration, setup, fetch, scaffold reports and top-level errors. The local runner has its own output layer; the TUI consumes application results and structured runner reports.
 
 The fetch use case resolves the requested unlocked puzzles through the edition calendar before accessing credentials. Bulk acquisition is sequential, stops on the first error and shares the same cache and download path as run. A persistent `download.lock` file at the cache root coordinates downloads across accounts and processes using the same cache. Cache hits bypass the lock; misses recheck the cache after acquiring it, then download and atomically persist the input if still absent. Settings verification acquires the same lock. Both paths hold it during the operation and for a two-second cooldown after completion, including errors. This does not coordinate different cache roots, other devices, or cooldowns interrupted by process termination.
+
+The TUI keeps the terminal event loop on the calling thread and runs one project
+operation at a time on a background worker. It uses the same registry, runner,
+scaffold, and progress services as the CLI. Its startup checks only local
+session and cache metadata. Cancellable Cargo commands run in a process group
+on Unix or a Job Object on Windows. The terminal is restored before shutdown
+waits for the worker.
 
 ## Architectural constraints
 
@@ -53,7 +60,7 @@ The fetch use case resolves the requested unlocked puzzles through the edition c
 - Do not assume macOS for authentication or filesystem paths. Credentials belong in OS-backed secure storage where available (macOS Keychain, Windows Credential Manager, Linux Secret Service or equivalent). Desktop macOS, Windows and Linux are the authentication support targets. Headless servers are not a supported target; an explicit environment-variable override may be retained for development and CI. Do not silently fall back to plaintext. Never log the session cookie.
 - Generated AGENTS.md and CLAUDE.md apply to consumer projects, not the toolkit repository.
 
-The current execution protocol and authentication backend are implemented but remain subject to hardening before v0.1.0. The TUI and additional language adapters are planned.
+The current execution protocol and authentication backend are implemented but remain subject to hardening before v0.1.0. Additional language adapters are planned.
 
 ## Integration qualification
 

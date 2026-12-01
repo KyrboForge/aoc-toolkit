@@ -1,5 +1,5 @@
 use std::io;
-use std::process::ExitStatus;
+use std::process::{ExitStatus, Output};
 
 use crate::adapters;
 use crate::project::{Language, Project};
@@ -29,6 +29,21 @@ pub fn registered_days(project: &Project) -> Result<Vec<(usize, usize)>, Registr
         Language::Rust => adapters::rust::list_registered_days(project)?,
     };
 
+    decode_output(&output)
+}
+
+#[cfg(feature = "tui")]
+pub(crate) fn registered_days_cancellable(
+    project: &Project,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<Option<Vec<(usize, usize)>>, RegistryError> {
+    let output = match project.config.project.language {
+        Language::Rust => adapters::rust::registry_cancellable(project, cancelled)?,
+    };
+    output.as_ref().map(decode_output).transpose()
+}
+
+fn decode_output(output: &Output) -> Result<Vec<(usize, usize)>, RegistryError> {
     if !output.status.success() {
         return Err(RegistryError::RunnerFailed(output.status));
     }

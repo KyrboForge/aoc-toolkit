@@ -45,7 +45,7 @@ pub fn execute_with_report(
 
 /// Executes a runner whose execution process can be cancelled by the caller.
 ///
-/// Planning and an individual input request finish before cancellation is checked.
+/// An individual input request finishes before cancellation is checked.
 ///
 /// The runner does not use the caller's terminal streams. The caller receives
 /// the process status and any structured reports produced by the runner.
@@ -80,8 +80,11 @@ fn execute_inner(
         return Err(RunError::Cancelled);
     }
 
-    let output = match project.config.project.language {
-        Language::Rust => adapters::rust::plan(project, options, cancelled.is_none())?,
+    let output = match (project.config.project.language, cancelled) {
+        (Language::Rust, Some(flag)) => {
+            adapters::rust::plan_cancellable(project, options, flag)?.ok_or(RunError::Cancelled)?
+        }
+        (Language::Rust, None) => adapters::rust::plan(project, options)?,
     };
 
     if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
