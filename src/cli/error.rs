@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use crate::application::auth::ClientError;
+use crate::application::benchmark::BenchmarkError;
 use crate::application::fetch::FetchError;
 use crate::application::init::InitError;
 use crate::application::new::NewError;
@@ -31,6 +32,12 @@ pub enum CliError {
 
     #[error(transparent)]
     Run(#[from] RunError),
+
+    #[error("Cannot install the Ctrl+C handler needed to cancel benchmarks safely: {0}")]
+    CancelHandler(#[source] ctrlc::Error),
+
+    #[error(transparent)]
+    Benchmark(#[from] BenchmarkError),
 
     #[error(transparent)]
     Init(#[from] InitError),

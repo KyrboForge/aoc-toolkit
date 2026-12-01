@@ -91,11 +91,12 @@ fn execute_inner(
         return Err(RunError::Cancelled);
     }
 
-    let output = match (project.config.project.language, cancelled) {
-        (Language::Rust, Some(flag)) => {
-            adapters::rust::plan_cancellable(project, options, flag)?.ok_or(RunError::Cancelled)?
+    let output = if let Some(flag) = cancelled {
+        adapters::plan_cancellable(project, options, flag)?.ok_or(RunError::Cancelled)?
+    } else {
+        match project.config.project.language {
+            Language::Rust => adapters::rust::plan(project, options)?,
         }
-        (Language::Rust, None) => adapters::rust::plan(project, options)?,
     };
 
     if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
@@ -111,25 +112,8 @@ fn execute_inner(
         });
     }
 
-    let days: Vec<(usize, usize)> =
-        serde_json::from_slice(&output.stdout).map_err(RunError::InvalidPlan)?;
-
-    if days.is_empty()
-        || days
-            .iter()
-            .any(|(year, day)| !(2015..=9999).contains(year) || !(1..=25).contains(day))
-    {
-        return Err(RunError::InvalidPlanDays);
-    }
-
-    let mut inputs = InputStore::global()?;
-    for &(year, day) in &days {
-        if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-            return Err(RunError::Cancelled);
-        }
-
-        inputs.get(year, day)?;
-    }
+    let days = decode_plan(&output.stdout)?;
+    let inputs = prepare_inputs(&days, cancelled)?.ok_or(RunError::Cancelled)?;
 
     let (status, progress_bytes, execution_bytes, stderr) = match project.config.project.language {
         Language::Rust if request_report => {
@@ -174,6 +158,35 @@ fn execute_inner(
         execution_report,
         diagnostics: String::from_utf8_lossy(&stderr).into_owned(),
     })
+}
+
+pub(super) fn decode_plan(bytes: &[u8]) -> Result<Vec<(usize, usize)>, RunError> {
+    let days: Vec<(usize, usize)> = serde_json::from_slice(bytes).map_err(RunError::InvalidPlan)?;
+    if days.is_empty()
+        || days
+            .iter()
+            .any(|(year, day)| !(2015..=9999).contains(year) || !(1..=25).contains(day))
+    {
+        return Err(RunError::InvalidPlanDays);
+    }
+    Ok(days)
+}
+
+pub(super) fn prepare_inputs(
+    days: &[(usize, usize)],
+    cancelled: Option<&AtomicBool>,
+) -> Result<Option<InputStore>, ClientError> {
+    if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Ok(None);
+    }
+    let mut inputs = InputStore::global()?;
+    for &(year, day) in days {
+        if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Ok(None);
+        }
+        inputs.get(year, day)?;
+    }
+    Ok(Some(inputs))
 }
 
 #[derive(Debug, thiserror::Error)]

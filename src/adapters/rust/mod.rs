@@ -1,9 +1,11 @@
+pub(super) mod benchmark;
 pub mod registry;
 
 mod package;
 mod run;
 mod scaffold;
 
+pub(crate) use benchmark::benchmark;
 pub use run::run;
 
 pub(crate) use package::is_valid_package_name;

@@ -97,6 +97,7 @@ fn execute(command: Commands) -> Result<ExitCode, CliError> {
 
             Ok(process_exit_code(execution.status))
         }
+        Commands::Bench(args) => commands::bench::execute(args),
         Commands::New(args) => {
             commands::new::execute(&args)?;
 

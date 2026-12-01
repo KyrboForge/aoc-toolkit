@@ -1,5 +1,8 @@
 pub mod core;
 
+#[cfg(any(feature = "runner", feature = "cli"))]
+pub mod benchmark;
+
 #[cfg(feature = "client")]
 pub use client::{
     error::ClientError,

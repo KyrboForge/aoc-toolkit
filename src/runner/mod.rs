@@ -3,7 +3,10 @@ mod commands;
 mod context;
 mod error;
 mod output;
+mod panic;
 mod report;
+#[cfg(test)]
+mod tests;
 
 use crate::core::Registry;
 use crate::runner::cli::Cli;

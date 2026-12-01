@@ -1,5 +1,8 @@
 #![cfg(all(feature = "cli", feature = "runner"))]
 
+#[path = "cli_workflow/benchmark.rs"]
+mod benchmark;
+
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -558,13 +561,41 @@ fn existing_project_gets_answers_after_upgrading_the_runner() {
     fs::copy(legacy.join("Cargo.lock"), root.join("Cargo.lock")).unwrap();
     assert_success(&aoc(root, &cache, &["new", "--year", "2025", "--day", "1"]));
     let solver = root.join("src/2025/day1.rs");
-    fs::write(&solver, TEST_SOLVER).unwrap();
+    let marked_solver = TEST_SOLVER.replace(
+        "self.input = data;",
+        r#"std::fs::write("solver-executed", b"yes").unwrap();
+        self.input = data;"#,
+    );
+    fs::write(&solver, &marked_solver).unwrap();
+    let marker = root.join("solver-executed");
+    let output = aoc(
+        root,
+        &cache,
+        &[
+            "bench",
+            "--year",
+            "2025",
+            "--day",
+            "1",
+            "--part",
+            "1",
+            "--iterations",
+            "3",
+            "--warmup",
+            "1",
+        ],
+    );
+    assert_failure(&output, "Upgrade this project's runner");
+    assert_stdout_excludes(&output, INPUT);
+    assert!(!marker.exists(), "Benchmark fell back to solver execution");
 
     assert_success(&aoc(
         root,
         &cache,
         &["run", "--year", "2025", "--day", "1", "--part", "1"],
     ));
+    assert_eq!(fs::read(&marker).unwrap(), b"yes");
+    fs::write(&solver, TEST_SOLVER).unwrap();
     let progress = root.join(".aoc-toolkit/progress/rust.json");
     let saved_progress = fs::read(&progress).unwrap();
     let project_config = fs::read(root.join("aoc.toml")).unwrap();

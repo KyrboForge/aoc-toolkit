@@ -35,6 +35,10 @@ impl RegisteredDay {
         results
     }
 
+    pub(crate) fn new_solver(&self) -> Box<dyn Day> {
+        (self.solver_factory)()
+    }
+
     pub(crate) fn run_parts(
         &self,
         input: String,
@@ -42,7 +46,7 @@ impl RegisteredDay {
         mut on_start: impl FnMut(Part),
         mut on_result: impl FnMut(PartResult),
     ) {
-        let mut solver = (self.solver_factory)();
+        let mut solver = self.new_solver();
         solver.parse(input);
 
         let parts = [Part::One, Part::Two];
@@ -63,6 +67,32 @@ mod tests {
 
     #[derive(Default)]
     struct PanickingSolver;
+
+    #[derive(Default)]
+    struct StatefulSolver(String);
+
+    impl Day for StatefulSolver {
+        fn parse(&mut self, data: String) {
+            self.0 = data;
+        }
+
+        fn task1(&self) -> String {
+            self.0.clone()
+        }
+
+        fn task2(&self) -> String {
+            String::new()
+        }
+    }
+
+    #[test]
+    fn constructs_a_fresh_solver() {
+        let day = RegisteredDay::new::<StatefulSolver>(2025, 1);
+        let mut first = day.new_solver();
+        first.parse("synthetic state".to_owned());
+        assert_eq!(first.task1(), "synthetic state");
+        assert_eq!(day.new_solver().task1(), "");
+    }
 
     impl Day for PanickingSolver {
         fn parse(&mut self, _data: String) {}
