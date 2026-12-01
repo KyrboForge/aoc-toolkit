@@ -32,6 +32,8 @@ The edition report combines the local progress model with a matching verified st
 
 The CLI renders the combined edition report as one row per calendar day. The table shows availability, solver registration, local outcomes, and verified stars separately. Outside a project, cached star data remains available and solver registration is shown as unknown. The offline CLI test covers earned, missing, and unknown stars and verifies that a 12-day edition stops at day 12.
 
+Without a year selector, `aoc progress` shows the current Advent of Code edition. `--all` shows editions newest first using saved data, and `--sync` refreshes a single edition.
+
 ## README export
 
 The proposed Markdown export will use the same progress model as the CLI. File updates will be opt-in and scoped to a managed section. Preview will allow inspecting the generated Markdown before writing any changes.
