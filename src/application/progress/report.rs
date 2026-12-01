@@ -62,6 +62,28 @@ impl EditionProgress {
             })
             .count()
     }
+
+    /// Returns completion against all possible stars in the edition.
+    #[must_use]
+    pub fn completion_percent(&self) -> Option<usize> {
+        let possible = self.possible_stars();
+        if self.synced_at_unix_seconds.is_none() || possible == 0 {
+            return None;
+        }
+
+        Some((self.earned_stars() * 100 + possible / 2) / possible)
+    }
+
+    /// Returns whether the snapshot covers every currently unlocked day.
+    #[must_use]
+    pub fn has_complete_star_coverage(&self) -> bool {
+        self.synced_at_unix_seconds.is_some()
+            && self.days.iter().all(|day| {
+                day.local.availability != super::DayAvailability::Unlocked
+                    || (day.star_one != VerifiedStar::Unknown
+                        && day.star_two != VerifiedStar::Unknown)
+            })
+    }
 }
 
 #[cfg(test)]

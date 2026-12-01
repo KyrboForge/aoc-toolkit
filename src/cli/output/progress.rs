@@ -1,3 +1,5 @@
+pub mod markdown;
+
 use crate::application::progress::{
     DayAvailability, EditionProgress, SolverRegistration, StarSnapshot, VerifiedStar,
 };
