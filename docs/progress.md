@@ -22,6 +22,8 @@ A macOS smoke test ran the development CLI with the runner from `v0.1.0-alpha.3`
 
 The project-independent star store persists a versioned snapshot per account and edition in the toolkit cache. Each snapshot stores the sync timestamp and verified star counts for the covered days. Days outside that coverage have unknown star status. The account-switch test verifies that each account retains its own snapshot.
 
+The HTTP client has a shared authenticated HTML reader that validates status, content type, UTF-8, and a logout link. The settings endpoint uses it today. Calendar sync will reuse it.
+
 An explicit sync will load the signed-in user's star progress. Store the last successful snapshot and its sync time per verified account and edition. Reads will use the stored snapshot when offline.
 
 ## README export
