@@ -5,6 +5,8 @@ mod error;
 pub mod output;
 
 use std::env;
+#[cfg(feature = "tui")]
+use std::io::{self, IsTerminal};
 use std::process::{ExitCode, ExitStatus};
 
 use clap::{CommandFactory, Parser, error::ErrorKind};
@@ -28,11 +30,33 @@ pub fn run() -> ExitCode {
 
     let cli = Cli::parse();
 
-    execute(cli.command).unwrap_or_else(|error| {
+    #[cfg(feature = "tui")]
+    let command = cli
+        .command
+        .or_else(|| default_tui(io::stdin().is_terminal(), io::stdout().is_terminal()));
+    #[cfg(not(feature = "tui"))]
+    let command = cli.command;
+
+    execute_or_help(command).unwrap_or_else(|error| {
         output::error::print_error(&error);
 
         ExitCode::FAILURE
     })
+}
+
+#[cfg(feature = "tui")]
+fn default_tui(stdin_is_terminal: bool, stdout_is_terminal: bool) -> Option<Commands> {
+    (stdin_is_terminal && stdout_is_terminal).then_some(Commands::Tui { demo: false })
+}
+
+fn execute_or_help(command: Option<Commands>) -> Result<ExitCode, CliError> {
+    match command {
+        Some(command) => execute(command),
+        None => {
+            Cli::command().print_help().map_err(CliError::PrintHelp)?;
+            Ok(ExitCode::SUCCESS)
+        }
+    }
 }
 
 fn execute(command: Commands) -> Result<ExitCode, CliError> {
@@ -121,4 +145,20 @@ fn process_exit_code(status: ExitStatus) -> ExitCode {
         .code()
         .and_then(|code| u8::try_from(code).ok())
         .map_or(ExitCode::FAILURE, ExitCode::from)
+}
+
+#[cfg(all(test, feature = "tui"))]
+mod tests {
+    use super::{Commands, default_tui};
+
+    #[test]
+    fn default_tui_requires_both_terminal_streams() {
+        assert!(matches!(
+            default_tui(true, true),
+            Some(Commands::Tui { demo: false })
+        ));
+        assert!(default_tui(false, true).is_none());
+        assert!(default_tui(true, false).is_none());
+        assert!(default_tui(false, false).is_none());
+    }
 }
