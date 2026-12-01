@@ -22,8 +22,25 @@ pub(super) enum Panel {
     Parts,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    Dashboard,
+    Puzzles,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ResultView {
+    Run(Puzzle),
+    Registry,
+}
+
 pub(super) struct Picker {
     pub demo: bool,
+    screen: Screen,
+    pub last_run: Option<(Puzzle, Option<u8>)>,
+    pub result_view: Option<ResultView>,
+    pub result_scroll: u16,
+    pub registry_diagnostics: Option<String>,
     pub year: usize,
     pub days: Vec<ProgressDay>,
     pub day: ListState,
@@ -45,6 +62,15 @@ impl Picker {
         };
         let mut picker = Self {
             demo,
+            screen: if demo {
+                Screen::Puzzles
+            } else {
+                Screen::Dashboard
+            },
+            last_run: None,
+            result_view: None,
+            result_scroll: 0,
+            registry_diagnostics: None,
             year,
             days: Vec::new(),
             day: ListState::default(),
@@ -60,6 +86,19 @@ impl Picker {
             picker.refresh_days(None);
         }
         picker
+    }
+
+    pub fn is_dashboard(&self) -> bool {
+        self.screen == Screen::Dashboard
+    }
+
+    pub fn latest_current_puzzle(&self) -> Option<Puzzle> {
+        let year = current_edition_year();
+        let day = self
+            .days_for(year)
+            .into_iter()
+            .rfind(|day| day.availability == DayAvailability::Unlocked)?;
+        Some((year, day.day))
     }
 
     pub fn selected(&self) -> Option<&ProgressDay> {
@@ -122,6 +161,19 @@ impl Picker {
         }
 
         let code = key.code;
+        if self.result_view.is_some() {
+            return self.handle_result_key(code, busy);
+        }
+        if code == KeyCode::Tab {
+            self.screen = match self.screen {
+                Screen::Dashboard => Screen::Puzzles,
+                Screen::Puzzles => Screen::Dashboard,
+            };
+            return None;
+        }
+        if self.is_dashboard() {
+            return self.handle_dashboard_key(code, busy);
+        }
         match (self.panel, code) {
             (_, KeyCode::Char('?')) => self.show_help = true,
             (Panel::Days, KeyCode::Enter) if self.selected().is_some() => {
@@ -145,9 +197,92 @@ impl Picker {
         None
     }
 
+    fn handle_result_key(&mut self, code: KeyCode, busy: bool) -> Option<Request> {
+        match code {
+            KeyCode::Esc => self.result_view = None,
+            KeyCode::Char('?') => self.show_help = true,
+            KeyCode::Up => self.result_scroll = self.result_scroll.saturating_sub(1),
+            KeyCode::Down => self.result_scroll = self.result_scroll.saturating_add(1),
+            KeyCode::PageUp => self.result_scroll = self.result_scroll.saturating_sub(8),
+            KeyCode::PageDown => self.result_scroll = self.result_scroll.saturating_add(8),
+            KeyCode::Char('R') if !busy => return self.rerun(),
+            _ => {}
+        }
+        None
+    }
+
+    fn handle_dashboard_key(&mut self, code: KeyCode, busy: bool) -> Option<Request> {
+        match code {
+            KeyCode::Enter => self.screen = Screen::Puzzles,
+            KeyCode::Char('t') if !self.demo => {
+                if let Some((year, day)) = self.latest_current_puzzle() {
+                    self.year = year;
+                    self.refresh_days(Some(day));
+                    self.panel = Panel::Days;
+                    self.screen = Screen::Puzzles;
+                }
+            }
+            KeyCode::Char('d') => self.open_result(self.last_run.map(|(puzzle, _)| puzzle)),
+            KeyCode::Char('?') => self.show_help = true,
+            KeyCode::Char('s') if self.data.is_some() && !busy => {
+                return Some(Request::Sync(current_edition_year()));
+            }
+            KeyCode::Char('R') if !busy => return self.rerun(),
+            KeyCode::Char('u') if !self.demo && !busy => return Some(Request::Load),
+            _ => {}
+        }
+        None
+    }
+
+    pub fn started(&mut self, request: Request) {
+        if let Request::Run(puzzle, part) = request {
+            self.last_run = Some((puzzle, part));
+        }
+    }
+
+    fn rerun(&mut self) -> Option<Request> {
+        let (puzzle, part) = self.last_run?;
+        self.screen = Screen::Puzzles;
+        self.result_view = None;
+        self.year = puzzle.0;
+        self.refresh_days(Some(puzzle.1));
+        self.panel = if part.is_some() {
+            Panel::Parts
+        } else {
+            Panel::Days
+        };
+        self.part.select(Some(usize::from(part == Some(2))));
+        Some(Request::Run(puzzle, part))
+    }
+
+    fn open_result(&mut self, puzzle: Option<Puzzle>) {
+        let view = puzzle
+            .filter(|puzzle| self.recent.contains_key(puzzle))
+            .map(ResultView::Run)
+            .or_else(|| {
+                self.registry_diagnostics
+                    .as_ref()
+                    .map(|_| ResultView::Registry)
+            });
+        if let Some(view) = view {
+            self.show_result(view);
+        }
+    }
+
+    fn show_result(&mut self, view: ResultView) {
+        self.result_view = Some(view);
+        self.result_scroll = 0;
+    }
+
     fn action(&mut self, code: KeyCode) -> Option<Request> {
         match code {
             KeyCode::Char('u') if !self.demo => Some(Request::Load),
+            KeyCode::Char('f') if self.openable() => self.puzzle().map(Request::Fetch),
+            KeyCode::Char('R') => self.rerun(),
+            KeyCode::Char('d') => {
+                self.open_result(self.puzzle());
+                None
+            }
             KeyCode::Char('s') if self.data.is_some() => Some(Request::Sync(self.year)),
             KeyCode::Char('o') if self.openable() => self.puzzle().map(Request::Open),
             KeyCode::Char('n') if self.creatable() => {
@@ -191,11 +326,11 @@ impl Picker {
         }
     }
 
-    fn refresh_days(&mut self, previous: Option<usize>) {
-        self.days = if self.demo {
+    pub fn days_for(&self, year: usize) -> Vec<ProgressDay> {
+        if self.demo {
             DEMO_DAYS
                 .iter()
-                .find(|(year, _)| *year == self.year)
+                .find(|(edition, _)| *edition == year)
                 .into_iter()
                 .flat_map(|(_, days)| days.iter())
                 .map(|&day| ProgressDay {
@@ -209,14 +344,17 @@ impl Picker {
         } else if let Some(data) = &self.data {
             let registered: Vec<_> = data
                 .registered
-                .range((self.year, 0)..=(self.year, usize::MAX))
+                .range((year, 0)..=(year, usize::MAX))
                 .copied()
                 .collect();
-            edition_progress(self.year, Some(&registered), &data.local)
+            edition_progress(year, Some(&registered), &data.local)
         } else {
             Vec::new()
-        };
+        }
+    }
 
+    fn refresh_days(&mut self, previous: Option<usize>) {
+        self.days = self.days_for(self.year);
         let selected = previous
             .and_then(|wanted| self.days.iter().position(|day| day.day == wanted))
             .or_else(|| {
@@ -235,6 +373,10 @@ impl Picker {
         let previous = self.selected().map(|day| day.day);
         self.notice = match result {
             Ok(Update::Loaded(data)) => {
+                self.registry_diagnostics = None;
+                if matches!(self.result_view, Some(ResultView::Registry)) {
+                    self.result_view = None;
+                }
                 let notice = data.warning.clone().unwrap_or_else(|| {
                     if data.registered.is_empty() {
                         "No registered solvers yet. Select an unlocked day and press n.".into()
@@ -244,6 +386,27 @@ impl Picker {
                 });
                 self.data = Some(data);
                 notice
+            }
+            Ok(Update::RegistryFailed(stderr)) => {
+                self.registry_diagnostics = Some(stderr);
+                if self.result_view.is_none() && !self.show_help {
+                    self.show_result(ResultView::Registry);
+                }
+                "Registry could not load · d Diagnostics · u Reload".into()
+            }
+            Ok(Update::Fetched {
+                puzzle,
+                source,
+                account,
+            }) => {
+                if let Some(data) = &mut self.data {
+                    data.account = account;
+                }
+                let outcome = match source {
+                    crate::InputSource::Cached => "Input already cached",
+                    crate::InputSource::Downloaded => "Input downloaded",
+                };
+                format!("{outcome} for {} / Day {:02}", puzzle.0, puzzle.1)
             }
             Ok(Update::Created(puzzle)) => {
                 if let Some(data) = &mut self.data {
@@ -264,6 +427,13 @@ impl Picker {
                     "Failed"
                 };
                 self.recent.insert(puzzle, execution);
+                if self.puzzle() == Some(puzzle)
+                    && !self.is_dashboard()
+                    && !self.show_help
+                    && self.result_view.is_none()
+                {
+                    self.show_result(ResultView::Run(puzzle));
+                }
                 if let Some(data) = &mut self.data {
                     if let Some(local) = local {
                         data.local = local;

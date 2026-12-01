@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::Deserialize;
 
 use super::{DayFailure, PartStatus, ProgressReport};
@@ -19,12 +21,24 @@ pub struct ExecutionDay {
     pub day_error: Option<DayFailure>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionPart {
     pub part: u8,
     pub status: PartStatus,
     pub duration: Option<ExecutionDuration>,
+    pub answer: Option<String>,
+}
+
+impl fmt::Debug for ExecutionPart {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ExecutionPart")
+            .field("part", &self.part)
+            .field("status", &self.status)
+            .field("duration", &self.duration)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -47,15 +61,21 @@ pub enum ExecutionReportError {
 
     #[error("Invalid duration for {year} / Day {day:02} / Part {part}")]
     InvalidDuration { year: usize, day: usize, part: u8 },
+
+    #[error("Invalid answer field for {year} / Day {day:02} / Part {part}")]
+    InvalidAnswer { year: usize, day: usize, part: u8 },
 }
 
 impl RunnerExecutionReport {
     pub(super) fn decode(
         bytes: &[u8],
         progress: Option<&ProgressReport>,
+        include_answers: bool,
     ) -> Result<Self, ExecutionReportError> {
         let report: Self = serde_json::from_slice(bytes)?;
-        if report.kind != "execution" || report.schema_version != 1 {
+        if report.kind != "execution"
+            || !(report.schema_version == 1 || (include_answers && report.schema_version == 2))
+        {
             return Err(ExecutionReportError::UnsupportedSchema);
         }
 
@@ -85,6 +105,15 @@ impl RunnerExecutionReport {
 
                 if !valid {
                     return Err(ExecutionReportError::InvalidDuration {
+                        year: day.year,
+                        day: day.day,
+                        part: part.part,
+                    });
+                }
+                let expects_answer =
+                    report.schema_version == 2 && part.status == PartStatus::Succeeded;
+                if expects_answer != part.answer.is_some() {
+                    return Err(ExecutionReportError::InvalidAnswer {
                         year: day.year,
                         day: day.day,
                         part: part.part,
@@ -143,26 +172,55 @@ mod tests {
         });
 
         let bytes = serde_json::to_vec(&execution).unwrap();
-        let report = RunnerExecutionReport::decode(&bytes, Some(&progress)).unwrap();
+        let report = RunnerExecutionReport::decode(&bytes, Some(&progress), false).unwrap();
         let duration = report.days[0].parts[0].duration.as_ref().unwrap();
         assert_eq!((duration.seconds, duration.nanoseconds), (1, 42));
 
         assert!(matches!(
-            RunnerExecutionReport::decode(&bytes, None),
+            RunnerExecutionReport::decode(&bytes, None, false),
             Err(ExecutionReportError::OutcomeMismatch),
         ));
+
+        execution["schema_version"] = json!(2);
+        let missing_answer = serde_json::to_vec(&execution).unwrap();
+        assert!(matches!(
+            RunnerExecutionReport::decode(&missing_answer, Some(&progress), true),
+            Err(ExecutionReportError::InvalidAnswer { part: 1, .. }),
+        ));
+
+        execution["days"][0]["parts"][0]["answer"] = json!("synthetic fixture");
+        let with_answer = serde_json::to_vec(&execution).unwrap();
+        assert!(matches!(
+            RunnerExecutionReport::decode(&with_answer, Some(&progress), false),
+            Err(ExecutionReportError::UnsupportedSchema),
+        ));
+        let report = RunnerExecutionReport::decode(&with_answer, Some(&progress), true).unwrap();
+        assert_eq!(
+            report.days[0].parts[0].answer.as_deref(),
+            Some("synthetic fixture")
+        );
+        execution["schema_version"] = json!(1);
+        let invalid_v1 = serde_json::to_vec(&execution).unwrap();
+        assert!(matches!(
+            RunnerExecutionReport::decode(&invalid_v1, Some(&progress), true),
+            Err(ExecutionReportError::InvalidAnswer { part: 1, .. }),
+        ));
+        execution["days"][0]["parts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("answer");
 
         execution["days"][0]["parts"][0]["duration"]["nanoseconds"] = json!(1_000_000_000);
         let invalid = serde_json::to_vec(&execution).unwrap();
         assert!(matches!(
-            RunnerExecutionReport::decode(&invalid, Some(&progress)),
+            RunnerExecutionReport::decode(&invalid, Some(&progress), false),
             Err(ExecutionReportError::InvalidDuration { part: 1, .. }),
         ));
 
         execution["days"][0]["day"] = json!(4);
         let wrong_day = serde_json::to_vec(&execution).unwrap();
         assert!(matches!(
-            RunnerExecutionReport::decode(&wrong_day, Some(&progress)),
+            RunnerExecutionReport::decode(&wrong_day, Some(&progress), false),
             Err(ExecutionReportError::OutcomeMismatch),
         ));
     }

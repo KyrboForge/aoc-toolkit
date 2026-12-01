@@ -14,7 +14,9 @@ use crate::application::{
 };
 
 use super::{
+    dashboard,
     picker::{Panel, Picker, Puzzle},
+    result,
     work::{Account, Task},
 };
 
@@ -61,12 +63,16 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
                 "←/→  Change year    ↑/↓  Select day or part\n",
                 "Enter  Details / run selected part\n",
                 "r  Run both parts on the day list, or the selected part in details\n",
-                "n  Create a solver    o  Open puzzle\n",
+                "n  Create solver    o  Open puzzle    f  Fetch input\n",
+                "Tab  Dashboard / puzzles    t  Latest puzzle (dashboard)\n",
+                "R  Rerun last selection    d  Result or diagnostics\n",
                 "u  Reload project    s  Sync verified stars\n",
                 "x  Cancel runner    Esc  Back    q / Ctrl+C  Quit"
             )
         };
         frame.render_widget(wrapped(help).block(panel(" Keyboard shortcuts ")), body);
+    } else if let Some(result_view) = picker.result_view {
+        result::draw(frame, picker, result_view, body);
     } else if picker.confirm_create {
         if let Some((year, day)) = picker.puzzle() {
             frame.render_widget(
@@ -75,6 +81,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
                 body,
             );
         }
+    } else if picker.is_dashboard() {
+        dashboard::draw(frame, picker, body, task.is_some());
     } else if picker.days.is_empty() {
         let text = if task.is_some() {
             "Reading the configured runner’s registry. The first build can take a moment."
@@ -113,10 +121,20 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
         return "y Create  ·  Esc Back".into();
     }
 
-    let navigation = match picker.panel {
-        Panel::Days if picker.days.is_empty() => "",
-        Panel::Days => "←/→ Year  ·  ↑/↓ Day  ·  Enter Details",
-        Panel::Parts => "↑/↓ Part  ·  Esc Back",
+    let navigation = if picker.result_view.is_some() {
+        "↑/↓ Scroll  ·  Esc Back"
+    } else if picker.is_dashboard() {
+        if !picker.demo && picker.latest_current_puzzle().is_some() {
+            "Enter Browse  ·  t Latest"
+        } else {
+            "Enter Browse"
+        }
+    } else {
+        match picker.panel {
+            Panel::Days if picker.days.is_empty() => "Tab Dashboard",
+            Panel::Days => "←/→ Year  ·  ↑/↓ Day  ·  Enter Details  ·  Tab Dashboard",
+            Panel::Parts => "↑/↓ Part  ·  Esc Back  ·  Tab Dashboard",
+        }
     };
 
     let mut actions = Vec::new();
@@ -124,7 +142,7 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
         if task.request.can_cancel() && !task.is_cancelled() {
             actions.push("x Cancel");
         }
-    } else if !picker.demo {
+    } else if !picker.demo && picker.result_view.is_none() && !picker.is_dashboard() {
         if picker.runnable() {
             actions.push(if picker.panel == Panel::Days {
                 "r Run both"
@@ -136,12 +154,32 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
             actions.push("n New");
         }
         if picker.openable() {
-            actions.push("o Puzzle");
+            actions.extend(["f Fetch", "o Puzzle"]);
         }
         actions.push("u Reload");
         if picker.data.is_some() {
             actions.push("s Sync stars");
         }
+    }
+    if task.is_none() && picker.result_view.is_none() && picker.is_dashboard() && !picker.demo {
+        actions.push("u Reload");
+        if picker.data.is_some() {
+            actions.push("s Sync stars");
+        }
+    }
+    if task.is_none() && picker.last_run.is_some() {
+        actions.push("R Rerun");
+    }
+    let result_puzzle = if picker.is_dashboard() {
+        picker.last_run.map(|(puzzle, _)| puzzle)
+    } else {
+        picker.puzzle()
+    };
+    if picker.result_view.is_none()
+        && (result_puzzle.is_some_and(|puzzle| picker.recent.contains_key(&puzzle))
+            || picker.registry_diagnostics.is_some())
+    {
+        actions.push("d Result");
     }
     actions.extend(["? Help", "q Quit"]);
     if navigation.is_empty() {
@@ -275,14 +313,14 @@ fn run_detail(run: &RunExecution) -> &'static str {
         Some(DayFailure::Input) => "Runner could not read prepared input",
         Some(DayFailure::Panic) => "Solver panicked outside a part",
         None if day.is_none() && !run.status.success() => {
-            "Runner failed before reporting results. Use aoc run for diagnostics."
+            "Runner failed before reporting results. Press d for diagnostics."
         }
         None if run.execution_report.is_none() => "No timing report from this runner",
         None => "",
     }
 }
 
-fn panel<'a>(title: impl Into<Line<'a>>) -> Block<'a> {
+pub(super) fn panel<'a>(title: impl Into<Line<'a>>) -> Block<'a> {
     Block::bordered()
         .border_type(BorderType::Rounded)
         .title(title)

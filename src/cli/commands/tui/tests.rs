@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::process::ExitStatus;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
@@ -8,7 +9,10 @@ use super::{
     should_quit, view,
     work::{Account, ProjectData, Request, Update},
 };
-use crate::application::progress::{DayAvailability, LocalProgress, StarSnapshot};
+use crate::application::{
+    progress::{DayAvailability, LocalProgress, StarSnapshot},
+    run::{DayProgress, PartProgress, PartStatus, ProgressReport, RunExecution},
+};
 
 fn press(picker: &mut Picker, code: KeyCode) -> Option<Request> {
     picker.handle_key(KeyEvent::new(code, KeyModifiers::NONE), false)
@@ -44,6 +48,7 @@ fn loaded_picker() -> Picker {
         },
         warning: None,
     })));
+    press(&mut picker, KeyCode::Enter);
     picker
 }
 
@@ -122,7 +127,7 @@ fn demo_navigation_never_enqueues_project_work() {
     }
     press(&mut picker, KeyCode::Right);
     assert_eq!(picker.puzzle(), Some((2026, 1)));
-    for key in ['r', 'n', 'u', 'o', 's'] {
+    for key in ['r', 'R', 'n', 'u', 'o', 's', 'f'] {
         assert!(press(&mut picker, KeyCode::Char(key)).is_none());
     }
     assert!(screen(&mut picker, 60, 20).contains("/  Demo"));
@@ -133,6 +138,7 @@ fn missing_registry_offers_retry_and_no_project_actions() {
     let mut picker = Picker::new(false);
     picker.apply(Err("Fixture failed".into()));
     let output = screen(&mut picker, 60, 20);
+    assert!(output.contains("Dashboard"));
     assert!(output.contains("registry is unavailable"));
     assert!(output.contains("Fixture failed"));
     assert!(matches!(
@@ -175,8 +181,89 @@ fn locked_days_and_modified_shortcuts_do_not_start_work() {
             .is_none()
     );
     picker.days.last_mut().unwrap().availability = DayAvailability::Locked;
-    for key in ['r', 'n', 'o'] {
+    for key in ['r', 'n', 'o', 'f'] {
         assert!(press(&mut picker, KeyCode::Char(key)).is_none());
     }
     assert!(screen(&mut picker, 100, 28).contains("Puzzle has not unlocked"));
+}
+
+#[test]
+fn dashboard_reruns_the_original_part_after_browsing_elsewhere() {
+    let mut picker = loaded_picker();
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('f')),
+        Some(Request::Fetch((2025, 12)))
+    ));
+    picker.started(Request::Run((2025, 12), Some(2)));
+    press(&mut picker, KeyCode::Left);
+    press(&mut picker, KeyCode::Tab);
+    let output = screen(&mut picker, 60, 20);
+    assert!(output.contains("Dashboard"));
+    assert!(output.contains("2025 / Day 12 · Part 2"));
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('R')),
+        Some(Request::Run((2025, 12), Some(2)))
+    ));
+    assert_eq!(picker.puzzle(), Some((2025, 12)));
+    assert_eq!(picker.part.selected(), Some(1));
+}
+
+#[test]
+fn result_renders_multiline_answers_and_registry_errors_as_plain_text() {
+    let mut picker = loaded_picker();
+    let execution_report = serde_json::from_value(serde_json::json!({
+        "kind": "execution",
+        "schema_version": 2,
+        "days": [{
+            "year": 2025, "day": 12,
+            "parts": [{
+                "part": 1, "status": "succeeded", "answer": "fixture line one\nfixture line two",
+                "duration": {"seconds": 1, "nanoseconds": 0}
+            }]
+        }]
+    }))
+    .unwrap();
+    picker.apply(Ok(Update::Ran {
+        puzzle: (2025, 12),
+        execution: RunExecution {
+            status: ExitStatus::default(),
+            diagnostics: String::new(),
+            execution_report: Some(execution_report),
+            progress_report: Some(ProgressReport {
+                schema_version: 1,
+                days: vec![DayProgress {
+                    year: 2025,
+                    day: 12,
+                    parts: vec![PartProgress {
+                        part: 1,
+                        status: PartStatus::Succeeded,
+                    }],
+                    day_error: None,
+                }],
+            }),
+        },
+        local: None,
+        account: Account::Missing,
+        warning: None,
+    }));
+    let output = screen(&mut picker, 60, 20);
+    assert!(output.contains("fixture line one"));
+    assert!(output.contains("fixture line two"));
+    assert!(output.contains("Time   1.00s"));
+    press(&mut picker, KeyCode::Esc);
+
+    let diagnostics = format!(
+        "fixture\x1b error\n{}\nend of diagnostics",
+        "details\n".repeat(25)
+    );
+    picker.apply(Ok(Update::RegistryFailed(diagnostics)));
+    let output = screen(&mut picker, 60, 20);
+    assert!(output.contains("Registry diagnostics"));
+    assert!(output.contains("fixture  error"));
+    assert!(!output.contains('\x1b'));
+    for _ in 0..4 {
+        press(&mut picker, KeyCode::PageDown);
+        screen(&mut picker, 60, 20);
+    }
+    assert!(screen(&mut picker, 60, 20).contains("end of diagnostics"));
 }

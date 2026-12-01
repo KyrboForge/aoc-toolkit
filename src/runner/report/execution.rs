@@ -48,8 +48,12 @@ impl ExecutionReport {
         self.write_report(path, ReportKind::Progress)
     }
 
-    pub(crate) fn write_execution_report(&self, path: &Path) -> io::Result<()> {
-        self.write_report(path, ReportKind::Execution)
+    pub(crate) fn write_execution_report(
+        &self,
+        path: &Path,
+        include_answers: bool,
+    ) -> io::Result<()> {
+        self.write_report(path, ReportKind::Execution { include_answers })
     }
 
     fn write_report(&self, path: &Path, kind: ReportKind) -> io::Result<()> {
@@ -68,14 +72,20 @@ impl ExecutionReport {
                         ReportKind::Progress => {
                             json!({ "part": result.part as u8, "status": "succeeded" })
                         }
-                        ReportKind::Execution => json!({
+                        ReportKind::Execution { include_answers } => {
+                            let mut part = json!({
                             "part": result.part as u8,
                             "status": "succeeded",
                             "duration": {
                                 "seconds": result.duration.as_secs(),
                                 "nanoseconds": result.duration.subsec_nanos(),
                             },
-                        }),
+                            });
+                            if include_answers {
+                                part["answer"] = json!(result.answer);
+                            }
+                            part
+                        }
                     })
                     .collect();
 
@@ -100,8 +110,9 @@ impl ExecutionReport {
 
         match kind {
             ReportKind::Progress => json!({ "schema_version": 1, "days": days }),
-            ReportKind::Execution => {
-                json!({ "kind": "execution", "schema_version": 1, "days": days })
+            ReportKind::Execution { include_answers } => {
+                let schema_version = if include_answers { 2 } else { 1 };
+                json!({ "kind": "execution", "schema_version": schema_version, "days": days })
             }
         }
     }
@@ -110,7 +121,7 @@ impl ExecutionReport {
 #[derive(Clone, Copy)]
 enum ReportKind {
     Progress,
-    Execution,
+    Execution { include_answers: bool },
 }
 
 #[cfg(test)]
@@ -165,6 +176,19 @@ mod tests {
             "nanoseconds": 42,
         });
 
-        assert_eq!(report.to_json(ReportKind::Execution), expected);
+        assert_eq!(
+            report.to_json(ReportKind::Execution {
+                include_answers: false
+            }),
+            expected
+        );
+        expected["schema_version"] = json!(2);
+        expected["days"][0]["parts"][0]["answer"] = json!("synthetic answer");
+        assert_eq!(
+            report.to_json(ReportKind::Execution {
+                include_answers: true
+            }),
+            expected
+        );
     }
 }

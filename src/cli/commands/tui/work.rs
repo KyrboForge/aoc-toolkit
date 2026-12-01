@@ -9,9 +9,10 @@ use std::thread::{self, JoinHandle};
 
 use crate::adapters::browser::SystemBrowser;
 use crate::application::{
+    fetch::{self, FetchOptions},
     new::{self, NewOptions},
     progress::{
-        LocalProgress, LocalProgressStore, StarSnapshot, StarStore, StarSyncOutcome,
+        LocalProgress, LocalProgressStore, RegistryError, StarSnapshot, StarStore, StarSyncOutcome,
         current_edition_year, edition_progress, registered_days_cancellable, sync_stars,
     },
     run::{self, RunExecution, RunOptions},
@@ -83,6 +84,7 @@ pub(super) enum Request {
     Create(Puzzle),
     Open(Puzzle),
     Sync(usize),
+    Fetch(Puzzle),
 }
 
 impl Request {
@@ -93,6 +95,7 @@ impl Request {
             Self::Create(_) => "Creating solver files…",
             Self::Open(_) => "Opening puzzle…",
             Self::Sync(_) => "Refreshing verified stars…",
+            Self::Fetch(_) => "Fetching puzzle input…",
         }
     }
 
@@ -114,6 +117,23 @@ impl Request {
                     .map_err(message)?;
                 Ok(Update::Notice("Puzzle opened in browser"))
             }
+            Self::Fetch((year, day)) => {
+                let mut reports = fetch::execute(&FetchOptions {
+                    year: Some(year),
+                    day: Some(day),
+                    all: false,
+                })
+                .map_err(message)?;
+                let report = reports
+                    .pop()
+                    .ok_or_else(|| "Fetch returned no result".to_owned())?;
+                let source = report.outcome.map_err(message)?;
+                Ok(Update::Fetched {
+                    puzzle: (year, day),
+                    source,
+                    account: Account::load(),
+                })
+            }
             Self::Sync(year) => {
                 let notice = match sync_stars(year).map_err(message)? {
                     StarSyncOutcome::Refreshed(_) => "Verified stars refreshed",
@@ -129,8 +149,13 @@ impl Request {
         store: &LocalProgressStore,
         cancelled: &AtomicBool,
     ) -> Result<Update, String> {
-        let Some(days) = registered_days_cancellable(project, cancelled).map_err(message)? else {
-            return Ok(Update::Cancelled);
+        let days = match registered_days_cancellable(project, cancelled) {
+            Ok(Some(days)) => days,
+            Ok(None) => return Ok(Update::Cancelled),
+            Err(RegistryError::RunnerDiagnostics { stderr, .. }) => {
+                return Ok(Update::RegistryFailed(stderr));
+            }
+            Err(error) => return Err(message(error)),
         };
         let (local, warning) = match store.load() {
             Ok(local) => (local, None),
@@ -158,7 +183,7 @@ impl Request {
             part,
             all: false,
         };
-        let execution = match run::execute_with_cancellable_runner(project, &options, cancelled) {
+        let execution = match run::execute_for_tui(project, &options, cancelled) {
             Ok(execution) => execution,
             Err(run::RunError::Cancelled) => return Ok(Update::Cancelled),
             Err(error) => return Err(message(error)),
@@ -194,6 +219,12 @@ impl Request {
 
 pub(super) enum Update {
     Loaded(ProjectData),
+    RegistryFailed(String),
+    Fetched {
+        puzzle: Puzzle,
+        source: crate::InputSource,
+        account: Account,
+    },
     Ran {
         puzzle: Puzzle,
         execution: RunExecution,
