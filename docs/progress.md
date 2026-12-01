@@ -24,7 +24,7 @@ The project-independent star store persists a versioned snapshot per account and
 
 The HTTP client has a shared authenticated HTML reader that validates status, content type, UTF-8, and a logout link. The settings endpoint uses it today. The edition calendar request also uses it and shares the input-download lock and cooldown. Mocked HTTP tests cover an authenticated calendar request and a logged-out page returned with HTTP 200. The calendar parser requires a signed-in page and a complete set of unlocked day links before accepting star counts. Synthetic fixtures cover zero stars, partial progress, logged-out pages, and malformed calendars.
 
-The application can explicitly refresh verified stars for the effective account and selected edition. Calendar attempts are throttled per account and edition for 15 minutes, including after a failed attempt. A throttled refresh can return the previous snapshot, and a failed refresh preserves its last successful sync time. The CLI will expose this through `aoc progress --sync`.
+The application can explicitly refresh verified stars for the effective account and selected edition. Calendar attempts are throttled per account and edition for 15 minutes, including after a failed attempt. A throttled refresh can return the previous snapshot, and a failed refresh preserves its last successful sync time. The CLI will expose this through `aoc progress --sync`. If set, `AOC_TOOLKIT_CONTACT` adds the user's contact details to the sync client's User-Agent.
 
 ## README export
 
