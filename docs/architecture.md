@@ -53,6 +53,18 @@ commands supply a bounded stderr tail for the diagnostics view. Cancellable Carg
 on Unix or a Job Object on Windows. The terminal is restored before shutdown
 waits for the worker.
 
+## Rust managed registries
+
+Both frontends use the same Rust scaffold plan. When adding a solver, the
+adapter accepts managed registry files with missing registration metadata,
+formatting differences or an omitted final entry comma, provided the actual
+registrations match the supported template structure. Metadata must not
+reference absent registrations; custom code, inconsistent registrations and
+unsupported layouts are rejected. A successful scaffold normalizes the
+affected year file and repairs the main registry if needed, without
+overwriting existing solver files. No directory scan or arbitrary Rust code
+execution is used for recovery.
+
 ## Architectural constraints
 
 - Keep dependencies optional and gated by the features that need them.
