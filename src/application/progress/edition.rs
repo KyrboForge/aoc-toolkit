@@ -18,6 +18,12 @@ pub struct ProgressDay {
     pub part_two: Option<PartStatus>,
 }
 
+/// Returns the current edition year in the Advent of Code calendar.
+#[must_use]
+pub fn current_edition_year() -> usize {
+    CalendarDate::today().year
+}
+
 /// Builds local progress for the calendar days of an edition.
 ///
 /// Pass `None` when the runner registry is unavailable.

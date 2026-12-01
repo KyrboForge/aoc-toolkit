@@ -699,3 +699,41 @@ fn reads_cached_progress_without_an_http_request() {
     assert!(!cache.join("download.lock").exists());
     assert!(!account_dir.join("2025.attempt").exists());
 }
+
+#[test]
+fn selects_current_or_all_progress_editions_without_http() {
+    use aoc_toolkit::application::progress::current_edition_year;
+
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    let cache = root.join("cache");
+    prepare_cache(&cache);
+
+    let year = current_edition_year();
+    let current = aoc(root, &cache, &["progress"]);
+    assert_success(&current);
+    assert_stdout_contains(
+        &current,
+        &format!("{year}: No verified star snapshot available"),
+    );
+
+    let all = aoc(root, &cache, &["progress", "--all"]);
+    assert_success(&all);
+
+    let stdout = String::from_utf8_lossy(&all.stdout);
+    assert!(
+        stdout.starts_with(&format!("{year}: No verified star snapshot available")),
+        "{stdout}",
+    );
+    assert_stdout_contains(&all, "2015: No verified star snapshot available");
+
+    for args in [
+        &["progress", "--all", "--year", "2025"][..],
+        &["progress", "--all", "--sync"][..],
+    ] {
+        let rejected = aoc(root, &cache, args);
+        assert_failure(&rejected, "cannot be used with");
+    }
+
+    assert!(!cache.join("download.lock").exists());
+}
