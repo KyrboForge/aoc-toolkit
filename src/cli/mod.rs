@@ -95,6 +95,11 @@ fn execute(command: Commands) -> Result<ExitCode, CliError> {
                 ExitCode::FAILURE
             })
         }
+        Commands::Progress(args) => {
+            commands::progress::execute(&args)?;
+
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }
 

@@ -654,3 +654,34 @@ fn rejects_invalid_session_override() {
 
     assert!(!cache.join("download.lock").exists());
 }
+
+#[test]
+fn reads_cached_progress_without_an_http_request() {
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    let cache = root.join("cache");
+    prepare_cache(&cache);
+
+    let account_dir = cache.join("stars").join(TEST_ACCOUNT_ID.to_string());
+    fs::create_dir_all(&account_dir).unwrap();
+    fs::write(
+        account_dir.join("2025.json"),
+        br#"{
+            "schema_version": 1,
+            "year": 2025,
+            "synced_at_unix_seconds": 1000,
+            "stars_by_day": [2, 0, 1]
+        }"#,
+    )
+    .unwrap();
+
+    let output = aoc(root, &cache, &["progress", "--year", "2025"]);
+
+    assert_success(&output);
+    assert_stdout_contains(
+        &output,
+        "2025: Cached star snapshot (last synced at Unix timestamp 1000)",
+    );
+    assert!(!cache.join("download.lock").exists());
+    assert!(!account_dir.join("2025.attempt").exists());
+}

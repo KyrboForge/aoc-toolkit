@@ -89,6 +89,28 @@ pub fn sync_stars(year: usize) -> Result<StarSyncOutcome, StarSyncError> {
     })
 }
 
+/// Loads the saved snapshot for the effective account without network access.
+///
+/// A missing session or an unknown local account binding returns no snapshot.
+///
+/// # Errors
+///
+/// Returns an error if session resolution, the account binding, or the
+/// stored snapshot cannot be read.
+pub fn cached_stars(year: usize) -> Result<Option<StarSnapshot>, StarSyncError> {
+    let Some((session, _)) = resolve_session()? else {
+        return Ok(None);
+    };
+
+    let root = cache::root()?;
+    let Some(account_id) = SessionStore::known_account(&root, &session)? else {
+        return Ok(None);
+    };
+    let account_id = NonZeroU64::new(account_id).ok_or(ClientError::AccountIdentityUnavailable)?;
+
+    Ok(StarStore::at_cache_root(&root).load(account_id, year)?)
+}
+
 fn unix_timestamp() -> Result<u64, StarSyncError> {
     u64::try_from(Utc::now().timestamp()).map_err(|_| StarSyncError::InvalidClock)
 }
