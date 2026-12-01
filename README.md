@@ -161,6 +161,13 @@ The development CLI records local part outcomes after `aoc run`. Use `aoc progre
 
 Use `aoc progress --all --readme --dry-run` to preview the Markdown. See [progress tracking and README export](docs/progress.md) for the opt-in settings and managed section markers.
 
+## Terminal UI preview
+
+Run `aoc tui --demo` from a build with the `tui` feature to explore the puzzle
+picker with sample data. Use the arrow keys to select a year and day, `Enter` to
+focus its parts, `Esc` to go back, and `?` for keyboard help. Use `q` to quit.
+The demo works offline and does not run solvers.
+
 ## Cargo features
 
 | Feature | Purpose |

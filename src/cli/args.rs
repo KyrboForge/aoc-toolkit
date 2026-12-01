@@ -40,5 +40,9 @@ pub enum Commands {
 
     /// Open the interactive Advent of Code interface
     #[cfg(feature = "tui")]
-    Tui,
+    Tui {
+        /// Explore the puzzle picker with sample data
+        #[arg(long)]
+        demo: bool,
+    },
 }
