@@ -130,7 +130,7 @@ fn demo_navigation_never_enqueues_project_work() {
     }
     press(&mut picker, KeyCode::Right);
     assert_eq!(picker.puzzle(), Some((2026, 1)));
-    for key in ['r', 'R', 'n', 'u', 'o', 's', 'f'] {
+    for key in ['r', 'R', 'n', 'u', 'o', 's', 'f', 'F'] {
         assert!(press(&mut picker, KeyCode::Char(key)).is_none());
     }
     assert!(screen(&mut picker, 60, 20).contains("/  Demo"));
@@ -184,10 +184,45 @@ fn locked_days_and_modified_shortcuts_do_not_start_work() {
             .is_none()
     );
     picker.days.last_mut().unwrap().availability = DayAvailability::Locked;
-    for key in ['r', 'n', 'o', 'f'] {
+    for key in ['r', 'n', 'o', 'f', 'F'] {
         assert!(press(&mut picker, KeyCode::Char(key)).is_none());
     }
     assert!(screen(&mut picker, 100, 28).contains("Puzzle has not unlocked"));
+}
+
+#[test]
+fn force_refresh_targets_selected_unlocked_puzzle() {
+    let mut picker = loaded_picker();
+    assert!(matches!(
+        picker.handle_key(
+            KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT),
+            false
+        ),
+        Some(Request::Fetch {
+            puzzle: (2025, 12),
+            force: true,
+        })
+    ));
+    assert!(
+        picker
+            .handle_key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT), true)
+            .is_none()
+    );
+    press(&mut picker, KeyCode::Up);
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('F')),
+        Some(Request::Fetch {
+            puzzle: (2025, 11),
+            force: true,
+        })
+    ));
+    assert!(screen(&mut picker, 100, 28).contains("F Refresh input"));
+    let compact = screen(&mut picker, 48, 15);
+    assert!(compact.contains("F Refresh input"));
+    assert!(compact.contains("q Quit"));
+    let minimum = screen(&mut picker, 28, 10);
+    assert!(minimum.contains("? Help"));
+    assert!(minimum.contains("q Quit"));
 }
 
 #[test]
@@ -195,7 +230,10 @@ fn dashboard_reruns_the_original_part_after_browsing_elsewhere() {
     let mut picker = loaded_picker();
     assert!(matches!(
         press(&mut picker, KeyCode::Char('f')),
-        Some(Request::Fetch((2025, 12)))
+        Some(Request::Fetch {
+            puzzle: (2025, 12),
+            force: false,
+        })
     ));
     picker.started(Request::Run((2025, 12), Some(2)));
     press(&mut picker, KeyCode::Left);

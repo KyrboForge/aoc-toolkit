@@ -8,6 +8,7 @@ pub struct FetchOptions {
     pub year: Option<usize>,
     pub day: Option<usize>,
     pub all: bool,
+    pub force: bool,
 }
 
 #[derive(Debug)]
@@ -90,7 +91,12 @@ pub fn execute(options: &FetchOptions) -> Result<Vec<FetchReport>, FetchError> {
     let mut reports = Vec::with_capacity(days.len());
 
     for (year, day) in days {
-        let outcome = store.get_with_source(year, day).map(|(_, source)| source);
+        let outcome = if options.force {
+            store.refresh(year, day)
+        } else {
+            store.get_with_source(year, day)
+        }
+        .map(|(_, source)| source);
 
         let failed = outcome.is_err();
 

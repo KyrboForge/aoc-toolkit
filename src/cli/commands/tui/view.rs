@@ -32,7 +32,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
     }
 
     let keys = shortcuts(picker, task, area.width);
-    let footer_rows = wrapped(keys.as_str()).line_count(area.width);
+    let keys = if picker.show_help || picker.benchmark.open || picker.confirm_create {
+        wrapped(keys)
+    } else {
+        Paragraph::new(shortcut_lines(&keys, area.width))
+    };
+    let footer_rows = keys.line_count(area.width);
     let max_footer = area.height.saturating_sub(7).clamp(1, 5);
     let footer_height = u16::try_from(footer_rows)
         .unwrap_or(max_footer)
@@ -113,7 +118,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         picker.notice.as_str()
     };
     frame.render_widget(wrapped(status), notice);
-    frame.render_widget(wrapped(keys), footer);
+    frame.render_widget(keys, footer);
 }
 
 fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
@@ -132,7 +137,8 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
             "Enter  Details / run selected part\n",
             "r  Run both parts (day list) or selected part (details)\n",
             "b  Open benchmark workspace for selected puzzle\n",
-            "n  Create solver    o  Open puzzle    f  Fetch input\n",
+            "n  Create solver    o  Open puzzle\n",
+            "f  Fetch input    F  Force refresh input\n",
             "Tab  Dashboard / puzzles    t  Latest puzzle (dashboard)\n",
             "R  Rerun last solver    d  Result or diagnostics\n",
             "c  Copy answer    1 / 2  Copy a specific part\n",
@@ -175,15 +181,16 @@ fn shortcuts(picker: &Picker, task: Option<&Task>, width: u16) -> String {
 
     let narrow = width < 60;
     let navigation = navigation_hint(picker, narrow);
-    let mut actions = Vec::new();
+    let mut actions = vec!["? Help", "q Quit"];
+    actions.extend(
+        navigation
+            .split('·')
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+    );
     append_context_actions(picker, task, narrow, &mut actions);
-    actions.extend(["? Help", "q Quit"]);
     let sep = if narrow { " · " } else { "  ·  " };
-    if navigation.is_empty() {
-        actions.join(sep)
-    } else {
-        format!("{navigation}\n{}", actions.join(sep))
-    }
+    actions.join(sep)
 }
 
 fn navigation_hint(picker: &Picker, narrow: bool) -> &'static str {
@@ -230,7 +237,7 @@ fn append_context_actions(
             actions.push("n New");
         }
         if picker.openable() {
-            actions.extend(["f Fetch", "o Puzzle"]);
+            actions.extend(["f Fetch", "F Refresh input", "o Puzzle"]);
         }
         actions.push("u Reload");
         if picker.data.is_some() {
@@ -276,6 +283,26 @@ fn append_context_actions(
     {
         actions.push("d Result");
     }
+}
+
+fn shortcut_lines(keys: &str, width: u16) -> Vec<Line<'static>> {
+    let separator = "  ·  ";
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for label in keys.split('·').map(str::trim) {
+        let required = current.chars().count() + separator.chars().count() + label.chars().count();
+        if !current.is_empty() && required > usize::from(width) {
+            lines.push(Line::from(std::mem::take(&mut current)));
+        }
+        if !current.is_empty() {
+            current.push_str(separator);
+        }
+        current.push_str(label);
+    }
+    if !current.is_empty() {
+        lines.push(Line::from(current));
+    }
+    lines
 }
 
 fn account_label(picker: &Picker) -> &'static str {
