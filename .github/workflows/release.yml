@@ -14,24 +14,19 @@ concurrency:
 jobs:
   validate:
     name: Validate protected release tag
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.RELEASE_LINUX_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: KyrboForge/actions/setup-rust@ba26790146e26ad0336fabde564612f489a0757a # main
+      - uses: KyrboForge/actions/setup-rust@abdae9ce498bd77b13c19b090d332f5ceb8529ae # main
         with:
           cache: 'false'
-      - name: Check tag matches Cargo version
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_REF" == refs/tags/v* ]] || { echo "Run releases on a version tag"; exit 1; }
-          git merge-base --is-ancestor HEAD origin/main || { echo "Release tag must point to a commit on main"; exit 1; }
-          version="$(cargo +stable metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "aoc-toolkit") | .version')"
-          [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "Tag does not match Cargo.toml version"; exit 1; }
+      - uses: KyrboForge/actions/validate-rust-release@abdae9ce498bd77b13c19b090d332f5ceb8529ae # main
+        with:
+          package: aoc-toolkit
 
   ci:
     needs: validate
@@ -39,61 +34,36 @@ jobs:
     permissions:
       contents: read
 
+  release-matrix:
+    uses: KyrboForge/actions/.github/workflows/rust-release-matrix.yml@abdae9ce498bd77b13c19b090d332f5ceb8529ae # main
+
   build:
     name: Build / ${{ matrix.target }}
-    needs: ci
-    runs-on: ${{ matrix.os }}
+    needs: [ci, release-matrix]
+    runs-on: ${{ fromJSON(vars.RELEASE_RUNNERS || '{}')[matrix.target] || matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-          - os: macos-15
-            target: aarch64-apple-darwin
-          - os: windows-2025
-            target: x86_64-pc-windows-msvc
-          - os: windows-11-arm
-            target: aarch64-pc-windows-msvc
-    env:
-      TARGET: ${{ matrix.target }}
+      matrix: ${{ fromJSON(needs.release-matrix.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@ba26790146e26ad0336fabde564612f489a0757a # main
+      - uses: KyrboForge/actions/setup-rust@abdae9ce498bd77b13c19b090d332f5ceb8529ae # main
         with:
           cache: 'false'
-      - run: rustup target add --toolchain stable ${{ matrix.target }}
-      - run: cargo +stable build --locked --release --bin aoc --target ${{ matrix.target }}
-      - name: Smoke test and package
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $exe = if ($IsWindows) { 'aoc.exe' } else { 'aoc' }
-          $binary = Join-Path "target/$env:TARGET/release" $exe
-          & $binary --version
-          if ($LASTEXITCODE -ne 0) { throw 'Version smoke test failed' }
-          & $binary --help
-          if ($LASTEXITCODE -ne 0) { throw 'Help smoke test failed' }
-          New-Item -ItemType Directory -Force staging, dist | Out-Null
-          Copy-Item $binary, README.md, LICENSE -Destination staging
-          $name = "aoc-toolkit-$env:GITHUB_REF_NAME-$env:TARGET"
-          if ($IsWindows) {
-            $archive = "dist/$name.zip"
-            Compress-Archive -Path staging/* -DestinationPath $archive
-          } else {
-            $archive = "dist/$name.tar.gz"
-            tar -czf $archive -C staging .
-            if ($LASTEXITCODE -ne 0) { throw 'Archive creation failed' }
-          }
-          $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
-          "$hash  $(Split-Path -Leaf $archive)" | Set-Content -Encoding ascii "$archive.sha256"
+      - uses: KyrboForge/actions/build-rust-binary@abdae9ce498bd77b13c19b090d332f5ceb8529ae # main
+        with:
+          binary: aoc
+          target: ${{ matrix.target }}
+      - uses: KyrboForge/actions/package-rust-binary@abdae9ce498bd77b13c19b090d332f5ceb8529ae # main
+        with:
+          binary: aoc
+          target: ${{ matrix.target }}
+          asset: aoc-toolkit-${{ github.ref_name }}-${{ matrix.target }}
+          extra-files: |
+            README.md
+            LICENSE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}
@@ -103,7 +73,7 @@ jobs:
   publish-release:
     name: Publish to crates.io and GitHub
     needs: build
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.RELEASE_LINUX_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 30
     environment: release
     permissions:
@@ -113,68 +83,37 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@ba26790146e26ad0336fabde564612f489a0757a # main
+      - uses: KyrboForge/actions/setup-rust@abdae9ce498bd77b13c19b090d332f5ceb8529ae # main
         with:
           cache: 'false'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ${{ runner.temp }}/release-dist
           merge-multiple: true
-      - name: Verify checksums
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/release-dist"
-          shopt -s nullglob
-          checksums=(*.sha256)
-          archives=(*.tar.gz *.zip)
-          [[ ${#checksums[@]} -eq 6 && ${#archives[@]} -eq 6 ]] || { echo 'Expected six archives and six checksums'; exit 1; }
-          for checksum in "${checksums[@]}"; do sha256sum --check "$checksum"; done
-      - name: Create draft and attach assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Fail closed if a release already exists; never overwrite published assets.
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "Release already exists; inspect it before retrying."
-            exit 1
-          fi
-          flags=()
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/release-dist/* --verify-tag --draft --generate-notes --title "$GITHUB_REF_NAME" "${flags[@]}"
-          gh release view "$GITHUB_REF_NAME" --json isDraft,assets --jq 'if .isDraft and (.assets | length == 12) and all(.assets[]; .state == "uploaded") then true else false end' | grep -Fx true
-      - name: Authenticate to crates.io (Trusted Publishing)
-        id: crates-auth
-        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-      - name: Publish crate
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates-auth.outputs.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ -n "$CARGO_REGISTRY_TOKEN" ]] || { echo "Missing crates.io authentication"; exit 1; }
-          cargo +stable publish --locked
-      - name: Publish verified GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          gh release edit "$GITHUB_REF_NAME" --draft=false
+      - uses: KyrboForge/actions/verify-release-assets@abdae9ce498bd77b13c19b090d332f5ceb8529ae # main
+        with:
+          directory: ${{ runner.temp }}/release-dist
+          count: '6'
+      - uses: KyrboForge/actions/github-release@abdae9ce498bd77b13c19b090d332f5ceb8529ae # main
+        with:
+          mode: draft
+          directory: ${{ runner.temp }}/release-dist
+          token: ${{ github.token }}
+      - uses: KyrboForge/actions/publish-rust-crate@abdae9ce498bd77b13c19b090d332f5ceb8529ae # main
+      - uses: KyrboForge/actions/github-release@abdae9ce498bd77b13c19b090d332f5ceb8529ae # main
+        with:
+          mode: publish
+          directory: ${{ runner.temp }}/release-dist
+          token: ${{ github.token }}
 
   update-homebrew-tap:
     name: Open Homebrew formula update PR
     needs: publish-release
-    if: ${{ !contains(github.ref_name, '-') && !contains(github.ref_name, '+') }}
     permissions:
       contents: read
-    uses: KyrboForge/actions/.github/workflows/update-homebrew-tap.yml@ba26790146e26ad0336fabde564612f489a0757a # main
+    uses: KyrboForge/actions/.github/workflows/update-homebrew-tap.yml@abdae9ce498bd77b13c19b090d332f5ceb8529ae # main
     with:
-      package: aoc-toolkit
-      tag: ${{ github.ref_name }}
+      binary: aoc
+      allow-prerelease: true
     secrets:
       release-app-private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
