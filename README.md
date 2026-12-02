@@ -13,7 +13,7 @@ AoC Toolkit is an independent community project, not affiliated with or endorsed
 
 Advent of Code is maintained by an individual creator. Our goal is to make solving puzzles more enjoyable, not to place unnecessary load on its infrastructure. We aim to follow the [official Advent of Code guidance](https://adventofcode.com/about) and the community's [automation guidelines](https://www.reddit.com/r/adventofcode/wiki/faqs/automation/).
 
-The project is designed around local execution, account-isolated input caching, explicit progress synchronization and no background network polling. Keep personal inputs, session credentials, puzzle descriptions and downloaded examples out of public repositories, logs, demos and AI prompts. Use original synthetic examples for public tests and documentation.
+The project is designed around local execution, account-isolated input caching, explicit progress synchronization and no background network polling. Keep personal inputs, session credentials and full puzzle descriptions out of public repositories, logs, demos and AI prompts. Short public examples manually included in solution unit tests are not blocked by our privacy policy; this does not grant permission to redistribute puzzle content. AoC Toolkit itself uses original synthetic fixtures in tests, demos and documentation.
 
 Before the stable 0.1.0 release, we are tracking a [responsible automation audit](https://github.com/KyrboForge/aoc-toolkit/issues/63) and [privacy safeguards](https://github.com/KyrboForge/aoc-toolkit/issues/64) as release blockers. These issues document planned protections, not a claim that every safeguard is already implemented. If you notice excessive requests or a privacy issue, please report it without including private data.
 
