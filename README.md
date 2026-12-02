@@ -271,3 +271,24 @@ This is an independent community project, not affiliated with Advent of Code.
 ## License
 
 [MIT](LICENSE).
+
+### Test puzzle examples
+
+```bash
+aoc test
+aoc test --year 2026 --day 1
+aoc test --year 2026 --day 1 --part 2
+aoc test --year 2026 --all
+aoc test --all
+```
+
+The test command uses the registered solver selection (like `aoc run`) but
+does not authenticate with Advent of Code or fetch puzzle inputs. Cargo may
+resolve Rust dependencies in the usual way. Tests run in Cargo's test profile.
+For a single part, name tests inside the solver's `tests` module
+`test_part1_*` or `test_part2_*`. Day-wide selection also runs other tests
+in that day's module. New solvers include ignored examples: paste the public
+example and expected answer, then remove the corresponding `#[ignore]`.
+No tests and ignored-only selections are not successful test runs.
+In the puzzle picker, press `t` to test the selected day or part, `T` to
+reopen its latest report, `R` in the report to repeat it, or `x` to cancel.

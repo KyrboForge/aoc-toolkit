@@ -8,6 +8,7 @@ use crate::application::{
         DayAvailability, ProgressDay, SolverRegistration, current_edition_year, edition_progress,
     },
     run::RunExecution,
+    testing::TestReport,
 };
 
 use super::work::{Account, ProjectData, Request, Update};
@@ -31,6 +32,7 @@ enum Screen {
 #[derive(Clone, Copy)]
 pub(super) enum ResultView {
     Run(Puzzle),
+    Test(Puzzle, Option<u8>),
     Registry,
 }
 
@@ -51,6 +53,7 @@ pub(super) struct Picker {
     pub notice: String,
     pub data: Option<ProjectData>,
     pub recent: BTreeMap<Puzzle, RunExecution>,
+    pub tests: BTreeMap<(Puzzle, Option<u8>), TestReport>,
 }
 
 impl Picker {
@@ -81,6 +84,7 @@ impl Picker {
             notice: String::new(),
             data: None,
             recent: BTreeMap::new(),
+            tests: BTreeMap::new(),
         };
         if demo {
             picker.refresh_days(None);
@@ -252,7 +256,13 @@ impl Picker {
             KeyCode::Down => self.result_scroll = self.result_scroll.saturating_add(1),
             KeyCode::PageUp => self.result_scroll = self.result_scroll.saturating_sub(8),
             KeyCode::PageDown => self.result_scroll = self.result_scroll.saturating_add(8),
-            KeyCode::Char('R') if !busy => return self.rerun(),
+            KeyCode::Char('R') if !busy => {
+                if let Some(ResultView::Test(puzzle, part)) = self.result_view {
+                    self.result_view = None;
+                    return Some(Request::Test(puzzle, part));
+                }
+                return self.rerun();
+            }
             _ => {}
         }
         None
@@ -326,6 +336,19 @@ impl Picker {
             KeyCode::Char('u') if !self.demo => Some(Request::Load),
             KeyCode::Char('f') if self.openable() => self.puzzle().map(Request::Fetch),
             KeyCode::Char('R') => self.rerun(),
+            KeyCode::Char('T') => {
+                if let Some(puzzle) = self.puzzle() {
+                    let part = if self.panel == Panel::Parts {
+                        Some(if self.part.selected() == Some(1) { 2 } else { 1 })
+                    } else {
+                        None
+                    };
+                    if self.tests.contains_key(&(puzzle, part)) {
+                        self.show_result(ResultView::Test(puzzle, part));
+                    }
+                }
+                None
+            }
             KeyCode::Char('d') => {
                 self.open_result(self.puzzle());
                 None
@@ -336,7 +359,7 @@ impl Picker {
                 self.confirm_create = true;
                 None
             }
-            KeyCode::Char('r') | KeyCode::Enter if self.runnable() => {
+            KeyCode::Char('r' | 't') | KeyCode::Enter if self.runnable() => {
                 let part = match self.panel {
                     Panel::Days => None,
                     Panel::Parts => Some(if self.part.selected() == Some(1) {
@@ -345,7 +368,13 @@ impl Picker {
                         1
                     }),
                 };
-                self.puzzle().map(|puzzle| Request::Run(puzzle, part))
+                self.puzzle().map(|puzzle| {
+                    if code == KeyCode::Char('t') {
+                        Request::Test(puzzle, part)
+                    } else {
+                        Request::Run(puzzle, part)
+                    }
+                })
             }
             _ => None,
         }
@@ -488,6 +517,12 @@ impl Picker {
                     data.account = account;
                 }
                 warning.unwrap_or_else(|| format!("{outcome} {} / Day {:02}", puzzle.0, puzzle.1))
+            }
+            Ok(Update::Tested { puzzle, part, report }) => {
+                let notice = report.summary();
+                self.tests.insert((puzzle, part), report);
+                self.show_result(ResultView::Test(puzzle, part));
+                notice
             }
             Ok(Update::Synced(account, notice)) => {
                 if let Some(data) = &mut self.data {

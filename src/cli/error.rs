@@ -37,6 +37,9 @@ pub enum CliError {
     CancelHandler(#[source] ctrlc::Error),
 
     #[error(transparent)]
+    Test(#[from] crate::application::testing::TestError),
+
+    #[error(transparent)]
     Benchmark(#[from] BenchmarkError),
 
     #[error(transparent)]

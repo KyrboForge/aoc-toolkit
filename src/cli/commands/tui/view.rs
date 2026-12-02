@@ -64,6 +64,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
                 "←/→  Change year    ↑/↓  Select day or part\n",
                 "Enter  Details / run selected part\n",
                 "r  Run both parts on the day list, or the selected part in details\n",
+                "t  Test selected day / part    T  Last test result\n",
                 "n  Create solver    o  Open puzzle    f  Fetch input\n",
                 "Tab  Dashboard / puzzles    t  Latest puzzle (dashboard)\n",
                 "R  Rerun last selection    d  Result or diagnostics\n",
@@ -146,6 +147,8 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
         }
     } else if !picker.demo && picker.result_view.is_none() && !picker.is_dashboard() {
         if picker.runnable() {
+            actions.push("t Test");
+            actions.push("T Test result");
             actions.push(if picker.panel == Panel::Days {
                 "r Run both"
             } else {
@@ -169,7 +172,10 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
             actions.push("s Sync stars");
         }
     }
-    if task.is_none() && picker.last_run.is_some() {
+    if task.is_none()
+        && (picker.last_run.is_some()
+            || matches!(picker.result_view, Some(super::picker::ResultView::Test(..))))
+    {
         actions.push("R Rerun");
     }
     if task.is_none()
