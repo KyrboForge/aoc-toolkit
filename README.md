@@ -316,10 +316,14 @@ aoc test --all
 The test command uses the registered solver selection (like `aoc run`) but
 does not authenticate with Advent of Code or fetch puzzle inputs. Cargo may
 resolve Rust dependencies in the usual way. Tests run in Cargo's test profile.
-For a single part, name tests inside the solver's `tests` module
-`test_part1_*` or `test_part2_*`. Day-wide selection also runs other tests
-in that day's module. New solvers include ignored examples: paste the public
+Part-specific selection recognizes existing `task_1` / `task_2` and
+`test_part1_*` / `test_part2_*` names, along with `task1`, `part1`,
+and their underscore variants. Day-wide selection runs all tests in
+that day's module. New solvers include ignored examples: paste the public
 example and expected answer, then remove the corresponding `#[ignore]`.
 No tests and ignored-only selections are not successful test runs.
+The generator is embedded in the installed CLI; update or reinstall that
+binary before creating new days. Already created solver files are never
+overwritten; add example tests manually to those files.
 In the puzzle picker, press `t` to test the selected day or part, `T` to
 reopen its latest report, `R` in the report to repeat it, or `x` to cancel.
