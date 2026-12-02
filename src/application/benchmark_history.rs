@@ -16,9 +16,10 @@ use crate::benchmark::FailureStage;
 use crate::benchmark::history::{
     BenchmarkRecord, ComparePolicy, Comparison, EnvironmentMetadata, FailureRecord,
     HISTORY_SCHEMA_VERSION, HistoryFilter, HistoryListing, HistoryQueryError, HistoryStoreError,
-    LocalHistoryStore, METHODOLOGY_VERSION, Metadata, MetadataUnavailableReason, PartRecord,
-    PhaseRecord, ProjectScope, RecordError, RecordStatus, RecordSummary, RunId, SelectionMetadata,
-    VcsMetadata, compare, compare_scoped, filter_records, select_baseline,
+    LocalHistoryStore, METHODOLOGY_VERSION, Metadata, MetadataUnavailableReason,
+    PartBaselineOutcome, PartBaselineResult, PartRecord, PhaseRecord, ProjectScope, RecordError,
+    RecordStatus, RecordSummary, RunId, SelectionMetadata, VcsMetadata, compare_scoped,
+    filter_records, select_baselines,
 };
 use crate::project::{Language, Project};
 
@@ -41,7 +42,9 @@ pub enum RecordMode {
 pub struct RecordedBenchmark {
     pub execution: BenchmarkExecution,
     pub recording: RecordingOutcome,
-    pub comparison: Option<Comparison>,
+    /// Per-part automatic baselines for the saved run; `None` when nothing was
+    /// recorded or the history could not be listed.
+    pub comparison: Option<Vec<PartBaselineResult>>,
 }
 
 impl RecordedBenchmark {
@@ -393,9 +396,8 @@ pub fn record_execution_with_context(
         }
     };
 
-    let comparison = store.list().ok().and_then(|listing| {
-        let baseline = select_baseline(listing.iter_records(), &record, &HistoryFilter::default())?;
-        Some(compare(baseline, &record, ComparePolicy::default()))
+    let comparison = store.list().ok().map(|listing| {
+        select_baselines(listing.iter_records(), &record, &HistoryFilter::default())
     });
 
     RecordedBenchmark {
@@ -435,53 +437,57 @@ pub fn list_history(
     Ok(listing)
 }
 
-/// Compares two locally stored benchmark runs without network or session access.
+/// Result of [`compare_runs`].
+#[derive(Debug)]
+pub enum RunComparison {
+    /// Both runs were named (or the target was resolved against a named baseline).
+    Explicit {
+        comparison: Comparison,
+        baseline: Box<BenchmarkRecord>,
+        target: Box<BenchmarkRecord>,
+    },
+    /// No baseline was named: each part of `target` has its own baseline.
+    Automatic {
+        target: Box<BenchmarkRecord>,
+        parts: Vec<PartBaselineResult>,
+    },
+}
+
+/// Compares locally stored benchmark runs without network or session access.
 ///
-/// Resolves omitted `target` to the newest matching run and omitted `baseline`
-/// to the most recent earlier comparable run with a measured matching part.
+/// Resolves an omitted `target` to the newest matching run. With an explicit
+/// `baseline` the two runs are compared as a pair. Without one, every
+/// successful part of the target gets its own baseline from the most recent
+/// earlier comparable run that measured that part successfully.
 ///
 /// # Errors
 ///
 /// Returns [`BenchmarkHistoryError`] if the filter is invalid, store access or
-/// explicit run lookup fails, or no matching run/baseline is found.
+/// explicit run lookup fails, no matching run exists, or no part of the target
+/// has any baseline.
 pub fn compare_runs(
     project: &Project,
     baseline: Option<&RunId>,
     target: Option<&RunId>,
     filter: &HistoryFilter,
     policy: ComparePolicy,
-) -> Result<Comparison, BenchmarkHistoryError> {
+) -> Result<RunComparison, BenchmarkHistoryError> {
     filter.validate()?;
     let language = filter
         .language
         .as_deref()
         .unwrap_or_else(|| language_id(project.config.project.language));
     let store = LocalHistoryStore::new(&project.root, language)?;
+    let selection_filter = HistoryFilter {
+        limit: None,
+        ..filter.clone()
+    };
 
     let (baseline_record, target_record) = match (baseline, target) {
         (Some(baseline_id), Some(target_id)) => (store.load(baseline_id)?, store.load(target_id)?),
-        (None, Some(target_id)) => {
-            let target_record = store.load(target_id)?;
-            let listing = store.list()?;
-            let selection_filter = HistoryFilter {
-                limit: None,
-                ..filter.clone()
-            };
-            let baseline_record =
-                select_baseline(listing.iter_records(), &target_record, &selection_filter)
-                    .cloned()
-                    .ok_or(BenchmarkHistoryError::NoBaselineFound {
-                        target_run_id: target_record.run_id.clone(),
-                    })?;
-            (baseline_record, target_record)
-        }
         (Some(baseline_id), None) => {
             let baseline_record = store.load(baseline_id)?;
             let listing = store.list()?;
-            let selection_filter = HistoryFilter {
-                limit: None,
-                ..filter.clone()
-            };
             let target_record = filter_records(listing.iter_records(), &selection_filter)
                 .into_iter()
                 .find(|candidate| candidate.run_id != *baseline_id)
@@ -489,35 +495,45 @@ pub fn compare_runs(
                 .ok_or(BenchmarkHistoryError::NoRunsFound)?;
             (baseline_record, target_record)
         }
-        (None, None) => {
+        (None, target_id) => {
             let listing = store.list()?;
-            let selection_filter = HistoryFilter {
-                limit: None,
-                ..filter.clone()
-            };
-            let target_record = filter_records(listing.iter_records(), &selection_filter)
-                .into_iter()
-                .next()
-                .cloned()
-                .ok_or(BenchmarkHistoryError::NoRunsFound)?;
-            let baseline_record =
-                select_baseline(listing.iter_records(), &target_record, &selection_filter)
+            let target_record = match target_id {
+                Some(id) => store.load(id)?,
+                None => filter_records(listing.iter_records(), &selection_filter)
+                    .into_iter()
+                    .next()
                     .cloned()
-                    .ok_or(BenchmarkHistoryError::NoBaselineFound {
-                        target_run_id: target_record.run_id.clone(),
-                    })?;
-            (baseline_record, target_record)
+                    .ok_or(BenchmarkHistoryError::NoRunsFound)?,
+            };
+            let parts = select_baselines(listing.iter_records(), &target_record, &selection_filter);
+            if !parts
+                .iter()
+                .any(|part| matches!(part.outcome, PartBaselineOutcome::Baseline(_)))
+            {
+                return Err(BenchmarkHistoryError::NoBaselineFound {
+                    target_run_id: target_record.run_id,
+                });
+            }
+            return Ok(RunComparison::Automatic {
+                target: Box::new(target_record),
+                parts,
+            });
         }
     };
 
-    Ok(compare_scoped(
+    let comparison = compare_scoped(
         &baseline_record,
         &target_record,
         filter.year,
         filter.day,
         filter.part,
         policy,
-    ))
+    );
+    Ok(RunComparison::Explicit {
+        comparison,
+        baseline: Box::new(baseline_record),
+        target: Box::new(target_record),
+    })
 }
 
 const fn language_id(language: Language) -> &'static str {
@@ -662,6 +678,7 @@ mod tests {
     use super::*;
     use crate::application::benchmark::{BenchmarkDayResult, BenchmarkPartResult};
     use crate::application::run::RunOptions;
+    use crate::benchmark::history::NoBaselineReason;
     use crate::benchmark::history::{
         Comparability, PhaseComparison, PhaseExclusionReason, RecordStatus,
     };
@@ -726,6 +743,13 @@ profile = "release"
         {
             use std::os::windows::process::ExitStatusExt;
             ExitStatus::from_raw(u32::from(code))
+        }
+    }
+
+    fn part_one() -> RunOptions {
+        RunOptions {
+            part: Some(1),
+            ..RunOptions::default()
         }
     }
 
@@ -827,13 +851,20 @@ profile = "release"
         }
     }
 
+    fn explicit(result: RunComparison) -> Comparison {
+        match result {
+            RunComparison::Explicit { comparison, .. } => comparison,
+            RunComparison::Automatic { .. } => panic!("expected explicit comparison"),
+        }
+    }
+
     #[test]
     fn records_success_and_compares_against_previous_baseline_without_touching_progress() {
         let root = tempdir().unwrap();
         let readme_path = root.path().join("README.md");
         fs::write(&readme_path, "# Synthetic Project\n").unwrap();
         let project = test_project(root.path());
-        let request = BenchmarkRequest::new(RunOptions::default(), 3, 1).unwrap();
+        let request = BenchmarkRequest::new(part_one(), 3, 1).unwrap();
 
         let first = record_execution_with_context(
             &project,
@@ -847,7 +878,13 @@ profile = "release"
             RecordMode::Record,
         );
         assert_eq!(first.suggested_exit_code(), 0);
-        assert!(first.comparison.is_none());
+        assert!(matches!(
+            first.comparison.as_deref(),
+            Some([PartBaselineResult {
+                outcome: PartBaselineOutcome::NoBaseline(NoBaselineReason::NoEarlierResult),
+                ..
+            }])
+        ));
         assert!(matches!(first.recording, RecordingOutcome::Saved { .. }));
 
         let second = record_execution_with_context(
@@ -862,8 +899,15 @@ profile = "release"
             RecordMode::Record,
         );
         assert_eq!(second.suggested_exit_code(), 0);
-        let cmp = second.comparison.as_ref().unwrap();
-        assert_eq!(cmp.baseline_run_id.as_str(), "20261202T000001000Z-00000001");
+        let auto = second.comparison.as_ref().unwrap();
+        let PartBaselineOutcome::Baseline(found) = &auto[0].outcome else {
+            panic!("expected a baseline");
+        };
+        let cmp = &found.comparison;
+        assert_eq!(
+            found.baseline_run_id.as_str(),
+            "20261202T000001000Z-00000001"
+        );
         assert!(matches!(
             cmp.parts[0].execute,
             PhaseComparison::Measured { delta_ns: -300, .. }
@@ -880,25 +924,29 @@ profile = "release"
         let listing = list_history(&project, &HistoryFilter::default()).unwrap();
         assert_eq!(listing.records.len(), 2);
 
-        let explicit_cmp = compare_runs(
-            &project,
-            Some(&RunId::parse("20261202T000001000Z-00000001").unwrap()),
-            Some(&RunId::parse("20261202T000002000Z-00000002").unwrap()),
-            &HistoryFilter::default(),
-            ComparePolicy::default(),
-        )
-        .unwrap();
-        assert_eq!(explicit_cmp, *cmp);
+        let explicit_cmp = explicit(
+            compare_runs(
+                &project,
+                Some(&RunId::parse("20261202T000001000Z-00000001").unwrap()),
+                Some(&RunId::parse("20261202T000002000Z-00000002").unwrap()),
+                &HistoryFilter::default(),
+                ComparePolicy::default(),
+            )
+            .unwrap(),
+        );
+        assert_eq!(&explicit_cmp, cmp);
 
-        let latest_cmp = compare_runs(
+        let RunComparison::Automatic { parts, .. } = compare_runs(
             &project,
             None,
             None,
             &HistoryFilter::default(),
             ComparePolicy::default(),
         )
-        .unwrap();
-        assert_eq!(latest_cmp, *cmp);
+        .unwrap() else {
+            panic!("expected automatic comparison");
+        };
+        assert_eq!(&parts, auto);
     }
 
     #[test]
@@ -932,7 +980,7 @@ profile = "release"
 
         let failed = record_execution_with_context(
             &project,
-            &request,
+            &BenchmarkRequest::new(part_one(), 3, 1).unwrap(),
             typed_failure_execution(),
             &context(
                 root.path(),
@@ -957,7 +1005,7 @@ profile = "release"
     fn skip_mode_and_pre_cancelled_never_persist_anything() {
         let root = tempdir().unwrap();
         let project = test_project(root.path());
-        let request = BenchmarkRequest::new(RunOptions::default(), 3, 1).unwrap();
+        let request = BenchmarkRequest::new(part_one(), 3, 1).unwrap();
 
         let mut phases = Vec::new();
         let skipped = record_execution(
@@ -1024,7 +1072,7 @@ profile = "release"
     fn cancel_after_metadata_collection_writes_nothing() {
         let root = tempdir().unwrap();
         let project = test_project(root.path());
-        let request = BenchmarkRequest::new(RunOptions::default(), 3, 1).unwrap();
+        let request = BenchmarkRequest::new(part_one(), 3, 1).unwrap();
         let cancelled = AtomicBool::new(false);
         let err = record_execution(
             &project,
@@ -1052,7 +1100,7 @@ profile = "release"
     fn storage_failure_keeps_execution_intact_and_suggests_exit_3() {
         let root = tempdir().unwrap();
         let project = test_project(root.path());
-        let request = BenchmarkRequest::new(RunOptions::default(), 3, 1).unwrap();
+        let request = BenchmarkRequest::new(part_one(), 3, 1).unwrap();
 
         // Block `.aoc-toolkit` with a regular file so storage fails safely.
         fs::write(root.path().join(".aoc-toolkit"), b"blocking file").unwrap();
@@ -1110,7 +1158,7 @@ profile = "release"
     fn compare_runs_handles_missing_baseline_and_incomparable_explicit_baseline() {
         let root = tempdir().unwrap();
         let project = test_project(root.path());
-        let request = BenchmarkRequest::new(RunOptions::default(), 3, 1).unwrap();
+        let request = BenchmarkRequest::new(part_one(), 3, 1).unwrap();
 
         let id1 = RunId::parse("20261202T000001000Z-00000001").unwrap();
         let mut ctx1 = context(root.path(), id1.as_str(), "2026-12-02T00:00:01.000Z");
@@ -1148,16 +1196,18 @@ profile = "release"
         ));
 
         // Explicit cross-profile compare with allow_incomparable=true sets caveat and omits verdict.
-        let cross = compare_runs(
-            &project,
-            Some(&id1),
-            Some(&id2),
-            &HistoryFilter::default(),
-            ComparePolicy {
-                allow_incomparable: true,
-            },
-        )
-        .unwrap();
+        let cross = explicit(
+            compare_runs(
+                &project,
+                Some(&id1),
+                Some(&id2),
+                &HistoryFilter::default(),
+                ComparePolicy {
+                    allow_incomparable: true,
+                },
+            )
+            .unwrap(),
+        );
         assert!(!cross.comparability.is_comparable());
         assert!(cross.cross_environment_caveat);
         assert!(matches!(
@@ -1175,14 +1225,16 @@ profile = "release"
             RecordMode::Record,
         );
         assert!(matches!(saved3.recording, RecordingOutcome::Saved { .. }));
-        let failed_cmp = compare_runs(
-            &project,
-            Some(&id2),
-            Some(&id3),
-            &HistoryFilter::default(),
-            ComparePolicy::default(),
-        )
-        .unwrap();
+        let failed_cmp = explicit(
+            compare_runs(
+                &project,
+                Some(&id2),
+                Some(&id3),
+                &HistoryFilter::default(),
+                ComparePolicy::default(),
+            )
+            .unwrap(),
+        );
         assert!(matches!(
             failed_cmp.comparability,
             Comparability::WithCaveats(_)
@@ -1231,7 +1283,7 @@ profile = "release"
         }
 
         let project = test_project(root.path());
-        let request = BenchmarkRequest::new(RunOptions::default(), 3, 1).unwrap();
+        let request = BenchmarkRequest::new(part_one(), 3, 1).unwrap();
         let mut phases = Vec::new();
         let clean = record_execution(
             &project,

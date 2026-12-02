@@ -62,9 +62,10 @@ impl fmt::Display for Percent {
     }
 }
 
-/// Heuristic directional classification of a measured timing delta.
+/// Descriptive directional classification of a measured timing delta
+/// ("faster/slower in this measurement").
 ///
-/// Never indicates statistical significance.
+/// Never indicates statistical significance or that a code change caused it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Change {
     Faster,
@@ -127,7 +128,23 @@ pub enum Caveat {
     DifferentIterations,
     DifferentWarmup,
     UnknownInputIdentity,
-    DifferentInputIdentity,
+    HardwareNotIdentified,
+}
+
+impl Caveat {
+    /// Returns `true` when this caveat means the measurement conditions are
+    /// unknown or different enough that no directional verdict may be issued.
+    #[must_use]
+    pub const fn withholds_verdict(self) -> bool {
+        matches!(
+            self,
+            Self::MissingMetadata(MetadataField::Runtime | MetadataField::Hardware)
+                | Self::DifferentHardware
+                | Self::DifferentRuntimeVersion
+                | Self::UnknownInputIdentity
+                | Self::HardwareNotIdentified
+        )
+    }
 }
 
 impl fmt::Display for Caveat {
@@ -140,8 +157,8 @@ impl fmt::Display for Caveat {
             Self::DifferentRuntimeVersion => f.write_str("different runtime version"),
             Self::DifferentIterations => f.write_str("different iteration count"),
             Self::DifferentWarmup => f.write_str("different warmup count"),
-            Self::UnknownInputIdentity => f.write_str("input identity not verified"),
-            Self::DifferentInputIdentity => f.write_str("different input identity"),
+            Self::UnknownInputIdentity => f.write_str("input identity unknown"),
+            Self::HardwareNotIdentified => f.write_str("hardware not identified"),
         }
     }
 }
@@ -155,6 +172,7 @@ pub enum Reason {
     DifferentOs,
     DifferentArch,
     DifferentMethodology,
+    DifferentInputIdentity,
     NoMatchingParts,
 }
 
@@ -167,6 +185,7 @@ impl fmt::Display for Reason {
             Self::DifferentOs => f.write_str("different operating system"),
             Self::DifferentArch => f.write_str("different CPU architecture"),
             Self::DifferentMethodology => f.write_str("different measurement methodology"),
+            Self::DifferentInputIdentity => f.write_str("different input identity"),
             Self::NoMatchingParts => f.write_str("no matching puzzle parts"),
         }
     }
@@ -185,6 +204,20 @@ impl Comparability {
     #[must_use]
     pub const fn is_comparable(&self) -> bool {
         !matches!(self, Self::NotValid(_))
+    }
+
+    /// Returns `true` when directional verdicts may be shown.
+    ///
+    /// Verdicts require known and equal input identity, runtime and hardware
+    /// identity plus equal OS, architecture and profile; any caveat from
+    /// [`Caveat::withholds_verdict`] or any incomparability withholds them.
+    #[must_use]
+    pub fn verdicts_allowed(&self) -> bool {
+        match self {
+            Self::Comparable => true,
+            Self::WithCaveats(caveats) => !caveats.iter().any(|caveat| caveat.withholds_verdict()),
+            Self::NotValid(_) => false,
+        }
     }
 
     /// Returns any caveats attached to the comparison.
@@ -389,14 +422,15 @@ fn compare_with_part_predicate(
     } else {
         Comparability::WithCaveats(caveats)
     };
+    let verdicts = comparability.verdicts_allowed();
     let parts = matched
         .into_iter()
         .map(|(key, b_part, t_part)| PartComparison {
             year: key.year,
             day: key.day,
             part: key.part,
-            parse: compare_phase(&b_part.parse, &t_part.parse, true),
-            execute: compare_phase(&b_part.execute, &t_part.execute, true),
+            parse: compare_phase(&b_part.parse, &t_part.parse, verdicts),
+            execute: compare_phase(&b_part.execute, &t_part.execute, verdicts),
         })
         .collect();
 
@@ -411,7 +445,7 @@ fn compare_with_part_predicate(
     }
 }
 
-fn collect_reasons(
+pub(super) fn collect_reasons(
     baseline: &BenchmarkRecord,
     target: &BenchmarkRecord,
     no_matching_parts: bool,
@@ -434,6 +468,12 @@ fn collect_reasons(
     }
     if baseline.methodology_version != target.methodology_version {
         reasons.push(Reason::DifferentMethodology);
+    }
+    if let (Metadata::Available(a), Metadata::Available(b)) =
+        (&baseline.input_identity, &target.input_identity)
+        && a != b
+    {
+        reasons.push(Reason::DifferentInputIdentity);
     }
     if no_matching_parts {
         reasons.push(Reason::NoMatchingParts);
@@ -468,6 +508,8 @@ fn collect_caveats(baseline: &BenchmarkRecord, target: &BenchmarkRecord) -> Vec<
         (Metadata::Available(a), Metadata::Available(b)) => {
             if a != b {
                 caveats.push(Caveat::DifferentHardware);
+            } else if !hardware_is_identified(a) {
+                caveats.push(Caveat::HardwareNotIdentified);
             }
         }
         _ => caveats.push(Caveat::MissingMetadata(MetadataField::Hardware)),
@@ -480,16 +522,23 @@ fn collect_caveats(baseline: &BenchmarkRecord, target: &BenchmarkRecord) -> Vec<
         caveats.push(Caveat::DifferentWarmup);
     }
 
-    match (&baseline.input_identity, &target.input_identity) {
-        (Metadata::Available(a), Metadata::Available(b)) => {
-            if a != b {
-                caveats.push(Caveat::DifferentInputIdentity);
-            }
-        }
-        _ => caveats.push(Caveat::UnknownInputIdentity),
+    // Known-different identities are a `Reason`; only unknown ones are caveats.
+    if !matches!(
+        (&baseline.input_identity, &target.input_identity),
+        (Metadata::Available(_), Metadata::Available(_))
+    ) {
+        caveats.push(Caveat::UnknownInputIdentity);
     }
 
     caveats
+}
+
+/// Returns `true` when `hardware` is more than a bare logical CPU count
+/// (for example `"8 logical cpus"`), which cannot identify a machine.
+fn hardware_is_identified(hardware: &str) -> bool {
+    hardware
+        .strip_suffix(" logical cpus")
+        .is_none_or(|count| count.is_empty() || !count.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn compare_phase(
@@ -577,12 +626,14 @@ mod tests {
     fn fully_comparable_pair(b_median: u64, t_median: u64) -> (BenchmarkRecord, BenchmarkRecord) {
         let mut baseline = valid_record("20261202T003710123Z-00000001", "2026-12-02T00:37:10Z");
         baseline.input_identity = Metadata::Available("synthetic-input-a".to_owned());
+        baseline.environment.hardware = Metadata::Available("synthetic-cpu-model".to_owned());
         baseline.parts[0].parse = PhaseRecord::Measured(stats(100, 100, 100, 100, 100));
         baseline.parts[0].execute =
             PhaseRecord::Measured(stats(b_median, b_median, b_median, b_median, 100));
 
         let mut target = valid_record("20261202T003810123Z-00000002", "2026-12-02T00:38:10Z");
         target.input_identity = Metadata::Available("synthetic-input-a".to_owned());
+        target.environment.hardware = Metadata::Available("synthetic-cpu-model".to_owned());
         target.parts[0].parse = PhaseRecord::Measured(stats(100, 100, 100, 100, 100));
         target.parts[0].execute =
             PhaseRecord::Measured(stats(t_median, t_median, t_median, t_median, 100));
@@ -759,7 +810,6 @@ mod tests {
             phase: Some(FailurePhase::Measured),
             iteration: Some(1),
             completed_iterations: 0,
-            message: None,
         });
         t.summary.parts_ok = 0;
         t.summary.parts_failed = 1;
@@ -922,12 +972,138 @@ mod tests {
                 Caveat::UnknownInputIdentity,
             ]
         );
+        assert!(!caveated.comparability.verdicts_allowed());
         assert!(matches!(
             caveated.parts[0].execute,
             PhaseComparison::Measured {
-                verdict: Some(Change::Faster),
+                verdict: None,
+                delta_ns: -200,
                 ..
             }
         ));
+    }
+
+    fn verdict_of(cmp: &Comparison) -> Option<Change> {
+        match cmp.parts[0].execute {
+            PhaseComparison::Measured { verdict, .. } => verdict,
+            PhaseComparison::Excluded { .. } => panic!("execute phase excluded"),
+        }
+    }
+
+    #[test]
+    fn known_different_input_identity_is_not_valid_with_descriptive_deltas_only() {
+        let (b, mut t) = fully_comparable_pair(1_000, 500);
+        t.input_identity = Metadata::Available("synthetic-input-b".to_owned());
+        let rejected = compare(&b, &t, ComparePolicy::default());
+        assert_eq!(
+            rejected.comparability,
+            Comparability::NotValid(vec![Reason::DifferentInputIdentity])
+        );
+        assert_eq!(rejected.parts, []);
+
+        let allowed = compare(
+            &b,
+            &t,
+            ComparePolicy {
+                allow_incomparable: true,
+            },
+        );
+        assert!(allowed.cross_environment_caveat);
+        assert_eq!(verdict_of(&allowed), None);
+        assert!(matches!(
+            allowed.parts[0].execute,
+            PhaseComparison::Measured { delta_ns: -500, .. }
+        ));
+    }
+
+    #[test]
+    fn verdict_rule_requires_known_equal_input_runtime_and_hardware() {
+        let (b, t) = fully_comparable_pair(1_000, 500);
+        let full = compare(&b, &t, ComparePolicy::default());
+        assert_eq!(full.comparability, Comparability::Comparable);
+        assert_eq!(verdict_of(&full), Some(Change::Faster));
+
+        // Unknown input identity on either side: typed caveat, no verdict.
+        for (b_unknown, t_unknown) in [(true, false), (false, true), (true, true)] {
+            let (mut b, mut t) = fully_comparable_pair(1_000, 500);
+            if b_unknown {
+                b.input_identity = Metadata::Unavailable(MetadataUnavailableReason::NotCollected);
+            }
+            if t_unknown {
+                t.input_identity = Metadata::Unavailable(MetadataUnavailableReason::NotCollected);
+            }
+            let cmp = compare(&b, &t, ComparePolicy::default());
+            assert_eq!(cmp.comparability.caveats(), &[Caveat::UnknownInputIdentity]);
+            assert_eq!(verdict_of(&cmp), None);
+        }
+
+        // Runtime: known difference and unknown value both withhold the verdict.
+        let (b, mut t) = fully_comparable_pair(1_000, 500);
+        t.runtime = Metadata::Available("rustc 1.93.0 (synthetic)".to_owned());
+        let cmp = compare(&b, &t, ComparePolicy::default());
+        assert_eq!(
+            cmp.comparability.caveats(),
+            &[Caveat::DifferentRuntimeVersion]
+        );
+        assert_eq!(verdict_of(&cmp), None);
+        t.runtime = Metadata::Unavailable(MetadataUnavailableReason::CommandFailed);
+        let cmp = compare(&b, &t, ComparePolicy::default());
+        assert_eq!(
+            cmp.comparability.caveats(),
+            &[Caveat::MissingMetadata(MetadataField::Runtime)]
+        );
+        assert_eq!(verdict_of(&cmp), None);
+
+        // Hardware: known difference and unknown value withhold the verdict.
+        let (b, mut t) = fully_comparable_pair(1_000, 500);
+        t.environment.hardware = Metadata::Available("other-cpu-model".to_owned());
+        let cmp = compare(&b, &t, ComparePolicy::default());
+        assert_eq!(cmp.comparability.caveats(), &[Caveat::DifferentHardware]);
+        assert_eq!(verdict_of(&cmp), None);
+        t.environment.hardware = Metadata::Unavailable(MetadataUnavailableReason::NotAvailable);
+        let cmp = compare(&b, &t, ComparePolicy::default());
+        assert_eq!(
+            cmp.comparability.caveats(),
+            &[Caveat::MissingMetadata(MetadataField::Hardware)]
+        );
+        assert_eq!(verdict_of(&cmp), None);
+    }
+
+    #[test]
+    fn logical_cpu_count_alone_is_never_a_hardware_match() {
+        let (mut b, mut t) = fully_comparable_pair(1_000, 500);
+        b.environment.hardware = Metadata::Available("8 logical cpus".to_owned());
+        t.environment.hardware = Metadata::Available("8 logical cpus".to_owned());
+        let same_count = compare(&b, &t, ComparePolicy::default());
+        assert_eq!(
+            same_count.comparability.caveats(),
+            &[Caveat::HardwareNotIdentified]
+        );
+        assert_eq!(verdict_of(&same_count), None);
+
+        t.environment.hardware = Metadata::Available("16 logical cpus".to_owned());
+        let diff_count = compare(&b, &t, ComparePolicy::default());
+        assert_eq!(
+            diff_count.comparability.caveats(),
+            &[Caveat::DifferentHardware]
+        );
+        assert!(hardware_is_identified("Apple M4 (10 logical cpus)"));
+        assert!(!hardware_is_identified("12 logical cpus"));
+    }
+
+    #[test]
+    fn different_solver_revision_stays_comparable_with_caveat_only() {
+        let (b, mut t) = fully_comparable_pair(1_000, 500);
+        t.vcs = Metadata::Available(VcsMetadata {
+            revision: "fedcba987654".to_owned(),
+            dirty: false,
+        });
+        let cmp = compare(&b, &t, ComparePolicy::default());
+        assert_eq!(
+            cmp.comparability.caveats(),
+            &[Caveat::DifferentSolverRevision]
+        );
+        assert!(cmp.comparability.verdicts_allowed());
+        assert_eq!(verdict_of(&cmp), Some(Change::Faster));
     }
 }

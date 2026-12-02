@@ -15,8 +15,8 @@ use super::time::{
     parse_rfc3339_utc_nanos,
 };
 use crate::benchmark::{
-    BenchmarkFailure, FailureKind, FailurePhase, FailureStage, MAX_ITERATIONS, MAX_SAMPLE_NS,
-    MAX_WARMUP, Statistics,
+    BenchmarkFailure, FailureKind, FailurePhase, FailureStage, MAX_ITERATIONS, MAX_WARMUP,
+    Statistics,
 };
 
 /// Schema version of persisted benchmark history records.
@@ -34,7 +34,6 @@ pub const MAX_PARTS_PER_RECORD: usize = 2048;
 const MAX_SHORT_ID_LEN: usize = 64;
 const MAX_LANGUAGE_LEN: usize = 32;
 const MAX_METADATA_TEXT_LEN: usize = 128;
-const MAX_FAILURE_MESSAGE_LEN: usize = 160;
 const RUN_ID_LEN: usize = 28;
 
 /// Unique, filesystem-safe run identifier formatted as
@@ -314,12 +313,11 @@ impl PartRecord {
             || matches!(self.execute, PhaseRecord::Failed(_))
     }
 
-    /// Returns `true` when no phase failed and at least one phase was measured.
+    /// Returns `true` when both the parse and execute phases were measured.
     #[must_use]
     pub const fn is_success(&self) -> bool {
-        !self.is_failed()
-            && (matches!(self.parse, PhaseRecord::Measured(_))
-                || matches!(self.execute, PhaseRecord::Measured(_)))
+        matches!(self.parse, PhaseRecord::Measured(_))
+            && matches!(self.execute, PhaseRecord::Measured(_))
     }
 }
 
@@ -418,8 +416,6 @@ pub struct FailureRecord {
     pub phase: Option<FailurePhase>,
     pub iteration: Option<u32>,
     pub completed_iterations: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
 }
 
 impl From<BenchmarkFailure> for FailureRecord {
@@ -430,7 +426,6 @@ impl From<BenchmarkFailure> for FailureRecord {
             phase: failure.phase,
             iteration: failure.iteration,
             completed_iterations: failure.completed_iterations,
-            message: None,
         }
     }
 }
@@ -444,11 +439,7 @@ impl fmt::Display for FailureRecord {
             iteration: self.iteration,
             completed_iterations: self.completed_iterations,
         };
-        write!(f, "{typed}")?;
-        if let Some(message) = &self.message {
-            write!(f, ": {message}")?;
-        }
-        Ok(())
+        write!(f, "{typed}")
     }
 }
 
@@ -857,6 +848,29 @@ fn validate_parts(parts: &[PartRecord], selection: &SelectionMetadata) -> Result
 
         validate_part_phases(entry, selection)?;
     }
+    validate_selection_completeness(parts, selection, &seen)
+}
+
+/// A selection without a part filter requires both parts for every recorded day;
+/// a year-and-day selection must record exactly that one day.
+fn validate_selection_completeness(
+    parts: &[PartRecord],
+    selection: &SelectionMetadata,
+    seen: &HashSet<(u16, u8, u8)>,
+) -> Result<(), RecordError> {
+    if selection.part.is_none()
+        && parts
+            .iter()
+            .any(|entry| !seen.contains(&(entry.year, entry.day, 3 - entry.part)))
+    {
+        return Err(RecordError::InvalidParts);
+    }
+    if selection.year.is_some()
+        && selection.day.is_some()
+        && parts.len() != if selection.part.is_some() { 1 } else { 2 }
+    {
+        return Err(RecordError::InvalidParts);
+    }
     Ok(())
 }
 
@@ -864,15 +878,28 @@ fn validate_part_phases(
     entry: &PartRecord,
     selection: &SelectionMetadata,
 ) -> Result<(), RecordError> {
-    if matches!(
-        (&entry.parse, &entry.execute),
-        (PhaseRecord::Missing, PhaseRecord::Missing)
-            | (
-                PhaseRecord::Measured(_) | PhaseRecord::Failed(_),
-                PhaseRecord::Failed(_)
+    // Allowed outcomes:
+    // - success: parse and execute both Measured;
+    // - parse Failed (stage input, construction or parse) with execute Missing;
+    // - execute Failed (stage execute, teardown or verification) with parse
+    //   Missing or Measured (never Failed, never Measured after a failure).
+    // Everything else (Measured/Missing mixes, Missing/Missing, double failure)
+    // is rejected.
+    let consistent = match (&entry.parse, &entry.execute) {
+        (PhaseRecord::Measured(_), PhaseRecord::Measured(_)) => true,
+        (PhaseRecord::Failed(failure), PhaseRecord::Missing) => matches!(
+            failure.stage,
+            FailureStage::Input | FailureStage::Construction | FailureStage::Parse
+        ),
+        (PhaseRecord::Missing | PhaseRecord::Measured(_), PhaseRecord::Failed(failure)) => {
+            matches!(
+                failure.stage,
+                FailureStage::Execute | FailureStage::Teardown | FailureStage::Verification
             )
-            | (PhaseRecord::Failed(_), PhaseRecord::Measured(_))
-    ) {
+        }
+        _ => false,
+    };
+    if !consistent {
         return Err(RecordError::InvalidOutcomeCombination);
     }
 
@@ -907,18 +934,7 @@ fn validate_statistics(
     if stats.samples != expected_iterations as usize {
         return Err(invalid());
     }
-    if stats.max_ns > MAX_SAMPLE_NS
-        || stats.min_ns > stats.median_ns
-        || stats.median_ns > stats.max_ns
-        || stats.min_ns > stats.mean_ns
-        || stats.mean_ns > stats.max_ns
-    {
-        return Err(invalid());
-    }
-    if stats.samples == 1 && (stats.min_ns != stats.median_ns || stats.median_ns != stats.mean_ns) {
-        return Err(invalid());
-    }
-    if stats.samples == 2 && stats.median_ns != stats.mean_ns {
+    if !stats.is_consistent() {
         return Err(invalid());
     }
     Ok(())
@@ -932,13 +948,6 @@ fn validate_failure(
     selection: &SelectionMetadata,
 ) -> Result<(), RecordError> {
     let invalid = || RecordError::InvalidFailure { year, day, part };
-
-    if let Some(message) = &failure.message
-        && (!is_safe_bounded_text(message, MAX_FAILURE_MESSAGE_LEN)
-            || looks_like_absolute_path(message))
-    {
-        return Err(invalid());
-    }
 
     if failure.stage == FailureStage::Input {
         if failure.kind != FailureKind::InputUnavailable
@@ -1085,7 +1094,7 @@ pub(crate) mod test_support {
             selection: SelectionMetadata {
                 year: Some(2024),
                 day: Some(7),
-                part: None,
+                part: Some(1),
                 all: false,
                 iterations: 100,
                 warmup: 10,
@@ -1121,6 +1130,7 @@ mod tests {
 
     use super::test_support::{stats, valid_record};
     use super::*;
+    use crate::benchmark::MAX_SAMPLE_NS;
 
     #[test]
     fn generates_unique_valid_run_ids() {
@@ -1266,6 +1276,204 @@ mod tests {
         assert!(matches!(
             record.validate(),
             Err(RecordError::InvalidField { field: "runtime" })
+        ));
+    }
+
+    const RUN: &str = "20261202T003710123Z-01234567";
+    const TS: &str = "2026-12-02T00:37:10Z";
+
+    fn failure(stage: FailureStage, kind: FailureKind) -> FailureRecord {
+        FailureRecord {
+            stage,
+            kind,
+            phase: Some(FailurePhase::Measured),
+            iteration: Some(1),
+            completed_iterations: 0,
+        }
+    }
+
+    fn with_phases(parse: PhaseRecord, execute: PhaseRecord) -> BenchmarkRecord {
+        let mut record = valid_record(RUN, TS);
+        record.parts[0].parse = parse;
+        record.parts[0].execute = execute;
+        record.summary = RecordSummary {
+            parts_total: 1,
+            parts_ok: 0,
+            parts_failed: 1,
+            status: RecordStatus::Failed,
+        };
+        record
+    }
+
+    #[test]
+    fn rejects_measured_missing_mixes_and_inconsistent_failures() {
+        let m = || PhaseRecord::Measured(stats(100, 110, 112, 140, 100));
+        let panic = |stage| PhaseRecord::Failed(failure(stage, FailureKind::Panic));
+        let mut record = valid_record(RUN, TS);
+        for (parse, execute) in [
+            (m(), PhaseRecord::Missing),
+            (PhaseRecord::Missing, m()),
+            (PhaseRecord::Missing, PhaseRecord::Missing),
+            (panic(FailureStage::Parse), m()),
+            (panic(FailureStage::Parse), panic(FailureStage::Execute)),
+            (m(), panic(FailureStage::Parse)),
+            (panic(FailureStage::Execute), PhaseRecord::Missing),
+            (PhaseRecord::Missing, panic(FailureStage::Construction)),
+        ] {
+            record.parts[0].parse = parse;
+            record.parts[0].execute = execute;
+            assert!(
+                matches!(
+                    record.validate(),
+                    Err(RecordError::InvalidOutcomeCombination)
+                ),
+                "{:?}",
+                record.parts[0]
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_failures_consistent_with_their_stage() {
+        let m = PhaseRecord::Measured(stats(100, 110, 112, 140, 100));
+        let panic = |stage| PhaseRecord::Failed(failure(stage, FailureKind::Panic));
+        for (parse, execute) in [
+            (panic(FailureStage::Parse), PhaseRecord::Missing),
+            (panic(FailureStage::Construction), PhaseRecord::Missing),
+            (PhaseRecord::Missing, panic(FailureStage::Execute)),
+            (m.clone(), panic(FailureStage::Teardown)),
+            (
+                m,
+                PhaseRecord::Failed(failure(
+                    FailureStage::Verification,
+                    FailureKind::AnswerMismatch,
+                )),
+            ),
+        ] {
+            assert!(with_phases(parse, execute).validate().is_ok());
+        }
+    }
+
+    #[test]
+    fn partial_success_is_not_counted_as_success() {
+        let mut part = valid_record(RUN, TS).parts.remove(0);
+        part.execute = PhaseRecord::Missing;
+        assert!(!part.is_success());
+    }
+
+    #[test]
+    fn rejects_incomplete_or_mismatched_selection_parts() {
+        let part_two = |record: &BenchmarkRecord| {
+            let mut extra = record.parts[0].clone();
+            extra.part = 2;
+            extra
+        };
+
+        let mut missing_part = valid_record(RUN, TS);
+        missing_part.selection.part = None;
+        assert!(matches!(
+            missing_part.validate(),
+            Err(RecordError::InvalidParts)
+        ));
+
+        let mut all_incomplete = valid_record(RUN, TS);
+        all_incomplete.selection = SelectionMetadata {
+            year: None,
+            day: None,
+            part: None,
+            all: true,
+            ..all_incomplete.selection
+        };
+        assert!(matches!(
+            all_incomplete.validate(),
+            Err(RecordError::InvalidParts)
+        ));
+
+        let mut other_day = valid_record(RUN, TS);
+        let mut extra = part_two(&other_day);
+        extra.day = 8;
+        other_day.selection.part = None;
+        other_day.parts.push(part_two(&other_day));
+        other_day.parts.push(extra);
+        other_day.summary.parts_total = 3;
+        other_day.summary.parts_ok = 3;
+        assert!(matches!(
+            other_day.validate(),
+            Err(RecordError::InvalidParts)
+        ));
+
+        let mut single_with_extra = valid_record(RUN, TS);
+        single_with_extra.parts.push(part_two(&single_with_extra));
+        assert!(matches!(
+            single_with_extra.validate(),
+            Err(RecordError::InvalidParts)
+        ));
+
+        let mut complete = valid_record(RUN, TS);
+        complete.selection.part = None;
+        complete.parts.push(part_two(&complete));
+        complete.summary.parts_total = 2;
+        complete.summary.parts_ok = 2;
+        assert!(complete.validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_statistics_that_could_not_come_from_the_samples() {
+        let mut record = valid_record(RUN, TS);
+        record.selection.iterations = 3;
+        for bad in [
+            stats(10, 20, 21, 30, 3),
+            stats(10, 20, 20, MAX_SAMPLE_NS + 1, 3),
+            stats(10, 40, 20, 30, 3),
+            stats(10, 20, 31, 30, 3),
+            stats(5, 5, 6, 5, 3),
+            stats(10, 10, 10, 11, 0),
+        ] {
+            record.parts[0].parse = PhaseRecord::Measured(bad);
+            assert!(
+                matches!(
+                    record.validate(),
+                    Err(RecordError::InvalidStatistics { .. })
+                ),
+                "{bad:?}"
+            );
+        }
+
+        let mut one = valid_record(RUN, TS);
+        one.selection.iterations = 1;
+        one.parts[0].parse = PhaseRecord::Measured(stats(5, 5, 6, 7, 1));
+        assert!(matches!(
+            one.validate(),
+            Err(RecordError::InvalidStatistics { .. })
+        ));
+
+        let mut two = valid_record(RUN, TS);
+        two.selection.iterations = 2;
+        two.parts[0].parse = PhaseRecord::Measured(stats(1, 2, 2, 4, 2));
+        assert!(matches!(
+            two.validate(),
+            Err(RecordError::InvalidStatistics { .. })
+        ));
+        two.parts[0].parse = PhaseRecord::Measured(stats(1, 3, 3, 4, 2));
+        two.parts[0].execute = PhaseRecord::Measured(stats(1, 3, 3, 4, 2));
+        assert!(two.validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_persisted_failure_message_field() {
+        let record = with_phases(
+            PhaseRecord::Failed(failure(FailureStage::Parse, FailureKind::Panic)),
+            PhaseRecord::Missing,
+        );
+        let bytes = record.to_json_bytes().unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("message"));
+        assert_eq!(BenchmarkRecord::from_json_slice(&bytes).unwrap(), record);
+
+        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+        value["parts"][0]["parse"]["failure"]["message"] = json!("boom");
+        assert!(matches!(
+            BenchmarkRecord::from_json_slice(&serde_json::to_vec(&value).unwrap()),
+            Err(RecordError::Json(_))
         ));
     }
 }

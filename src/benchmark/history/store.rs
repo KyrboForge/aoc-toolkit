@@ -652,6 +652,7 @@ mod tests {
             .collect();
         oversized_record.selection.year = None;
         oversized_record.selection.day = None;
+        oversized_record.selection.part = None;
         oversized_record.selection.all = true;
         oversized_record.summary.parts_total = 1500;
         oversized_record.summary.parts_ok = 1500;
@@ -801,6 +802,95 @@ mod tests {
         assert_eq!(py_listing.records.len(), 1);
         assert_eq!(py_listing.records[0].record.run_id, py_run.run_id);
         assert_eq!(py_listing.warnings, []);
+    }
+
+    fn tampered_bytes(id: &str, edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
+        let record = valid_record(id, "2026-12-02T00:00:01Z");
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&record.to_json_bytes().unwrap()).unwrap();
+        edit(&mut value);
+        serde_json::to_vec(&value).unwrap()
+    }
+
+    fn assert_tampered_records_are_reported_and_preserved(cases: &[(&str, Vec<u8>)]) {
+        let root = tempdir().unwrap();
+        let store = LocalHistoryStore::new(root.path(), "rust").unwrap();
+        store
+            .save(&valid_record(
+                "20261202T000009000Z-00000009",
+                "2026-12-02T00:00:09Z",
+            ))
+            .unwrap();
+        let dir = runs_dir(root.path(), "rust");
+
+        for (id, bytes) in cases {
+            fs::write(dir.join(format!("{id}.json")), bytes).unwrap();
+        }
+
+        let listing = store.list().unwrap();
+        assert_eq!(listing.records.len(), 1);
+        assert_eq!(listing.warnings.len(), cases.len());
+        for (id, bytes) in cases {
+            let file = format!("{id}.json");
+            assert!(
+                listing.warnings.iter().any(|w| w.file == file
+                    && matches!(
+                        w.reason,
+                        HistoryWarningReason::InvalidRecord(_) | HistoryWarningReason::InvalidJson
+                    )),
+                "missing warning for {file}"
+            );
+            assert!(store.load(&RunId::parse(id).unwrap()).is_err());
+            assert_eq!(&fs::read(dir.join(&file)).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn tampered_phase_mix_and_statistics_are_reported_and_preserved() {
+        assert_tampered_records_are_reported_and_preserved(&[
+            // Measured/missing mix.
+            (
+                "20261202T000001000Z-00000001",
+                tampered_bytes("20261202T000001000Z-00000001", |v| {
+                    v["parts"][0]["execute"] = json!({ "status": "missing" });
+                }),
+            ),
+            // Statistics impossible for a single sample.
+            (
+                "20261202T000002000Z-00000002",
+                tampered_bytes("20261202T000002000Z-00000002", |v| {
+                    v["selection"]["iterations"] = json!(1);
+                    v["parts"][0]["parse"]["samples"] = json!(1);
+                    v["parts"][0]["execute"]["samples"] = json!(1);
+                }),
+            ),
+        ]);
+    }
+
+    #[test]
+    fn tampered_failure_message_and_selection_are_reported_and_preserved() {
+        assert_tampered_records_are_reported_and_preserved(&[
+            // Legacy free-text failure message.
+            (
+                "20261202T000003000Z-00000003",
+                tampered_bytes("20261202T000003000Z-00000003", |v| {
+                    v["parts"][0]["parse"] = json!({
+                        "status": "failed",
+                        "failure": {
+                            "stage": "parse", "kind": "panic", "phase": "measured",
+                            "iteration": 1, "completed_iterations": 0, "message": "boom"
+                        }
+                    });
+                }),
+            ),
+            // Selection claims both parts but only one is present.
+            (
+                "20261202T000004000Z-00000004",
+                tampered_bytes("20261202T000004000Z-00000004", |v| {
+                    v["selection"]["part"] = json!(null);
+                }),
+            ),
+        ]);
     }
 
     #[test]

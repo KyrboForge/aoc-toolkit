@@ -2,13 +2,16 @@ use std::borrow::Cow;
 use std::fmt::Write;
 
 use crate::benchmark::history::{
-    BenchmarkRecord, Change, Comparability, Comparison, Metadata, NOISE_PERCENT, PartKey,
-    PhaseComparison, PhaseExclusionReason, VcsMetadata,
+    BenchmarkRecord, Change, Comparability, Comparison, Metadata, NOISE_PERCENT,
+    PartBaselineOutcome, PartBaselineResult, PartKey, PhaseComparison, PhaseExclusionReason,
+    VcsMetadata,
 };
 
 use super::benchmark::{duration, duration_u128};
 
-const MEDIANS_NOISE_NOTE: &str = "Note: Medians are summary statistics with no statistical significance claims; small changes (within ±5%) can be noise.";
+const MEDIANS_NOISE_NOTE: &str = "Note: Medians are summary statistics with no statistical significance claims; small changes (within ±5%) can be noise. Differences are descriptive (faster/slower in this measurement) and not attributable to a code change.";
+
+const NO_VERDICT_NOTE: &str = "No verdict: input identity, runtime and hardware must all be known and equal (OS, architecture and profile equal) before a direction is shown; deltas are descriptive only.";
 
 pub(crate) fn render(
     comparison: &Comparison,
@@ -86,77 +89,106 @@ pub(crate) fn render(
     output
 }
 
-pub(crate) fn render_post_run(comparison: Option<&Comparison>) -> String {
-    let Some(comparison) = comparison else {
-        return "\nNo previous comparable benchmark to compare against.\n".to_owned();
+pub(crate) fn render_post_run(parts: Option<&[PartBaselineResult]>) -> String {
+    let Some(parts) = parts.filter(|parts| !parts.is_empty()) else {
+        return "\nNo successful benchmark part to compare against earlier runs.\n".to_owned();
     };
+    let mut output = String::from("\nComparison vs earlier runs (baseline chosen per part):\n");
+    write_part_results(&mut output, parts);
+    output
+}
 
-    let mut output = String::new();
-    let status = match &comparison.comparability {
-        Comparability::Comparable => "Comparable".to_owned(),
-        Comparability::WithCaveats(caveats) => {
-            let joined = caveats
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("Comparable with caveats: {joined}")
-        }
-        Comparability::NotValid(reasons) => {
-            let joined = reasons
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("Not comparable: {joined}")
-        }
-    };
+pub(crate) fn render_automatic(target: &BenchmarkRecord, parts: &[PartBaselineResult]) -> String {
+    let mut output = String::from("Benchmark comparison (baseline chosen per part)\n");
+    write_run_identity(&mut output, "Target  ", target);
+    output.push('\n');
+    write_part_results(&mut output, parts);
+    output
+}
 
-    let _ = writeln!(
-        output,
-        "\nComparison vs {} ({status}):",
-        comparison.baseline_run_id
-    );
-
+fn write_part_results(output: &mut String, parts: &[PartBaselineResult]) {
     let mut has_measured = false;
-    for part in &comparison.parts {
-        for (phase_name, phase) in [("parse", &part.parse), ("execute", &part.execute)] {
-            match phase {
-                PhaseComparison::Measured {
-                    baseline_median_ns,
-                    target_median_ns,
-                    delta_ns,
-                    percent,
-                    verdict,
-                } => {
-                    has_measured = true;
-                    let base_text = duration(*baseline_median_ns);
-                    let target_text = duration(*target_median_ns);
-                    let delta_text = signed_duration(*delta_ns);
-                    let pct_text = percent.map_or_else(|| "n/a".to_owned(), |p| p.to_string());
-                    let verdict_text = verdict_label(*verdict);
-                    let _ = writeln!(
-                        output,
-                        "  {} Day {:02}  part {}  {phase_name:<7}  {base_text} -> {target_text} ({delta_text}, {pct_text}, {verdict_text})",
-                        part.year, part.day, part.part
-                    );
-                }
-                PhaseComparison::Excluded { reason } => {
-                    let _ = writeln!(
-                        output,
-                        "  {} Day {:02}  part {}  {phase_name:<7}  excluded ({reason})",
-                        part.year, part.day, part.part
-                    );
+    let mut withheld = false;
+    for result in parts {
+        let key = result.key;
+        match &result.outcome {
+            PartBaselineOutcome::NoBaseline(reason) => {
+                let _ = writeln!(
+                    output,
+                    "  {} Day {:02}  part {}  no baseline: {reason}",
+                    key.year, key.day, key.part
+                );
+            }
+            PartBaselineOutcome::Baseline(baseline) => {
+                let comparison = &baseline.comparison;
+                let _ = writeln!(
+                    output,
+                    "  {} Day {:02}  part {}  vs {} ({}) [{}]",
+                    key.year,
+                    key.day,
+                    key.part,
+                    baseline.baseline_run_id,
+                    baseline.baseline_recorded_at,
+                    comparability_summary(&comparison.comparability),
+                );
+                withheld |= !comparison.comparability.verdicts_allowed();
+                for part in &comparison.parts {
+                    for (phase_name, phase) in [("parse", &part.parse), ("execute", &part.execute)]
+                    {
+                        has_measured |= write_phase_line(output, phase_name, phase);
+                    }
                 }
             }
         }
     }
-
+    if withheld {
+        let _ = writeln!(output, "{NO_VERDICT_NOTE}");
+    }
     if has_measured {
         let _ = writeln!(output, "{MEDIANS_NOISE_NOTE}");
     }
+}
 
-    output
+fn write_phase_line(output: &mut String, phase_name: &str, phase: &PhaseComparison) -> bool {
+    match phase {
+        PhaseComparison::Measured {
+            baseline_median_ns,
+            target_median_ns,
+            delta_ns,
+            percent,
+            verdict,
+        } => {
+            let base_text = duration(*baseline_median_ns);
+            let target_text = duration(*target_median_ns);
+            let delta_text = signed_duration(*delta_ns);
+            let pct_text = percent.map_or_else(|| "n/a".to_owned(), |p| p.to_string());
+            let verdict_text = verdict_label(*verdict);
+            let _ = writeln!(
+                output,
+                "    {phase_name:<7}  {base_text} -> {target_text} ({delta_text}, {pct_text}, {verdict_text})"
+            );
+            true
+        }
+        PhaseComparison::Excluded { reason } => {
+            let _ = writeln!(output, "    {phase_name:<7}  excluded ({reason})");
+            false
+        }
+    }
+}
+
+fn comparability_summary(comparability: &Comparability) -> String {
+    let join = |items: Vec<String>| items.join(", ");
+    match comparability {
+        Comparability::Comparable => "Comparable".to_owned(),
+        Comparability::WithCaveats(caveats) => format!(
+            "Comparable with caveats: {}",
+            join(caveats.iter().map(ToString::to_string).collect())
+        ),
+        Comparability::NotValid(reasons) => format!(
+            "Not comparable: {}",
+            join(reasons.iter().map(ToString::to_string).collect())
+        ),
+    }
 }
 
 fn write_run_identity(output: &mut String, label: &str, record: &BenchmarkRecord) {
@@ -189,6 +221,9 @@ fn write_comparability(output: &mut String, comparison: &Comparison) {
             output.push_str("Comparability: Comparable with caveats\nCaveats:\n");
             for caveat in caveats {
                 let _ = writeln!(output, "  - {caveat}");
+            }
+            if !comparison.comparability.verdicts_allowed() {
+                let _ = writeln!(output, "{NO_VERDICT_NOTE}");
             }
         }
         Comparability::NotValid(reasons) => {
@@ -258,7 +293,7 @@ fn verdict_label(verdict: Option<Change>) -> String {
         Some(Change::Slower) => "▲ slower".to_owned(),
         Some(Change::Faster) => "▼ faster".to_owned(),
         Some(Change::Similar) => format!("= similar (within noise ±{NOISE_PERCENT}%)"),
-        None => "-".to_owned(),
+        None => "no verdict".to_owned(),
     }
 }
 
@@ -271,7 +306,7 @@ mod tests {
     use crate::benchmark::history::{
         ComparePolicy, EnvironmentMetadata, FailureRecord, HISTORY_SCHEMA_VERSION,
         METHODOLOGY_VERSION, MetadataUnavailableReason, PartRecord, PhaseRecord, ProjectScope,
-        RecordStatus, RecordSummary, RunId, SelectionMetadata, compare,
+        RecordStatus, RecordSummary, RunId, SelectionMetadata, compare, select_baselines,
     };
     use crate::benchmark::{FailureKind, FailurePhase, FailureStage, Statistics};
 
@@ -292,7 +327,7 @@ mod tests {
             environment: EnvironmentMetadata {
                 os: "linux".to_owned(),
                 arch: "x86_64".to_owned(),
-                hardware: Metadata::Available("8 logical cpus".to_owned()),
+                hardware: Metadata::Available("synthetic-hw-a".to_owned()),
             },
             selection: SelectionMetadata {
                 year: Some(2024),
@@ -363,7 +398,6 @@ mod tests {
                 phase: Some(FailurePhase::Measured),
                 iteration: Some(2),
                 completed_iterations: 1,
-                message: None,
             }),
         });
         target.parts.push(PartRecord {
@@ -388,9 +422,9 @@ mod tests {
         let expected = concat!(
             "Benchmark comparison\n",
             "  Baseline: 20261202T000001000Z-00000001  2026-12-02T00:00:01.000Z  rev=0123456789ab\n",
-            "            language=rust  profile=release  os=linux  arch=x86_64  runtime=rustc 1.92.0 (synthetic)  hardware=8 logical cpus  iters=100  warmup=10\n",
+            "            language=rust  profile=release  os=linux  arch=x86_64  runtime=rustc 1.92.0 (synthetic)  hardware=synthetic-hw-a  iters=100  warmup=10\n",
             "  Target  : 20261202T000002000Z-00000002  2026-12-02T00:00:02.000Z  rev=fedcba987654 (dirty)\n",
-            "            language=rust  profile=release  os=linux  arch=x86_64  runtime=rustc 1.92.0 (synthetic)  hardware=8 logical cpus  iters=100  warmup=10\n",
+            "            language=rust  profile=release  os=linux  arch=x86_64  runtime=rustc 1.92.0 (synthetic)  hardware=synthetic-hw-a  iters=100  warmup=10\n",
             "\n",
             "Comparability: Comparable with caveats\n",
             "Caveats:\n",
@@ -409,9 +443,8 @@ mod tests {
             "Unmatched parts (not compared):\n",
             "  target only: 2024 Day 08 part 1\n",
             "\n",
-            "Note: Medians are summary statistics with no statistical significance claims; small changes (within ±5%) can be noise.\n",
         );
-        assert_eq!(rendered, expected);
+        assert_eq!(rendered, format!("{expected}{MEDIANS_NOISE_NOTE}\n"));
     }
 
     #[test]
@@ -444,7 +477,7 @@ mod tests {
         assert!(!rendered.contains("▲ slower"));
         assert!(!rendered.contains("▼ faster"));
         assert!(!rendered.contains("= similar"));
-        assert!(rendered.contains("  -50.00%  -\n"));
+        assert!(rendered.contains("  -50.00%  no verdict\n"));
         assert!(rendered.contains(MEDIANS_NOISE_NOTE));
     }
 
@@ -452,7 +485,7 @@ mod tests {
     fn renders_post_run_comparison_and_empty_state() {
         assert_eq!(
             render_post_run(None),
-            "\nNo previous comparable benchmark to compare against.\n"
+            "\nNo successful benchmark part to compare against earlier runs.\n"
         );
 
         let baseline = fixture_record("20261202T000001000Z-00000001", "2026-12-02T00:00:01.000Z");
@@ -460,16 +493,64 @@ mod tests {
         target.parts[0].execute =
             PhaseRecord::Measured(Statistics::from_samples(&[1_500, 1_500, 1_500]).unwrap());
 
-        let cmp = compare(&baseline, &target, ComparePolicy::default());
-        let rendered = render_post_run(Some(&cmp));
-        assert!(rendered.contains("Comparison vs 20261202T000001000Z-00000001 (Comparable):"));
-        assert!(rendered.contains(
-            "  2024 Day 07  part 1  parse    100 ns -> 100 ns (0 ns, 0.00%, = similar (within noise ±5%))"
-        ));
-        assert!(rendered.contains(
-            "  2024 Day 07  part 1  execute  1.000 us -> 1.500 us (+500 ns, +50.00%, ▲ slower)"
-        ));
+        let parts = post_run_parts(&[&baseline], &target);
+        let rendered = render_post_run(Some(&parts));
+        assert!(rendered.contains("20261202T000001000Z-00000001"));
+        assert!(rendered.contains("[Comparable]"));
+        assert!(rendered.contains("= similar (within noise ±5%)"));
+        assert!(rendered.contains("1.000 us -> 1.500 us (+500 ns, +50.00%, ▲ slower)"));
         assert!(rendered.contains(MEDIANS_NOISE_NOTE));
+    }
+
+    fn post_run_parts(
+        history: &[&BenchmarkRecord],
+        target: &BenchmarkRecord,
+    ) -> Vec<PartBaselineResult> {
+        select_baselines(
+            history.iter().copied(),
+            target,
+            &crate::benchmark::history::HistoryFilter::default(),
+        )
+    }
+
+    #[test]
+    fn post_run_explains_missing_baseline_per_part() {
+        let mut target = fixture_record("20261202T000002000Z-00000002", "2026-12-02T00:00:02.000Z");
+        target.parts[0].part = 2;
+        let baseline = fixture_record("20261202T000001000Z-00000001", "2026-12-02T00:00:01.000Z");
+        let rendered = render_post_run(Some(&post_run_parts(&[&baseline], &target)));
+        assert!(rendered.contains("part 2"));
+        assert!(rendered.contains("no baseline"));
+        assert!(rendered.contains("no earlier run recorded this part"));
+    }
+
+    #[test]
+    fn unidentified_hardware_withholds_verdict_with_caveat_and_note() {
+        let mut baseline =
+            fixture_record("20261202T000001000Z-00000001", "2026-12-02T00:00:01.000Z");
+        baseline.environment.hardware = Metadata::Available("8 logical cpus".to_owned());
+        let mut target = fixture_record("20261202T000002000Z-00000002", "2026-12-02T00:00:02.000Z");
+        target.environment.hardware = Metadata::Available("8 logical cpus".to_owned());
+        target.parts[0].execute =
+            PhaseRecord::Measured(Statistics::from_samples(&[2_000, 2_000, 2_000]).unwrap());
+        let cmp = compare(&baseline, &target, ComparePolicy::default());
+        let rendered = render(&cmp, &baseline, &target);
+        assert!(rendered.contains("hardware not identified"));
+        assert!(!rendered.contains("▲ slower"));
+        assert!(rendered.contains("no verdict"));
+        assert!(rendered.contains(NO_VERDICT_NOTE));
+    }
+
+    #[test]
+    fn unknown_input_identity_is_a_caveat_without_verdict() {
+        let mut baseline =
+            fixture_record("20261202T000001000Z-00000001", "2026-12-02T00:00:01.000Z");
+        baseline.input_identity = Metadata::Unavailable(MetadataUnavailableReason::NotAvailable);
+        let target = fixture_record("20261202T000002000Z-00000002", "2026-12-02T00:00:02.000Z");
+        let cmp = compare(&baseline, &target, ComparePolicy::default());
+        let rendered = render(&cmp, &baseline, &target);
+        assert!(rendered.contains("input identity unknown"));
+        assert!(rendered.contains("no verdict"));
     }
 
     #[test]

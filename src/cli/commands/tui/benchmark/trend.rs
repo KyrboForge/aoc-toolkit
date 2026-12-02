@@ -8,7 +8,8 @@ use ratatui::{
 };
 
 use crate::benchmark::history::{
-    BenchmarkRecord, PhaseKind, PhaseRecord, TrendFilter, TrendPoint, trend_points,
+    BenchmarkRecord, ExcludedTrendPoint, PhaseKind, PhaseRecord, TrendExclusion, TrendFilter,
+    TrendPoint, TrendSeries, trend_points,
 };
 use crate::cli::commands::tui::picker::Puzzle;
 
@@ -74,7 +75,7 @@ pub(crate) struct TrendAnalysis<'a> {
     pub anchor: Option<&'a BenchmarkRecord>,
     pub total_part_records: usize,
     pub excluded_failed_or_missing: usize,
-    pub excluded_incompatible: usize,
+    pub excluded: Vec<ExcludedTrendPoint>,
 }
 
 pub(crate) fn analyze_trend(
@@ -89,7 +90,7 @@ pub(crate) fn analyze_trend(
         return empty_analysis();
     };
 
-    let points = trend_points(
+    let TrendSeries { points, excluded } = trend_points(
         records.iter(),
         year,
         day,
@@ -99,7 +100,6 @@ pub(crate) fn analyze_trend(
     );
 
     let mut total_part_records = 0usize;
-    let mut measured_count = 0usize;
     let mut excluded_failed_or_missing = 0usize;
 
     for record in records {
@@ -108,7 +108,7 @@ pub(crate) fn analyze_trend(
         };
         total_part_records += 1;
         match part_record.phase(selector.phase) {
-            PhaseRecord::Measured(_) => measured_count += 1,
+            PhaseRecord::Measured(_) => {}
             PhaseRecord::Failed(_) | PhaseRecord::Missing => excluded_failed_or_missing += 1,
         }
     }
@@ -116,14 +116,13 @@ pub(crate) fn analyze_trend(
     let anchor = points
         .last()
         .and_then(|latest| records.iter().find(|r| r.run_id == latest.run_id));
-    let excluded_incompatible = measured_count.saturating_sub(points.len());
 
     TrendAnalysis {
         points,
         anchor,
         total_part_records,
         excluded_failed_or_missing,
-        excluded_incompatible,
+        excluded,
     }
 }
 
@@ -133,7 +132,7 @@ const fn empty_analysis<'a>() -> TrendAnalysis<'a> {
         anchor: None,
         total_part_records: 0,
         excluded_failed_or_missing: 0,
-        excluded_incompatible: 0,
+        excluded: Vec::new(),
     }
 }
 
@@ -427,10 +426,18 @@ fn exclusion_note(analysis: &TrendAnalysis<'_>) -> Option<String> {
             analysis.excluded_failed_or_missing
         ));
     }
-    if analysis.excluded_incompatible > 0 {
+    if !analysis.excluded.is_empty() {
+        let mut reasons: Vec<TrendExclusion> = Vec::new();
+        for reason in analysis.excluded.iter().flat_map(|p| &p.reasons) {
+            if !reasons.contains(reason) {
+                reasons.push(*reason);
+            }
+        }
+        let reasons: Vec<String> = reasons.iter().map(ToString::to_string).collect();
         notes.push(format!(
-            "{} other-profile/env excluded",
-            analysis.excluded_incompatible
+            "{} excluded: differs in {}",
+            analysis.excluded.len(),
+            reasons.join(", ")
         ));
     }
     if notes.is_empty() {

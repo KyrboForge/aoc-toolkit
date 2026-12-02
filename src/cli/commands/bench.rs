@@ -9,14 +9,13 @@ use clap::{Args, Subcommand};
 use super::run::RunArgs;
 use crate::application::benchmark::{BenchmarkError, BenchmarkPhase, BenchmarkRequest};
 use crate::application::benchmark_history::{
-    self, BenchmarkHistoryError, NotRecordedReason, RecordMode, RecordingOutcome, SkipReason,
+    self, BenchmarkHistoryError, NotRecordedReason, RecordMode, RecordingOutcome, RunComparison,
+    SkipReason,
 };
-use crate::benchmark::history::{
-    ComparePolicy, HistoryFilter, HistoryStoreError, LocalHistoryStore, Reason, RunId,
-};
+use crate::benchmark::history::{ComparePolicy, HistoryFilter, HistoryStoreError, Reason, RunId};
 use crate::benchmark::{DEFAULT_ITERATIONS, DEFAULT_WARMUP, MAX_ITERATIONS, MAX_WARMUP};
 use crate::cli::{error::CliError, output};
-use crate::project::{Language, Project};
+use crate::project::Project;
 
 /// Unix `SIGINT` exit status (`128 + 2`), used uniformly across platforms on cancellation.
 const CANCELLED_EXIT_CODE: u8 = 130;
@@ -172,7 +171,7 @@ fn execute_project(
                 RecordingOutcome::Saved { run_id, .. } => {
                     print!(
                         "{}",
-                        output::benchmark_compare::render_post_run(recorded.comparison.as_ref())
+                        output::benchmark_compare::render_post_run(recorded.comparison.as_deref())
                     );
                     println!("History: saved {run_id}");
                 }
@@ -245,7 +244,7 @@ fn execute_compare(args: &BenchCompareArgs) -> Result<ExitCode, CliError> {
     let policy = ComparePolicy {
         allow_incomparable: args.allow_incomparable,
     };
-    let comparison = benchmark_history::compare_runs(
+    let outcome = benchmark_history::compare_runs(
         &project,
         args.baseline.as_ref(),
         args.target.as_ref(),
@@ -253,6 +252,21 @@ fn execute_compare(args: &BenchCompareArgs) -> Result<ExitCode, CliError> {
         policy,
     )
     .map_err(|err| map_history_error(&project.root, &err))?;
+
+    let (comparison, baseline_record, target_record) = match outcome {
+        RunComparison::Automatic { target, parts } => {
+            print!(
+                "{}",
+                output::benchmark_compare::render_automatic(&target, &parts)
+            );
+            return Ok(ExitCode::SUCCESS);
+        }
+        RunComparison::Explicit {
+            comparison,
+            baseline,
+            target,
+        } => (comparison, baseline, target),
+    };
 
     if !comparison.comparability.is_comparable()
         && (!args.allow_incomparable || comparison.parts.is_empty())
@@ -281,31 +295,11 @@ fn execute_compare(args: &BenchCompareArgs) -> Result<ExitCode, CliError> {
         });
     }
 
-    let language = filter
-        .language
-        .as_deref()
-        .unwrap_or_else(|| language_id(project.config.project.language));
-    let store = LocalHistoryStore::new(&project.root, language).map_err(|err| {
-        CliError::BenchmarkHistory(capitalize_first(&format_store_error(&project.root, &err)))
-    })?;
-    let baseline_record = store.load(&comparison.baseline_run_id).map_err(|err| {
-        CliError::BenchmarkHistory(capitalize_first(&format_store_error(&project.root, &err)))
-    })?;
-    let target_record = store.load(&comparison.target_run_id).map_err(|err| {
-        CliError::BenchmarkHistory(capitalize_first(&format_store_error(&project.root, &err)))
-    })?;
-
     print!(
         "{}",
         output::benchmark_compare::render(&comparison, &baseline_record, &target_record)
     );
     Ok(ExitCode::SUCCESS)
-}
-
-const fn language_id(language: Language) -> &'static str {
-    match language {
-        Language::Rust => "rust",
-    }
 }
 
 fn map_history_error(project_root: &Path, err: &BenchmarkHistoryError) -> CliError {

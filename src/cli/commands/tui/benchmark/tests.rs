@@ -140,12 +140,12 @@ fn sample_record(
         environment: EnvironmentMetadata {
             os: os.to_owned(),
             arch: arch.to_owned(),
-            hardware: Metadata::Available("8 logical cpus".to_owned()),
+            hardware: Metadata::Available("synthetic-hw-a".to_owned()),
         },
         selection: SelectionMetadata {
             year: Some(year),
             day: Some(day),
-            part: None,
+            part: (parts.len() == 1).then(|| parts[0].part),
             all: false,
             iterations: 100,
             warmup: 10,
@@ -634,6 +634,47 @@ fn history_list_empty_state_filter_scroll_and_corrupt_warnings() {
 }
 
 #[test]
+fn unidentified_hardware_shows_caveat_and_no_verdict_at_80x24_and_40x12() {
+    let mut picker = loaded_picker_with_history(HistoryListing::default());
+    let mut base = sample_record(
+        "20261201T100000000Z-00000001",
+        "2026-12-01T10:00:00.000Z",
+        2025,
+        12,
+        "release",
+        "linux",
+        "x86_64",
+        vec![measured_part(2025, 12, 1, 10_000, 100_000)],
+    );
+    let mut target = sample_record(
+        "20261202T100000000Z-00000002",
+        "2026-12-02T10:00:00.000Z",
+        2025,
+        12,
+        "release",
+        "linux",
+        "x86_64",
+        vec![measured_part(2025, 12, 1, 8_000, 80_000)],
+    );
+    for record in [&mut base, &mut target] {
+        record.environment.hardware = Metadata::Available("8 logical cpus".to_owned());
+    }
+    picker.benchmark.records = vec![target, base];
+    press(&mut picker, KeyCode::Char('b'));
+    press(&mut picker, KeyCode::Char('c'));
+    assert_eq!(picker.benchmark.tab, BenchmarkTab::Compare);
+
+    let wide = screen(&mut picker, 80, 24);
+    assert!(wide.contains("hardware not identified"));
+    assert!(wide.contains("no verdict"));
+    assert!(!wide.contains("▼ faster"));
+    let narrow = screen(&mut picker, 40, 12);
+    assert!(narrow.contains("hardware not identified"));
+    assert!(!narrow.contains("▼ faster"));
+    assert!(!narrow.contains("▲ slower"));
+}
+
+#[test]
 fn compare_separates_parse_execute_and_requires_confirm_for_cross_env() {
     let mut picker = loaded_picker_with_history(HistoryListing::default());
     let base_linux = sample_record(
@@ -834,7 +875,6 @@ fn trend_handles_huge_failed_missing_mixed_profile_and_switching() {
                 phase: Some(FailurePhase::Measured),
                 iteration: Some(1),
                 completed_iterations: 0,
-                message: None,
             }),
         }],
     );
@@ -886,7 +926,7 @@ fn trend_handles_huge_failed_missing_mixed_profile_and_switching() {
     let huge_screen = render_workspace(&mut workspace, 80, 20);
     assert!(huge_screen.contains("3 pts"));
     assert!(huge_screen.contains("1 failed/missing excluded"));
-    assert!(huge_screen.contains("1 other-profile/env excluded"));
+    assert!(huge_screen.contains("1 excluded: differs in build profile"));
 
     // Tab switches Part 1 Execute -> Part 1 Parse -> Part 2 Execute
     workspace.trend.selector.cycle_next();
@@ -972,7 +1012,7 @@ fn demo_mode_is_deterministic_offline_and_never_creates_benchmark_storage() {
     assert!(press(&mut picker_a, KeyCode::Char('h')).is_none());
     assert!(screen(&mut picker_a, 80, 24).contains("No benchmarks recorded for this puzzle yet."));
     assert!(press(&mut picker_a, KeyCode::Enter).is_none());
-    assert!(screen(&mut picker_a, 80, 24).contains("No comparable previous run"));
+    assert!(screen(&mut picker_a, 80, 24).contains("no earlier run recorded this part"));
 
     // Demo mode must never create `.aoc-toolkit/benchmarks` or touch store
     assert!(!temp.path().join(".aoc-toolkit").exists());

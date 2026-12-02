@@ -13,7 +13,10 @@ pub use compare::{
     NOISE_PERCENT, PartComparison, PartKey, Percent, PhaseComparison, PhaseExclusionReason, Reason,
     compare, compare_scoped,
 };
-pub use query::{HistoryFilter, HistoryQueryError, filter_records, select_baseline};
+pub use query::{
+    HistoryFilter, HistoryQueryError, NoBaselineReason, PartBaseline, PartBaselineOutcome,
+    PartBaselineResult, filter_records, select_baselines,
+};
 pub use record::{
     BenchmarkRecord, EnvironmentMetadata, FailureRecord, HISTORY_SCHEMA_VERSION,
     MAX_PARTS_PER_RECORD, MAX_RECORD_BYTES, METHODOLOGY_VERSION, Metadata,
@@ -24,4 +27,6 @@ pub use store::{
     HistoryListing, HistoryStoreError, HistoryWarning, HistoryWarningReason, LocalHistoryStore,
     MAX_RECORDS_SCANNED, SavedRecord, StoredRecord,
 };
-pub use trend::{TrendFilter, TrendPoint, trend_points};
+pub use trend::{
+    ExcludedTrendPoint, TrendExclusion, TrendFilter, TrendPoint, TrendSeries, trend_points,
+};

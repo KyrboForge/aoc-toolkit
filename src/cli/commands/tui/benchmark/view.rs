@@ -8,7 +8,9 @@ use ratatui::{
 
 use crate::application::benchmark::BenchmarkSummary;
 use crate::application::benchmark_history::{NotRecordedReason, SkipReason};
-use crate::benchmark::history::{Comparability, PhaseComparison};
+use crate::benchmark::history::{Comparability, PartBaselineOutcome, PhaseComparison};
+
+const DESCRIPTIVE_NOTE: &str = "Differences are descriptive and not attributable to a code change.";
 use crate::benchmark::{DEFAULT_ITERATIONS, DEFAULT_WARMUP, MAX_ITERATIONS, MAX_WARMUP};
 use crate::cli::commands::tui::view::panel;
 
@@ -383,7 +385,7 @@ fn result_lines(
     )));
 
     append_result_days(&mut lines, result, show_details, width);
-    append_result_comparison(&mut lines, result, show_details, width);
+    append_result_comparison(&mut lines, result, width);
 
     if show_details && !result.diagnostics.trim().is_empty() {
         lines.push(Line::from("Runner diagnostics:").bold());
@@ -462,10 +464,9 @@ fn append_phase_stats(
 fn append_result_comparison(
     lines: &mut Vec<Line<'static>>,
     result: &BenchmarkResultView,
-    show_details: bool,
     width: usize,
 ) {
-    let Some(cmp) = &result.comparison else {
+    let Some(parts) = &result.comparison else {
         lines.push(Line::from(format::truncate_ellipsis(
             "Comparison: No comparable previous run",
             width,
@@ -473,39 +474,56 @@ fn append_result_comparison(
         return;
     };
 
-    let status_label = match &cmp.comparability {
-        Comparability::Comparable => "Comparable".to_owned(),
-        Comparability::WithCaveats(c) => format!("With caveats ({})", c.len()),
-        Comparability::NotValid(r) => format!("Not valid ({})", r.len()),
-    };
-    lines.push(
-        Line::from(format::truncate_ellipsis(
-            &format!(
-                "vs {} · {status_label}",
-                format::short_run_id(&cmp.baseline_run_id)
-            ),
-            width,
-        ))
-        .bold(),
-    );
-    for part in &cmp.parts {
-        lines.push(Line::from(format::truncate_ellipsis(
-            &format_inline_phase(part.part, "parse", &part.parse),
-            width,
-        )));
-        lines.push(Line::from(format::truncate_ellipsis(
-            &format_inline_phase(part.part, "exec ", &part.execute),
-            width,
-        )));
-    }
-    if show_details {
-        for caveat in cmp.comparability.caveats() {
-            lines.push(Line::from(format::truncate_ellipsis(
-                &format!("  ! {caveat}"),
-                width,
-            )));
+    for part_result in parts {
+        let key = part_result.key;
+        match &part_result.outcome {
+            PartBaselineOutcome::NoBaseline(reason) => {
+                lines.push(Line::from(format::truncate_ellipsis(
+                    &format!("P{} no baseline: {reason}", key.part),
+                    width,
+                )));
+            }
+            PartBaselineOutcome::Baseline(found) => {
+                let cmp = &found.comparison;
+                let status_label = match &cmp.comparability {
+                    Comparability::Comparable => "Comparable".to_owned(),
+                    Comparability::WithCaveats(c) => format!("With caveats ({})", c.len()),
+                    Comparability::NotValid(r) => format!("Not valid ({})", r.len()),
+                };
+                lines.push(
+                    Line::from(format::truncate_ellipsis(
+                        &format!(
+                            "P{} vs {} · {status_label}",
+                            key.part,
+                            format::short_run_id(&found.baseline_run_id)
+                        ),
+                        width,
+                    ))
+                    .bold(),
+                );
+                for part in &cmp.parts {
+                    lines.push(Line::from(format::truncate_ellipsis(
+                        &format_inline_phase(part.part, "parse", &part.parse),
+                        width,
+                    )));
+                    lines.push(Line::from(format::truncate_ellipsis(
+                        &format_inline_phase(part.part, "exec ", &part.execute),
+                        width,
+                    )));
+                }
+                for caveat in cmp.comparability.caveats() {
+                    lines.push(Line::from(format::truncate_ellipsis(
+                        &format!("  ! {caveat}"),
+                        width,
+                    )));
+                }
+            }
         }
     }
+    lines.push(Line::from(format::truncate_ellipsis(
+        DESCRIPTIVE_NOTE,
+        width,
+    )));
 }
 
 fn summary_line(summary: BenchmarkSummary) -> String {

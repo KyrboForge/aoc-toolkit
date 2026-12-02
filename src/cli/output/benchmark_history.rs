@@ -227,7 +227,6 @@ mod tests {
                 phase: Some(FailurePhase::Measured),
                 iteration: Some(2),
                 completed_iterations: 1,
-                message: None,
             }),
         });
         older.summary = RecordSummary {

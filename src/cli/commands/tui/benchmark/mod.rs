@@ -20,7 +20,7 @@ use crate::application::benchmark_history::{
     NotRecordedReason, RecordedBenchmark, RecordingOutcome, SkipReason,
 };
 use crate::benchmark::history::{
-    BenchmarkRecord, Comparison, HistoryListing, HistoryWarning, RunId,
+    BenchmarkRecord, HistoryListing, HistoryWarning, PartBaselineResult, RunId,
 };
 use crate::benchmark::{BenchmarkFailure, Statistics};
 use crate::cli::commands::tui::picker::Puzzle;
@@ -87,7 +87,7 @@ pub(crate) struct BenchmarkResultView {
     pub days: Vec<BenchmarkDayView>,
     pub summary: BenchmarkSummary,
     pub recording: RecordingStatusView,
-    pub comparison: Option<Comparison>,
+    pub comparison: Option<Vec<PartBaselineResult>>,
     pub diagnostics: String,
 }
 
@@ -160,7 +160,7 @@ impl BenchmarkResultView {
         puzzle: Puzzle,
         execution: &BenchmarkExecution,
         recording: RecordingStatusView,
-        comparison: Option<Comparison>,
+        comparison: Option<Vec<PartBaselineResult>>,
     ) -> Self {
         let recorded = RecordedBenchmark {
             execution: BenchmarkExecution {

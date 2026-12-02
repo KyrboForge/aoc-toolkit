@@ -1,9 +1,10 @@
 use std::cmp::Ordering;
+use std::fmt;
 
 use thiserror::Error;
 
-use super::compare::{ComparePolicy, PhaseComparison, compare_scoped};
-use super::record::{BenchmarkRecord, PartRecord, is_valid_language_id};
+use super::compare::{ComparePolicy, Comparison, PartKey, compare_scoped};
+use super::record::{BenchmarkRecord, PartRecord, RunId, is_valid_language_id};
 
 /// Query parameters for filtering benchmark history runs and scoping comparisons.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -105,44 +106,164 @@ pub fn filter_records<'a>(
     matching
 }
 
-/// Selects the most recent earlier comparable record containing at least one
-/// measured matching phase in common with `target` (scoped by `filter`).
+/// Why no automatic baseline exists for one part of a target run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NoBaselineReason {
+    /// No strictly older record contains this part.
+    NoEarlierResult,
+    /// Older records contain the part, but none measured both phases successfully.
+    NoSuccessfulEarlierResult,
+    /// Older successful results exist, but none is comparable under the policy.
+    NoComparableEarlierResult,
+}
+
+impl fmt::Display for NoBaselineReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NoEarlierResult => "no earlier run recorded this part",
+            Self::NoSuccessfulEarlierResult => "no earlier run measured this part successfully",
+            Self::NoComparableEarlierResult => {
+                "no earlier successful result is comparable (project, language, profile, \
+                 OS, architecture, methodology or input identity differ)"
+            }
+        })
+    }
+}
+
+/// Baseline chosen for one part, with its comparison scoped to that part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartBaseline {
+    pub baseline_run_id: RunId,
+    pub baseline_recorded_at: String,
+    pub comparison: Comparison,
+}
+
+/// Outcome of baseline selection for one part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PartBaselineOutcome {
+    Baseline(Box<PartBaseline>),
+    NoBaseline(NoBaselineReason),
+}
+
+/// Typed per-part baseline selection result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartBaselineResult {
+    pub key: PartKey,
+    pub outcome: PartBaselineOutcome,
+}
+
+/// Selects, independently for every successful part of `target`, the most
+/// recent strictly older record that measured the same part successfully and
+/// is comparable (or comparable with caveats) under the default policy.
+///
+/// Failed or incomplete parts are never targets or baselines. Parts are
+/// returned in `(year, day, part)` order; a part without a baseline carries a
+/// typed [`NoBaselineReason`] and does not stop other parts being compared.
 #[must_use]
-pub fn select_baseline<'a>(
+pub fn select_baselines<'a>(
     records: impl IntoIterator<Item = &'a BenchmarkRecord>,
     target: &BenchmarkRecord,
     filter: &HistoryFilter,
-) -> Option<&'a BenchmarkRecord> {
-    records
+) -> Vec<PartBaselineResult> {
+    let older: Vec<&BenchmarkRecord> = records
         .into_iter()
         .filter(|candidate| candidate.run_id != target.run_id)
         .filter(|candidate| candidate.cmp_chronological(target) == Ordering::Less)
-        .filter(|candidate| filter.matches_record(candidate))
         .filter(|candidate| {
+            filter
+                .language
+                .as_deref()
+                .is_none_or(|l| candidate.language == l)
+                && filter
+                    .profile
+                    .as_deref()
+                    .is_none_or(|p| candidate.profile == p)
+        })
+        .collect();
+
+    let mut targets: Vec<&PartRecord> = target
+        .parts
+        .iter()
+        .filter(|part| part.is_success() && filter.matches_part(part))
+        .collect();
+    targets.sort_by_key(|part| (part.year, part.day, part.part));
+
+    targets
+        .into_iter()
+        .map(|part| {
+            let key = PartKey {
+                year: part.year,
+                day: part.day,
+                part: part.part,
+            };
+            PartBaselineResult {
+                key,
+                outcome: select_for_part(&older, target, key),
+            }
+        })
+        .collect()
+}
+
+fn select_for_part(
+    older: &[&BenchmarkRecord],
+    target: &BenchmarkRecord,
+    key: PartKey,
+) -> PartBaselineOutcome {
+    let with_part: Vec<&BenchmarkRecord> = older
+        .iter()
+        .copied()
+        .filter(|candidate| candidate.part(key.year, key.day, key.part).is_some())
+        .collect();
+    let successful: Vec<&BenchmarkRecord> = with_part
+        .iter()
+        .copied()
+        .filter(|candidate| {
+            candidate
+                .part(key.year, key.day, key.part)
+                .is_some_and(PartRecord::is_success)
+        })
+        .collect();
+
+    let chosen = successful
+        .iter()
+        .copied()
+        .filter_map(|candidate| {
             let comparison = compare_scoped(
                 candidate,
                 target,
-                filter.year,
-                filter.day,
-                filter.part,
-                ComparePolicy {
-                    allow_incomparable: false,
-                },
+                Some(key.year),
+                Some(key.day),
+                Some(key.part),
+                ComparePolicy::default(),
             );
-            comparison.comparability.is_comparable()
-                && comparison.parts.iter().any(|part| {
-                    matches!(part.parse, PhaseComparison::Measured { .. })
-                        || matches!(part.execute, PhaseComparison::Measured { .. })
-                })
+            (comparison.comparability.is_comparable() && !comparison.parts.is_empty())
+                .then_some((candidate, comparison))
         })
-        .max_by(|lhs, rhs| lhs.cmp_chronological(rhs))
+        .max_by(|(lhs, _), (rhs, _)| lhs.cmp_chronological(rhs));
+
+    match chosen {
+        Some((baseline, comparison)) => PartBaselineOutcome::Baseline(Box::new(PartBaseline {
+            baseline_run_id: baseline.run_id.clone(),
+            baseline_recorded_at: baseline.recorded_at.clone(),
+            comparison,
+        })),
+        None if with_part.is_empty() => {
+            PartBaselineOutcome::NoBaseline(NoBaselineReason::NoEarlierResult)
+        }
+        None if successful.is_empty() => {
+            PartBaselineOutcome::NoBaseline(NoBaselineReason::NoSuccessfulEarlierResult)
+        }
+        None => PartBaselineOutcome::NoBaseline(NoBaselineReason::NoComparableEarlierResult),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::benchmark::history::record::test_support::{stats, valid_record};
-    use crate::benchmark::history::record::{FailureRecord, PartRecord, PhaseRecord, RecordStatus};
+    use crate::benchmark::history::record::{
+        FailureRecord, Metadata, PartRecord, PhaseRecord, RecordStatus,
+    };
     use crate::benchmark::{FailureKind, FailurePhase, FailureStage};
 
     #[test]
@@ -195,64 +316,156 @@ mod tests {
         assert_eq!(filtered, vec![&new, &mid]);
     }
 
+    fn two_part_record(id: &str, ts: &str, part2: bool) -> BenchmarkRecord {
+        let mut record = valid_record(id, ts);
+        if part2 {
+            record.parts.push(PartRecord {
+                year: 2024,
+                day: 7,
+                part: 2,
+                parse: PhaseRecord::Measured(stats(10, 10, 10, 10, 100)),
+                execute: PhaseRecord::Measured(stats(20, 20, 20, 20, 100)),
+            });
+        }
+        record
+    }
+
+    fn outcome(results: &[PartBaselineResult], part: u8) -> &PartBaselineOutcome {
+        &results.iter().find(|r| r.key.part == part).unwrap().outcome
+    }
+
     #[test]
-    fn select_baseline_skips_newer_incomparable_failed_and_non_matching_runs() {
+    fn parts_get_baselines_from_different_runs_and_gaps_are_typed() {
+        // Y (oldest) has parts 1+2, X (newer) lacks part 2 entirely.
+        let y = two_part_record("20261202T000001000Z-00000001", "2026-12-02T00:00:01Z", true);
+        let x = two_part_record(
+            "20261202T000002000Z-00000002",
+            "2026-12-02T00:00:02Z",
+            false,
+        );
+        let target = two_part_record("20261202T000003000Z-00000003", "2026-12-02T00:00:03Z", true);
+
+        let results = select_baselines([&y, &x, &target], &target, &HistoryFilter::default());
+        assert_eq!(results.len(), 2);
+        let PartBaselineOutcome::Baseline(p1) = outcome(&results, 1) else {
+            panic!("part 1 needs a baseline");
+        };
+        assert_eq!(p1.baseline_run_id, x.run_id);
+        assert_eq!(p1.baseline_recorded_at, "2026-12-02T00:00:02Z");
+        let PartBaselineOutcome::Baseline(p2) = outcome(&results, 2) else {
+            panic!("part 2 needs a baseline");
+        };
+        assert_eq!(p2.baseline_run_id, y.run_id);
+        assert_eq!(p2.comparison.parts.len(), 1);
+        assert_eq!(p2.comparison.parts[0].part, 2);
+
+        // Only the first run: nothing earlier for either part.
+        let first = select_baselines([&y], &y, &HistoryFilter::default());
+        assert!(first.iter().all(
+            |r| r.outcome == PartBaselineOutcome::NoBaseline(NoBaselineReason::NoEarlierResult)
+        ));
+
+        // Part 2 has no earlier result at all while part 1 is still compared.
+        let results = select_baselines([&x, &target], &target, &HistoryFilter::default());
+        assert!(matches!(
+            outcome(&results, 1),
+            PartBaselineOutcome::Baseline(_)
+        ));
+        assert_eq!(
+            outcome(&results, 2),
+            &PartBaselineOutcome::NoBaseline(NoBaselineReason::NoEarlierResult)
+        );
+    }
+
+    #[test]
+    fn failed_incomplete_newer_and_incomparable_results_are_never_baselines() {
         let old_ok = valid_record("20261202T000001000Z-00000001", "2026-12-02T00:00:01Z");
 
-        let mut mid_wrong_profile =
+        let mut wrong_profile =
             valid_record("20261202T000002000Z-00000002", "2026-12-02T00:00:02Z");
-        mid_wrong_profile.profile = "dev".to_owned();
+        wrong_profile.profile = "dev".to_owned();
 
-        let mut mid_failed = valid_record("20261202T000003000Z-00000003", "2026-12-02T00:00:03Z");
-        mid_failed.parts[0].parse = PhaseRecord::Missing;
-        mid_failed.parts[0].execute = PhaseRecord::Failed(FailureRecord {
+        let mut failed = valid_record("20261202T000003000Z-00000003", "2026-12-02T00:00:03Z");
+        failed.parts[0].parse = PhaseRecord::Missing;
+        failed.parts[0].execute = PhaseRecord::Failed(FailureRecord {
             stage: FailureStage::Execute,
             kind: FailureKind::Panic,
             phase: Some(FailurePhase::Measured),
             iteration: Some(1),
             completed_iterations: 0,
-            message: None,
         });
-        mid_failed.summary.parts_ok = 0;
-        mid_failed.summary.parts_failed = 1;
-        mid_failed.summary.status = RecordStatus::Failed;
+        failed.summary.parts_ok = 0;
+        failed.summary.parts_failed = 1;
+        failed.summary.status = RecordStatus::Failed;
 
-        let mut mid_other_part =
-            valid_record("20261202T000004000Z-00000004", "2026-12-02T00:00:04Z");
-        mid_other_part.parts[0].part = 2;
+        let mut incomplete = valid_record("20261202T000004000Z-00000004", "2026-12-02T00:00:04Z");
+        incomplete.parts[0].parse = PhaseRecord::Missing;
 
         let target = valid_record("20261202T000005000Z-00000005", "2026-12-02T00:00:05Z");
         let newer = valid_record("20261202T000006000Z-00000006", "2026-12-02T00:00:06Z");
 
         let pool = [
             &old_ok,
-            &mid_wrong_profile,
-            &mid_failed,
-            &mid_other_part,
+            &wrong_profile,
+            &failed,
+            &incomplete,
             &target,
             &newer,
         ];
-        let selected = select_baseline(pool, &target, &HistoryFilter::default()).unwrap();
-        assert_eq!(selected.run_id, old_ok.run_id);
+        let results = select_baselines(pool, &target, &HistoryFilter::default());
+        let PartBaselineOutcome::Baseline(found) = outcome(&results, 1) else {
+            panic!("expected baseline");
+        };
+        assert_eq!(found.baseline_run_id, old_ok.run_id);
 
-        // When target ran both parts and a later run measured part 2, scoping to part 1 still picks `old_ok`.
-        let mut target_both = target.clone();
-        target_both.parts.push(PartRecord {
-            year: 2024,
-            day: 7,
-            part: 2,
-            parse: PhaseRecord::Measured(stats(10, 10, 10, 10, 100)),
-            execute: PhaseRecord::Measured(stats(20, 20, 20, 20, 100)),
-        });
-        let scoped = select_baseline(
-            [&old_ok, &mid_other_part],
-            &target_both,
+        // Only failed/incomplete/incomparable history: typed reasons, never used.
+        let results = select_baselines([&failed, &incomplete], &target, &HistoryFilter::default());
+        assert_eq!(
+            outcome(&results, 1),
+            &PartBaselineOutcome::NoBaseline(NoBaselineReason::NoSuccessfulEarlierResult)
+        );
+        let results = select_baselines([&wrong_profile], &target, &HistoryFilter::default());
+        assert_eq!(
+            outcome(&results, 1),
+            &PartBaselineOutcome::NoBaseline(NoBaselineReason::NoComparableEarlierResult)
+        );
+
+        // A known-different input identity is not comparable and never selected.
+        let mut other_input = valid_record("20261202T000007000Z-00000007", "2026-12-02T00:00:07Z");
+        other_input.input_identity = Metadata::Available("synthetic-a".to_owned());
+        let mut target_input = valid_record("20261202T000008000Z-00000008", "2026-12-02T00:00:08Z");
+        target_input.input_identity = Metadata::Available("synthetic-b".to_owned());
+        let results = select_baselines([&other_input], &target_input, &HistoryFilter::default());
+        assert_eq!(
+            outcome(&results, 1),
+            &PartBaselineOutcome::NoBaseline(NoBaselineReason::NoComparableEarlierResult)
+        );
+
+        // A failed target part is not a target at all.
+        let results = select_baselines([&old_ok], &failed, &HistoryFilter::default());
+        assert_eq!(results, Vec::new());
+    }
+
+    #[test]
+    fn same_timestamp_ties_break_by_run_id_and_part_scope_filters_targets() {
+        let a = valid_record("20261202T000001000Z-00000001", "2026-12-02T00:00:01Z");
+        let b = valid_record("20261202T000001000Z-00000002", "2026-12-02T00:00:01Z");
+        let target = two_part_record("20261202T000002000Z-00000003", "2026-12-02T00:00:02Z", true);
+        let results = select_baselines([&a, &b], &target, &HistoryFilter::default());
+        let PartBaselineOutcome::Baseline(found) = outcome(&results, 1) else {
+            panic!("expected baseline");
+        };
+        assert_eq!(found.baseline_run_id, b.run_id);
+
+        let scoped = select_baselines(
+            [&a, &b],
+            &target,
             &HistoryFilter {
-                part: Some(1),
+                part: Some(2),
                 ..HistoryFilter::default()
             },
-        )
-        .unwrap();
-        assert_eq!(scoped.run_id, old_ok.run_id);
+        );
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].key.part, 2);
     }
 }

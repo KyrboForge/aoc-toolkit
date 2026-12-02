@@ -62,7 +62,7 @@ fn synthetic_record(
         environment: EnvironmentMetadata {
             os: std::env::consts::OS.to_owned(),
             arch: std::env::consts::ARCH.to_owned(),
-            hardware: Metadata::Available("8 logical cpus".to_owned()),
+            hardware: Metadata::Available("synthetic-hw-a".to_owned()),
         },
         selection: SelectionMetadata {
             year: Some(year),
@@ -76,7 +76,7 @@ fn synthetic_record(
             revision: "0123456789ab".to_owned(),
             dirty: false,
         }),
-        input_identity: Metadata::Unavailable(MetadataUnavailableReason::NotCollected),
+        input_identity: Metadata::Available("synthetic-input".to_owned()),
         parts: vec![PartRecord {
             year,
             day,
@@ -332,7 +332,6 @@ fn seed_compare_edge_case_records(
             phase: Some(FailurePhase::Measured),
             iteration: Some(1),
             completed_iterations: 0,
-            message: None,
         }),
     });
     rel_target.selection.part = None;
@@ -374,7 +373,7 @@ fn bench_no_history_creates_no_store_and_skips_comparison() {
     let skipped = run_fake_day7_bench(&root, &cache, &tmp, &report, "0", &["--no-history"]);
     assert_success(&skipped);
     assert_stdout_contains(&skipped, "History: not recorded (--no-history)");
-    assert_stdout_excludes(&skipped, "No previous comparable benchmark");
+    assert_stdout_excludes(&skipped, "no baseline:");
     assert_stdout_excludes(&skipped, "Comparison vs ");
     assert!(!root.join(".aoc-toolkit").exists());
     assert_eq!(directory_entries(&tmp), Vec::<PathBuf>::new());
@@ -398,10 +397,7 @@ fn bench_auto_records_one_record_compares_and_protects_privacy() {
         &[],
     );
     assert_success(&first);
-    assert_stdout_contains(
-        &first,
-        "No previous comparable benchmark to compare against.",
-    );
+    assert_stdout_contains(&first, "no baseline: no earlier run recorded this part");
     assert_stdout_contains(&first, "History: saved ");
     let first_files = json_files(&runs_dir(&root));
     assert_eq!(first_files.len(), 1);
@@ -435,8 +431,12 @@ fn bench_auto_records_one_record_compares_and_protects_privacy() {
     );
     assert_success(&second);
     let first_id = first_files[0].file_stem().unwrap().to_str().unwrap();
-    assert_stdout_contains(&second, &format!("Comparison vs {first_id}"));
-    assert_stdout_contains(&second, "▼ faster");
+    assert_stdout_contains(&second, "Comparison vs earlier runs");
+    assert_stdout_contains(&second, first_id);
+    // Real runs collect neither input identity nor an identified hardware, so no verdict.
+    assert_stdout_contains(&second, "input identity unknown");
+    assert_stdout_contains(&second, "no verdict");
+    assert_stdout_excludes(&second, "▼ faster");
     assert_stdout_contains(&second, "History: saved ");
     assert_eq!(json_files(&runs_dir(&root)).len(), 2);
     assert_no_secrets_in_output(
@@ -563,7 +563,7 @@ fn bench_compare_auto_selects_and_rejects_invalid_ids_offline() {
     assert_success(&auto_cmp);
     assert_stdout_contains(&auto_cmp, r1.run_id.as_str());
     assert_stdout_contains(&auto_cmp, r3.run_id.as_str());
-    assert_stdout_contains(&auto_cmp, "Comparability: Comparable with caveats");
+    assert_stdout_contains(&auto_cmp, "[Comparable with caveats:");
     assert_stdout_contains(&auto_cmp, "different VCS revision");
     assert_stdout_contains(&auto_cmp, "dirty working tree");
     assert_stdout_contains(&auto_cmp, "= similar (within noise ±5%)");

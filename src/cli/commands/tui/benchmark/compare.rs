@@ -8,7 +8,7 @@ use ratatui::{
 
 use crate::benchmark::history::{
     BenchmarkRecord, Comparability, ComparePolicy, Comparison, HistoryFilter, Metadata,
-    PhaseComparison, Reason, RunId, compare_scoped, select_baseline,
+    PartBaselineOutcome, PhaseComparison, Reason, RunId, compare_scoped, select_baselines,
 };
 use crate::cli::commands::tui::picker::Puzzle;
 
@@ -101,7 +101,7 @@ pub(crate) fn resolve_comparison<'a>(
                 .copied()
                 .find(|r| &r.run_id == id && r.run_id != target.run_id)
         })
-        .or_else(|| select_baseline(runs.iter().copied(), target, &scope))
+        .or_else(|| default_baseline(&runs, target, &scope))
         .or_else(|| runs.iter().copied().find(|r| r.run_id != target.run_id))?;
 
     let policy = ComparePolicy {
@@ -120,6 +120,22 @@ pub(crate) fn resolve_comparison<'a>(
         comparison,
         needs_cross_env_confirm,
     })
+}
+
+/// Default baseline for the explicit pair: the run chosen by the shared
+/// per-part engine for the first part that has one.
+fn default_baseline<'a>(
+    runs: &[&'a BenchmarkRecord],
+    target: &BenchmarkRecord,
+    scope: &HistoryFilter,
+) -> Option<&'a BenchmarkRecord> {
+    select_baselines(runs.iter().copied(), target, scope)
+        .into_iter()
+        .find_map(|result| match result.outcome {
+            PartBaselineOutcome::Baseline(found) => Some(found.baseline_run_id),
+            PartBaselineOutcome::NoBaseline(_) => None,
+        })
+        .and_then(|id| runs.iter().copied().find(|r| r.run_id == id))
 }
 
 /// Cycles `state.baseline_id` through candidate runs for `puzzle` (skipping `target`).

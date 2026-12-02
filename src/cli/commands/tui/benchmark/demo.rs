@@ -1,9 +1,8 @@
 use crate::application::benchmark::BenchmarkSummary;
 use crate::benchmark::history::{
-    BenchmarkRecord, ComparePolicy, EnvironmentMetadata, FailureRecord, HISTORY_SCHEMA_VERSION,
-    HistoryFilter, METHODOLOGY_VERSION, Metadata, PartRecord, PhaseRecord, ProjectScope,
-    RecordStatus, RecordSummary, RunId, SelectionMetadata, VcsMetadata, compare_scoped,
-    select_baseline,
+    BenchmarkRecord, EnvironmentMetadata, FailureRecord, HISTORY_SCHEMA_VERSION, HistoryFilter,
+    METHODOLOGY_VERSION, Metadata, PartRecord, PhaseRecord, ProjectScope, RecordStatus,
+    RecordSummary, RunId, SelectionMetadata, VcsMetadata, select_baselines,
 };
 use crate::benchmark::{FailureKind, FailurePhase, FailureStage, MAX_SAMPLE_NS, Statistics};
 use crate::cli::commands::tui::picker::Puzzle;
@@ -107,7 +106,6 @@ fn day12_demo_records() -> Vec<BenchmarkRecord> {
                     phase: Some(FailurePhase::Measured),
                     iteration: Some(14),
                     completed_iterations: 13,
-                    message: None,
                 },
             ),
         ],
@@ -187,7 +185,6 @@ fn extra_demo_records() -> Vec<BenchmarkRecord> {
                     phase: Some(FailurePhase::Warmup),
                     iteration: Some(1),
                     completed_iterations: 0,
-                    message: None,
                 },
             )],
         }),
@@ -290,16 +287,7 @@ pub(crate) fn synthesize_demo_result(
         part,
         ..Default::default()
     };
-    let comparison = select_baseline(history.iter(), &synthetic_record, &scope).map(|baseline| {
-        compare_scoped(
-            baseline,
-            &synthetic_record,
-            Some(year),
-            Some(day),
-            part,
-            ComparePolicy::default(),
-        )
-    });
+    let comparison = Some(select_baselines(history.iter(), &synthetic_record, &scope));
 
     BenchmarkResultView {
         puzzle,
@@ -379,7 +367,7 @@ fn demo_record(spec: DemoSpec<'_>) -> BenchmarkRecord {
         environment: EnvironmentMetadata {
             os: spec.os.to_owned(),
             arch: spec.arch.to_owned(),
-            hardware: Metadata::Available("8 logical cpus (demo)".to_owned()),
+            hardware: Metadata::Available("synthetic-demo-hw".to_owned()),
         },
         selection: SelectionMetadata {
             year: Some(spec.year),

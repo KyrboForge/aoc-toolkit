@@ -1,6 +1,9 @@
-use super::record::{BenchmarkRecord, PhaseKind, PhaseRecord, RunId};
+use std::fmt;
 
-/// Filters applied before selecting the newest comparable baseline for [`trend_points`].
+use super::compare::{Reason, collect_reasons};
+use super::record::{BenchmarkRecord, Metadata, PhaseKind, PhaseRecord, RunId};
+
+/// Filters applied before selecting the anchor measurement for [`trend_points`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TrendFilter {
     pub profile: Option<String>,
@@ -46,12 +49,59 @@ pub struct TrendPoint {
     pub median_ns: u64,
 }
 
+/// Measurement condition that differs between a candidate and the trend anchor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TrendExclusion {
+    Project,
+    Language,
+    Profile,
+    Os,
+    Arch,
+    Methodology,
+    InputIdentity,
+    Runtime,
+    Hardware,
+}
+
+impl fmt::Display for TrendExclusion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Project => "project scope",
+            Self::Language => "language",
+            Self::Profile => "build profile",
+            Self::Os => "operating system",
+            Self::Arch => "CPU architecture",
+            Self::Methodology => "measurement methodology",
+            Self::InputIdentity => "input identity",
+            Self::Runtime => "runtime",
+            Self::Hardware => "hardware",
+        })
+    }
+}
+
+/// A measured point left out of a series because its conditions differ from the anchor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExcludedTrendPoint {
+    pub run_id: RunId,
+    pub reasons: Vec<TrendExclusion>,
+}
+
+/// Trend points sharing the anchor's conditions plus the points excluded from them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrendSeries {
+    pub points: Vec<TrendPoint>,
+    pub excluded: Vec<ExcludedTrendPoint>,
+}
+
 /// Extracts an oldest-to-newest series of measured median timings for `(year, day, part, phase)`.
 ///
-/// Failed or missing phases are excluded. Among runs matching `filter`, the
-/// newest valid measurement acts as the comparability anchor: only runs sharing
-/// its project scope, language, profile, OS, architecture, and methodology
-/// version are returned.
+/// Failed or missing phases are not candidates. Among runs matching `filter`,
+/// the newest valid measurement is the anchor. A candidate joins the series
+/// only if project scope, language, profile, OS, architecture, methodology,
+/// input identity, runtime and hardware all equal the anchor's. Unknown
+/// (unavailable) identity never equals a known one; points whose value is
+/// unknown on both sides group together. Other candidates are reported in
+/// [`TrendSeries::excluded`] with typed reasons, never silently merged.
 #[must_use]
 pub fn trend_points<'a>(
     records: impl IntoIterator<Item = &'a BenchmarkRecord>,
@@ -60,7 +110,7 @@ pub fn trend_points<'a>(
     part: u8,
     phase: PhaseKind,
     filter: &TrendFilter,
-) -> Vec<TrendPoint> {
+) -> TrendSeries {
     let mut candidates: Vec<(&'a BenchmarkRecord, u64)> = records
         .into_iter()
         .filter(|record| filter.matches(record))
@@ -76,32 +126,73 @@ pub fn trend_points<'a>(
     candidates.sort_by(|(lhs, _), (rhs, _)| lhs.cmp_chronological(rhs));
 
     let Some(&(anchor, _)) = candidates.last() else {
-        return Vec::new();
+        return TrendSeries::default();
     };
 
-    candidates
-        .into_iter()
-        .filter(|(record, _)| is_trend_compatible(anchor, record))
-        .map(|(record, median_ns)| TrendPoint {
-            run_id: record.run_id.clone(),
-            ts: record.recorded_at.clone(),
-            median_ns,
-        })
-        .collect()
+    let mut series = TrendSeries::default();
+    for (record, median_ns) in candidates {
+        let reasons = trend_mismatches(anchor, record);
+        if reasons.is_empty() {
+            series.points.push(TrendPoint {
+                run_id: record.run_id.clone(),
+                ts: record.recorded_at.clone(),
+                median_ns,
+            });
+        } else {
+            series.excluded.push(ExcludedTrendPoint {
+                run_id: record.run_id.clone(),
+                reasons,
+            });
+        }
+    }
+    series
 }
 
-fn is_trend_compatible(anchor: &BenchmarkRecord, candidate: &BenchmarkRecord) -> bool {
-    anchor.project.id == candidate.project.id
-        && anchor.language == candidate.language
-        && anchor.profile == candidate.profile
-        && anchor.environment.os == candidate.environment.os
-        && anchor.environment.arch == candidate.environment.arch
-        && anchor.methodology_version == candidate.methodology_version
+fn trend_mismatches(anchor: &BenchmarkRecord, candidate: &BenchmarkRecord) -> Vec<TrendExclusion> {
+    let mut reasons: Vec<TrendExclusion> = collect_reasons(anchor, candidate, false)
+        .into_iter()
+        .filter_map(|reason| match reason {
+            Reason::DifferentProject => Some(TrendExclusion::Project),
+            Reason::DifferentLanguage => Some(TrendExclusion::Language),
+            Reason::DifferentProfile => Some(TrendExclusion::Profile),
+            Reason::DifferentOs => Some(TrendExclusion::Os),
+            Reason::DifferentArch => Some(TrendExclusion::Arch),
+            Reason::DifferentMethodology => Some(TrendExclusion::Methodology),
+            // Identity is handled below so unknown-vs-known also mismatches.
+            Reason::DifferentInputIdentity | Reason::NoMatchingParts => None,
+        })
+        .collect();
+    for (reason, lhs, rhs) in [
+        (
+            TrendExclusion::InputIdentity,
+            &anchor.input_identity,
+            &candidate.input_identity,
+        ),
+        (TrendExclusion::Runtime, &anchor.runtime, &candidate.runtime),
+        (
+            TrendExclusion::Hardware,
+            &anchor.environment.hardware,
+            &candidate.environment.hardware,
+        ),
+    ] {
+        if known(lhs) != known(rhs) {
+            reasons.push(reason);
+        }
+    }
+    reasons
+}
+
+fn known(value: &Metadata<String>) -> Option<&str> {
+    match value {
+        Metadata::Available(value) => Some(value),
+        Metadata::Unavailable(_) => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::benchmark::history::record::MetadataUnavailableReason;
     use crate::benchmark::history::record::test_support::{stats, valid_record};
     use crate::benchmark::history::record::{FailureRecord, RecordStatus};
     use crate::benchmark::{FailureKind, FailurePhase, FailureStage, MAX_SAMPLE_NS};
@@ -125,7 +216,8 @@ mod tests {
                 1,
                 PhaseKind::Execute,
                 &TrendFilter::default()
-            ),
+            )
+            .points,
             []
         );
 
@@ -142,7 +234,8 @@ mod tests {
             1,
             PhaseKind::Execute,
             &TrendFilter::default(),
-        );
+        )
+        .points;
         assert_eq!(single.len(), 1);
         assert_eq!(single[0].median_ns, 42);
 
@@ -173,7 +266,8 @@ mod tests {
             1,
             PhaseKind::Execute,
             &TrendFilter::default(),
-        );
+        )
+        .points;
         assert_eq!(
             points
                 .iter()
@@ -212,7 +306,6 @@ mod tests {
             phase: Some(FailurePhase::Measured),
             iteration: Some(1),
             completed_iterations: 0,
-            message: None,
         });
         failed.summary.parts_ok = 0;
         failed.summary.parts_failed = 1;
@@ -241,7 +334,8 @@ mod tests {
             1,
             PhaseKind::Execute,
             &TrendFilter::default(),
-        );
+        )
+        .points;
         assert_eq!(
             release_trend
                 .iter()
@@ -260,7 +354,8 @@ mod tests {
                 profile: Some("dev".to_owned()),
                 ..TrendFilter::default()
             },
-        );
+        )
+        .points;
         assert_eq!(
             dev_trend
                 .iter()
@@ -268,5 +363,81 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![9_000]
         );
+    }
+
+    fn at(id: &str, ts: &str, median_ns: u64) -> BenchmarkRecord {
+        measured_run(id, ts, "release", median_ns)
+    }
+
+    #[test]
+    fn excludes_and_counts_points_under_materially_different_conditions() {
+        let mut other_runtime = at("20261202T000001000Z-00000001", "2026-12-02T00:00:01Z", 10);
+        other_runtime.runtime = Metadata::Available("rustc 1.90.0 (synthetic)".to_owned());
+        let mut other_hw = at("20261202T000002000Z-00000002", "2026-12-02T00:00:02Z", 20);
+        other_hw.environment.hardware = Metadata::Available("other-cpu".to_owned());
+        let mut other_input = at("20261202T000003000Z-00000003", "2026-12-02T00:00:03Z", 30);
+        other_input.input_identity = Metadata::Available("synthetic-a".to_owned());
+        let same = at("20261202T000004000Z-00000004", "2026-12-02T00:00:04Z", 40);
+        let anchor = at("20261202T000005000Z-00000005", "2026-12-02T00:00:05Z", 50);
+
+        let series = trend_points(
+            [&other_runtime, &other_hw, &other_input, &same, &anchor],
+            2024,
+            7,
+            1,
+            PhaseKind::Execute,
+            &TrendFilter::default(),
+        );
+        assert_eq!(
+            series
+                .points
+                .iter()
+                .map(|p| p.median_ns)
+                .collect::<Vec<_>>(),
+            vec![40, 50]
+        );
+        let reasons: Vec<_> = series
+            .excluded
+            .iter()
+            .map(|e| (e.run_id.to_string(), e.reasons.clone()))
+            .collect();
+        assert_eq!(
+            reasons,
+            vec![
+                (
+                    "20261202T000001000Z-00000001".to_owned(),
+                    vec![TrendExclusion::Runtime]
+                ),
+                (
+                    "20261202T000002000Z-00000002".to_owned(),
+                    vec![TrendExclusion::Hardware]
+                ),
+                (
+                    "20261202T000003000Z-00000003".to_owned(),
+                    vec![TrendExclusion::InputIdentity]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_does_not_match_known_but_all_unknown_points_group() {
+        let mut unknown_old = at("20261202T000001000Z-00000001", "2026-12-02T00:00:01Z", 10);
+        unknown_old.runtime = Metadata::Unavailable(MetadataUnavailableReason::CommandFailed);
+        let mut unknown_new = at("20261202T000002000Z-00000002", "2026-12-02T00:00:02Z", 20);
+        unknown_new.runtime = Metadata::Unavailable(MetadataUnavailableReason::NotAvailable);
+        let known_old = at("20261202T000000000Z-00000000", "2026-12-02T00:00:00Z", 5);
+
+        let series = trend_points(
+            [&known_old, &unknown_old, &unknown_new],
+            2024,
+            7,
+            1,
+            PhaseKind::Execute,
+            &TrendFilter::default(),
+        );
+        assert_eq!(series.points.len(), 2);
+        assert_eq!(series.excluded.len(), 1);
+        assert_eq!(series.excluded[0].reasons, vec![TrendExclusion::Runtime]);
     }
 }

@@ -58,7 +58,7 @@ Options:
 | `-y`, `--year <YEAR>` | `2015`–`9999` | Scope comparison to puzzles from this year |
 | `-d`, `--day <DAY>` | `1`–`25` | Scope comparison to this puzzle day |
 | `-p`, `--part <PART>` | `1` or `2` | Scope comparison to this puzzle part |
-| `--baseline <ID>` | `RunId` (optional) | Baseline run ID (defaults to the most recent earlier comparable run) |
+| `--baseline <ID>` | `RunId` (optional) | Baseline run ID (defaults to a per-part automatic baseline, see below) |
 | `--target <ID>` | `RunId` (optional) | Target run ID (defaults to the newest matching run) |
 | `--allow-incomparable` | flag | Allow comparing runs across incompatible profiles, OSes, architectures, or methodologies |
 | `--language <LANGUAGE>` | `[a-z0-9_-]{1,32}` | Override the project language store to compare |
@@ -198,18 +198,31 @@ Each schema-v1 record stores:
   - `vcs`: `Metadata<{ revision, dirty }>` from `git -C <project_root> rev-parse --short=12 HEAD` and `git -C <project_root> status --porcelain` (with `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE` removed and a 5-second timeout; never remote URLs).
   - `input_identity`: `Metadata<String>` (currently `unavailable: not_collected`).
 - **Outcomes**:
-  - `parts`: per `(year, day, part)` `parse` and `execute` phase outcomes — `measured` (`samples`, `min_ns`, `median_ns`, `mean_ns`, `max_ns`), `failed` (typed `stage`, `kind`, `phase`, `iteration`, `completed_iterations`, and optional sanitized message), or `missing`.
+  - `parts`: per `(year, day, part)` `parse` and `execute` phase outcomes — `measured` (`samples`, `min_ns`, `median_ns`, `mean_ns`, `max_ns`), `failed` (typed `stage`, `kind`, `phase`, `iteration`, `completed_iterations`; no free-text message is stored), or `missing`.
+    - A part is successful only when both `parse` and `execute` are `measured`. Valid failed parts have `parse` failed (stage `input`, `construction` or `parse`) with `execute` `missing`, or `execute` failed (stage `execute`, `teardown` or `verification`) with `parse` `missing` or `measured`. Any other combination, including `measured`/`missing` mixes, is rejected.
+    - Without a `part` filter every recorded day must contain both parts; with `year` and `day` the record holds only that day. Measured statistics must be consistent with `samples` (ordering, bounds, exact values for 1, 2 or 3 samples or equal min/max, and a rounded mean within the possible range).
+    - Records that violate these rules (or contain a legacy `message` field) are invalid: `list` reports them as warnings and `load` fails, and the files are never modified or deleted.
   - `summary`: `{ parts_total, parts_ok, parts_failed, status }`.
 
-**Privacy guarantees**: history records and store errors **never** persist or expose puzzle answers, puzzle inputs, raw per-iteration sample arrays, session tokens, `stdout`/`stderr` output, panic payloads, environment dumps, usernames, hostnames, git remote URLs, or absolute filesystem paths.
+**Privacy guarantees**: history records and store errors **never** persist or expose puzzle answers, puzzle inputs, raw per-iteration sample arrays, session tokens, `stdout`/`stderr` output, panic payloads or other free-text failure messages, environment dumps, usernames, hostnames, git remote URLs, or absolute filesystem paths.
 
 ## Comparability, deltas, noise band, and partial failures
 
 ### Comparability levels
 
-- **Comparable**: same project scope, language, build profile, OS, CPU architecture, methodology version, at least one matching `(year, day, part)`, **and** matching clean VCS revision, runtime version, hardware metadata, iteration/warmup counts, and available matching `input_identity`.
-- **Comparable with caveats** (`WithCaveats`): structural axes match and matching parts exist, so verdicts are computed, with explicit caveats attached for `DifferentSolverRevision`, `DirtyWorkingTree`, `MissingMetadata` (`vcs`, `runtime`, or `hardware`), `DifferentRuntimeVersion`, `DifferentHardware`, `DifferentIterations`, `DifferentWarmup`, `UnknownInputIdentity` (expected while `input_identity` is `not_collected`), or `DifferentInputIdentity`.
-- **Not comparable** (`NotValid`): structural mismatch on `DifferentProject`, `DifferentLanguage`, `DifferentProfile`, `DifferentOs`, `DifferentArch`, `DifferentMethodology`, or `NoMatchingParts`.
+- **Comparable**: same project scope, language, build profile, OS, CPU architecture, methodology version, at least one matching `(year, day, part)`, **and** known and equal input identity, runtime and hardware identity. Verdicts are shown.
+- **Comparable with caveats** (`WithCaveats`): structural axes match and matching parts exist, but a caveat is attached. Deltas and percentages are shown; the **verdict is withheld** (`no verdict`) when any of these caveats is present: `UnknownInputIdentity` ("input identity unknown"), `MissingMetadata` for `runtime` or `hardware`, `DifferentRuntime`, `DifferentHardware`, `HardwareNotIdentified`. A different or dirty VCS revision, different iteration/warmup counts or missing `vcs` metadata are caveats only and keep verdicts.
+- **Not comparable** (`NotValid`): mismatch on `DifferentProject`, `DifferentLanguage`, `DifferentProfile`, `DifferentOs`, `DifferentArch`, `DifferentMethodology`, `DifferentInputIdentity` (both identities known and different) or `NoMatchingParts`. With `--allow-incomparable` (or `y` in the TUI) descriptive deltas are shown without verdicts.
+
+**Verdict rule (one predicate shared by `compare`, automatic baseline selection, trend, CLI and TUI):** a verdict is allowed only if input identity is known and equal, runtime is known and equal, hardware identity is known and equal, and OS, architecture and profile are equal. A known difference or an unknown value withholds the verdict with a typed caveat. The logical CPU count (`"<N> logical cpus"`) is not a hardware identity: different counts are a mismatch and equal counts only give the caveat "hardware not identified". No additional hardware data is collected. Output uses descriptive wording; differences are not attributable to a code change.
+
+### Automatic per-part baselines
+
+When no `--baseline` is given (`aoc bench` post-run comparison and `aoc bench compare`), each successful `(year, day, part)` of the target gets its own baseline: the most recent strictly older run (store order, `RunId` tie-break) that measured the same part successfully and is comparable or comparable with caveats. Failed or incomplete parts are never baselines or targets. Parts without a baseline are listed with a typed reason (`no earlier run recorded this part`, `no earlier run measured this part successfully`, `no earlier successful result is comparable`). Explicit `--baseline`/`--target` comparisons are unchanged apart from the policy above. Exit codes are unchanged; `compare` without any part baseline reports no comparable baseline.
+
+### Trend grouping
+
+A trend series is anchored to the newest valid measurement. Other points join only if project, language, profile, OS, architecture, methodology, input identity, runtime and hardware equal the anchor. Unknown never equals known; points whose value is unknown on both sides group together. Excluded points are counted and the TUI note names the differing axes (for example `1 excluded: differs in build profile`).
 
 ### Percentage interpretation and noise band
 

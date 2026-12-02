@@ -257,10 +257,7 @@ fn benchmarks_selected_parts_and_continues_after_solver_failures() {
     );
     assert_benchmark_rows(&selected, &[(2025, 1, 2)], "3");
     assert_stdout_contains(&selected, "Summary: 1 of 1 part completed");
-    assert_stdout_contains(
-        &selected,
-        "No previous comparable benchmark to compare against.",
-    );
+    assert_stdout_contains(&selected, "no baseline: no earlier run recorded this part");
     assert_stdout_contains(&selected, "History: saved ");
 
     let year = bench(&["--year", "2025", "--all", "--warmup", "0"]);

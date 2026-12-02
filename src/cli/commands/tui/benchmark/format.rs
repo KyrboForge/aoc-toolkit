@@ -138,19 +138,13 @@ pub(crate) fn format_benchmark_failure(failure: BenchmarkFailure) -> String {
 
 /// Formats a stored [`FailureRecord`] cleanly.
 pub(crate) fn format_failure_record(failure: &FailureRecord) -> String {
-    let base = format_benchmark_failure(BenchmarkFailure {
+    format_benchmark_failure(BenchmarkFailure {
         stage: failure.stage,
         kind: failure.kind,
         phase: failure.phase,
         iteration: failure.iteration,
         completed_iterations: failure.completed_iterations,
-    });
-    match &failure.message {
-        Some(message) if !message.trim().is_empty() => {
-            format!("{base}: {}", sanitize_single_line(message))
-        }
-        _ => base,
-    }
+    })
 }
 
 const fn failure_kind_label(kind: FailureKind) -> &'static str {

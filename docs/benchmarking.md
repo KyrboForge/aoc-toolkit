@@ -40,7 +40,7 @@ cache and on-demand fetch path as `aoc run`.
 
 ## History and comparison (`aoc bench history`, `aoc bench compare`)
 
-Unless `--no-history` is passed, `aoc bench` saves an answer-free summary record under `.aoc-toolkit/benchmarks/<language>/runs/<run-id>.json` and prints a concise comparison against the previous comparable run. You can also inspect and compare saved runs completely offline (or via the TUI Benchmark Workspace):
+Unless `--no-history` is passed, `aoc bench` saves an answer-free summary record under `.aoc-toolkit/benchmarks/<language>/runs/<run-id>.json` and prints a concise per-part comparison against the most recent earlier comparable run of each part. Verdicts are shown only when input identity, runtime and hardware identity are known and equal; otherwise deltas are descriptive with no verdict. You can also inspect and compare saved runs completely offline (or via the TUI Benchmark Workspace):
 
 ```sh
 aoc bench history                         # Latest 20 runs for the project language
