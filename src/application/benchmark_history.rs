@@ -978,7 +978,15 @@ profile = "release"
     fn records_mixed_and_typed_failure_runs_without_sensitive_diagnostics() {
         let root = tempdir().unwrap();
         let project = test_project(root.path());
-        let request = BenchmarkRequest::new(RunOptions::default(), 3, 1).unwrap();
+        let request = BenchmarkRequest::new(
+            RunOptions {
+                all: true,
+                ..RunOptions::default()
+            },
+            3,
+            1,
+        )
+        .unwrap();
 
         let mixed = record_execution_with_context(
             &project,

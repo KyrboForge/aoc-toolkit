@@ -309,6 +309,18 @@ impl PartRecord {
         }
     }
 
+    /// Returns the phase, hiding a `Measured` phase unless the whole part succeeded.
+    ///
+    /// A failed part discards all of its samples, so a `Measured` phase of a
+    /// failed or incomplete part is never a usable measurement.
+    #[must_use]
+    pub const fn usable_phase(&self, phase: PhaseKind) -> &PhaseRecord {
+        match self.phase(phase) {
+            PhaseRecord::Measured(_) if !self.is_success() => &PhaseRecord::Missing,
+            other => other,
+        }
+    }
+
     /// Returns `true` when either phase failed.
     #[must_use]
     pub const fn is_failed(&self) -> bool {
@@ -522,6 +534,11 @@ pub enum RecordError {
     #[error("Invalid benchmark history field `{field}`")]
     InvalidField { field: &'static str },
 
+    #[error(
+        "Benchmark history run id timestamp does not match `recorded_at` at millisecond precision"
+    )]
+    RunIdTimestampMismatch,
+
     #[error("Invalid benchmark history selection metadata")]
     InvalidSelection,
 
@@ -559,10 +576,15 @@ impl BenchmarkRecord {
         if !is_valid_run_id(self.run_id.as_str()) {
             return Err(RecordError::InvalidRunId);
         }
-        if self.recorded_at.len() > MAX_SHORT_ID_LEN
-            || parse_rfc3339_utc_nanos(&self.recorded_at).is_none()
-        {
+        if self.recorded_at.len() > MAX_SHORT_ID_LEN {
             return Err(RecordError::InvalidTimestamp);
+        }
+        let recorded_nanos =
+            parse_rfc3339_utc_nanos(&self.recorded_at).ok_or(RecordError::InvalidTimestamp)?;
+        // Listing and pagination order by file name (run id); comparison orders
+        // by `recorded_at`. Equal millisecond timestamps keep both orders identical.
+        if run_id_unix_millis(self.run_id.as_str()) != Some(recorded_nanos / 1_000_000) {
+            return Err(RecordError::RunIdTimestampMismatch);
         }
         validate_metadata_header(self)?;
         validate_selection(&self.selection)?;
@@ -854,23 +876,45 @@ fn validate_parts(parts: &[PartRecord], selection: &SelectionMetadata) -> Result
     validate_selection_completeness(parts, selection, &seen)
 }
 
-/// A selection without a part filter requires both parts for every recorded day;
-/// a year-and-day selection must record exactly that one day.
+/// Milliseconds since the Unix epoch encoded by a validated run id prefix.
+fn run_id_unix_millis(raw: &str) -> Option<u128> {
+    let bytes = raw.as_bytes();
+    let year = parse_ascii_digits_u16(bytes.get(0..4)?)?;
+    let month = parse_ascii_digits_u8(bytes.get(4..6)?)?;
+    let day = parse_ascii_digits_u8(bytes.get(6..8)?)?;
+    let hour = parse_ascii_digits_u8(bytes.get(9..11)?)?;
+    let minute = parse_ascii_digits_u8(bytes.get(11..13)?)?;
+    let second = parse_ascii_digits_u8(bytes.get(13..15)?)?;
+    let millis = parse_ascii_digits_u16(bytes.get(15..18)?)?;
+    let iso = format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z");
+    Some(parse_rfc3339_utc_nanos(&iso)? / 1_000_000 + u128::from(millis))
+}
+
+/// Without `all`, a record describes exactly one resolved `(year, day)`: one part
+/// when a part filter is set, otherwise both parts. Explicit selectors must match
+/// (unset ones were resolved from project defaults). `all` records may span days
+/// but every recorded day needs both parts.
 fn validate_selection_completeness(
     parts: &[PartRecord],
     selection: &SelectionMetadata,
     seen: &HashSet<(u16, u8, u8)>,
 ) -> Result<(), RecordError> {
-    if selection.part.is_none()
+    if (selection.all || selection.part.is_none())
         && parts
             .iter()
             .any(|entry| !seen.contains(&(entry.year, entry.day, 3 - entry.part)))
     {
         return Err(RecordError::InvalidParts);
     }
-    if selection.year.is_some()
-        && selection.day.is_some()
-        && parts.len() != if selection.part.is_some() { 1 } else { 2 }
+    if selection.all {
+        return Ok(());
+    }
+    let first = &parts[0];
+    let expected = if selection.part.is_some() { 1 } else { 2 };
+    if parts.len() != expected
+        || parts
+            .iter()
+            .any(|entry| (entry.year, entry.day) != (first.year, first.day))
     {
         return Err(RecordError::InvalidParts);
     }
@@ -881,25 +925,22 @@ fn validate_part_phases(
     entry: &PartRecord,
     selection: &SelectionMetadata,
 ) -> Result<(), RecordError> {
-    // Allowed outcomes:
+    // A failed part discards all of its samples (runner contract), so only:
     // - success: parse and execute both Measured;
     // - parse Failed (stage input, construction or parse) with execute Missing;
-    // - execute Failed (stage execute, teardown or verification) with parse
-    //   Missing or Measured (never Failed, never Measured after a failure).
-    // Everything else (Measured/Missing mixes, Missing/Missing, double failure)
-    // is rejected.
+    // - parse Missing with execute Failed (stage execute, teardown or verification).
+    // Everything else (any Measured next to a failure or Missing, Missing/Missing,
+    // double failure) is rejected.
     let consistent = match (&entry.parse, &entry.execute) {
         (PhaseRecord::Measured(_), PhaseRecord::Measured(_)) => true,
         (PhaseRecord::Failed(failure), PhaseRecord::Missing) => matches!(
             failure.stage,
             FailureStage::Input | FailureStage::Construction | FailureStage::Parse
         ),
-        (PhaseRecord::Missing | PhaseRecord::Measured(_), PhaseRecord::Failed(failure)) => {
-            matches!(
-                failure.stage,
-                FailureStage::Execute | FailureStage::Teardown | FailureStage::Verification
-            )
-        }
+        (PhaseRecord::Missing, PhaseRecord::Failed(failure)) => matches!(
+            failure.stage,
+            FailureStage::Execute | FailureStage::Teardown | FailureStage::Verification
+        ),
         _ => false,
     };
     if !consistent {
@@ -1075,6 +1116,20 @@ pub(crate) mod test_support {
         }
     }
 
+    /// RFC 3339 timestamp that agrees with the millisecond stamp in `run_id`.
+    pub(crate) fn timestamp_for_run_id(run_id: &str) -> String {
+        format!(
+            "{}-{}-{}T{}:{}:{}.{}Z",
+            &run_id[0..4],
+            &run_id[4..6],
+            &run_id[6..8],
+            &run_id[9..11],
+            &run_id[11..13],
+            &run_id[13..15],
+            &run_id[15..18]
+        )
+    }
+
     pub(crate) fn valid_record(run_id: &str, recorded_at: &str) -> BenchmarkRecord {
         BenchmarkRecord {
             schema_version: HISTORY_SCHEMA_VERSION,
@@ -1150,14 +1205,14 @@ mod tests {
         for invalid in [
             "",
             "../evil",
-            "20261202T003710123Z-ABCDEF12",
-            "20261202T003710123Z-1234567",
-            "20261202T003710123Z-123456789",
+            "20261202T003710000Z-ABCDEF12",
+            "20261202T003710000Z-1234567",
+            "20261202T003710000Z-123456789",
             "20260229T003710123Z-01234567",
             "20261202T243710123Z-01234567",
-            "20261202T003710123Z_01234567",
+            "20261202T003710000Z_01234567",
             "20261202t003710123Z-01234567",
-            "20261202T003710123Z-0123456g",
+            "20261202T003710000Z-0123456g",
         ] {
             assert!(
                 matches!(RunId::parse(invalid), Err(RecordError::InvalidRunId)),
@@ -1216,7 +1271,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_statistics_timestamps_and_outcome_combinations() {
-        let mut bad_stats = valid_record("20261202T003710123Z-01234567", "2026-12-02T00:37:10Z");
+        let mut bad_stats = valid_record("20261202T003710000Z-01234567", "2026-12-02T00:37:10Z");
         bad_stats.parts[0].parse = PhaseRecord::Measured(stats(200, 100, 150, 300, 100));
         assert!(matches!(
             bad_stats.validate(),
@@ -1231,7 +1286,7 @@ mod tests {
         ));
 
         let mut oversized_sample =
-            valid_record("20261202T003710123Z-01234567", "2026-12-02T00:37:10Z");
+            valid_record("20261202T003710000Z-01234567", "2026-12-02T00:37:10Z");
         oversized_sample.parts[0].execute =
             PhaseRecord::Measured(stats(1, 2, 2, MAX_SAMPLE_NS + 1, 100));
         assert!(matches!(
@@ -1239,7 +1294,7 @@ mod tests {
             Err(RecordError::InvalidStatistics { .. })
         ));
 
-        let mut bad_ts = valid_record("20261202T003710123Z-01234567", "not-a-timestamp");
+        let mut bad_ts = valid_record("20261202T003710000Z-01234567", "not-a-timestamp");
         assert!(matches!(
             bad_ts.validate(),
             Err(RecordError::InvalidTimestamp)
@@ -1250,14 +1305,14 @@ mod tests {
             Err(RecordError::InvalidTimestamp)
         ));
 
-        let mut bad_summary = valid_record("20261202T003710123Z-01234567", "2026-12-02T00:37:10Z");
+        let mut bad_summary = valid_record("20261202T003710000Z-01234567", "2026-12-02T00:37:10Z");
         bad_summary.summary.status = RecordStatus::Partial;
         assert!(matches!(
             bad_summary.validate(),
             Err(RecordError::InvalidOutcomeCombination)
         ));
 
-        let mut missing_both = valid_record("20261202T003710123Z-01234567", "2026-12-02T00:37:10Z");
+        let mut missing_both = valid_record("20261202T003710000Z-01234567", "2026-12-02T00:37:10Z");
         missing_both.parts[0].parse = PhaseRecord::Missing;
         missing_both.parts[0].execute = PhaseRecord::Missing;
         assert!(matches!(
@@ -1268,7 +1323,7 @@ mod tests {
 
     #[test]
     fn rejects_absolute_paths_and_control_chars_in_metadata() {
-        let mut record = valid_record("20261202T003710123Z-01234567", "2026-12-02T00:37:10Z");
+        let mut record = valid_record("20261202T003710000Z-01234567", "2026-12-02T00:37:10Z");
         record.runtime = Metadata::Available("/Users/secret/.rustup/rustc".to_owned());
         assert!(matches!(
             record.validate(),
@@ -1282,7 +1337,7 @@ mod tests {
         ));
     }
 
-    const RUN: &str = "20261202T003710123Z-01234567";
+    const RUN: &str = "20261202T003710000Z-01234567";
     const TS: &str = "2026-12-02T00:37:10Z";
 
     fn failure(stage: FailureStage, kind: FailureKind) -> FailureRecord {
@@ -1320,6 +1375,9 @@ mod tests {
             (panic(FailureStage::Parse), m()),
             (panic(FailureStage::Parse), panic(FailureStage::Execute)),
             (m(), panic(FailureStage::Parse)),
+            // A failed part discards all samples: no Measured phase next to a failure.
+            (m(), panic(FailureStage::Execute)),
+            (m(), panic(FailureStage::Teardown)),
             (panic(FailureStage::Execute), PhaseRecord::Missing),
             (PhaseRecord::Missing, panic(FailureStage::Construction)),
         ] {
@@ -1338,15 +1396,14 @@ mod tests {
 
     #[test]
     fn accepts_failures_consistent_with_their_stage() {
-        let m = PhaseRecord::Measured(stats(100, 110, 112, 140, 100));
         let panic = |stage| PhaseRecord::Failed(failure(stage, FailureKind::Panic));
         for (parse, execute) in [
             (panic(FailureStage::Parse), PhaseRecord::Missing),
             (panic(FailureStage::Construction), PhaseRecord::Missing),
             (PhaseRecord::Missing, panic(FailureStage::Execute)),
-            (m.clone(), panic(FailureStage::Teardown)),
+            (PhaseRecord::Missing, panic(FailureStage::Teardown)),
             (
-                m,
+                PhaseRecord::Missing,
                 PhaseRecord::Failed(failure(
                     FailureStage::Verification,
                     FailureKind::AnswerMismatch,
@@ -1478,5 +1535,156 @@ mod tests {
             BenchmarkRecord::from_json_slice(&serde_json::to_vec(&value).unwrap()),
             Err(RecordError::Json(_))
         ));
+    }
+
+    #[test]
+    fn rejects_run_id_timestamp_that_differs_from_recorded_at() {
+        for recorded_at in [
+            "2026-12-02T00:37:10.124Z",
+            "2026-12-02T00:37:11.000Z",
+            "2026-12-03T00:37:10.000Z",
+        ] {
+            assert!(matches!(
+                valid_record(RUN, recorded_at).validate(),
+                Err(RecordError::RunIdTimestampMismatch)
+            ));
+        }
+        for recorded_at in [
+            TS,
+            "2026-12-02T00:37:10.000Z",
+            "2026-12-02T00:37:10.000000Z",
+        ] {
+            assert!(valid_record(RUN, recorded_at).validate().is_ok());
+        }
+        let run = "20261202T003710123Z-01234567";
+        assert!(
+            valid_record(run, "2026-12-02T00:37:10.123Z")
+                .validate()
+                .is_ok()
+        );
+        assert!(
+            valid_record(run, "2026-12-02T00:37:10.123999Z")
+                .validate()
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn run_id_order_matches_chronological_order() {
+        let early = valid_record("20261202T000001000Z-ffffffff", "2026-12-02T00:00:01Z");
+        let late = valid_record("20261202T000001001Z-00000000", "2026-12-02T00:00:01.001Z");
+        assert_eq!(
+            early.run_id.cmp(&late.run_id),
+            early.cmp_chronological(&late)
+        );
+    }
+
+    #[test]
+    fn rejects_non_all_records_that_do_not_describe_one_day() {
+        let extra = |record: &BenchmarkRecord, day: u8, part: u8| {
+            let mut entry = record.parts[0].clone();
+            entry.day = day;
+            entry.part = part;
+            entry
+        };
+        let resolve = |record: &mut BenchmarkRecord| {
+            record.selection.year = None;
+            record.selection.day = None;
+            record.summary.parts_total = record.parts.len();
+            record.summary.parts_ok = record.parts.len();
+        };
+
+        // Two different days, selectors resolved from defaults.
+        let mut two_days = valid_record(RUN, TS);
+        two_days.selection.part = None;
+        resolve(&mut two_days);
+        two_days.parts.push(extra(&two_days, 7, 2));
+        two_days.parts.push(extra(&two_days, 8, 1));
+        two_days.parts.push(extra(&two_days, 8, 2));
+        resolve(&mut two_days);
+        assert!(matches!(
+            two_days.validate(),
+            Err(RecordError::InvalidParts)
+        ));
+
+        // Explicit day with parts of another day.
+        let mut explicit_day = two_days.clone();
+        explicit_day.selection.day = Some(7);
+        assert!(matches!(
+            explicit_day.validate(),
+            Err(RecordError::InvalidParts)
+        ));
+
+        // Single-part selection with two parts and unresolved year/day.
+        let mut single_two = valid_record(RUN, TS);
+        single_two.parts.push(extra(&single_two, 7, 2));
+        resolve(&mut single_two);
+        assert!(matches!(
+            single_two.validate(),
+            Err(RecordError::InvalidParts)
+        ));
+
+        // Whole-day selection with part 2 missing.
+        let mut missing_two = valid_record(RUN, TS);
+        missing_two.selection.part = None;
+        resolve(&mut missing_two);
+        assert!(matches!(
+            missing_two.validate(),
+            Err(RecordError::InvalidParts)
+        ));
+
+        // Part filter that does not match the recorded part.
+        let mut wrong_part = valid_record(RUN, TS);
+        wrong_part.selection.part = Some(2);
+        assert!(matches!(
+            wrong_part.validate(),
+            Err(RecordError::InvalidParts)
+        ));
+    }
+
+    #[test]
+    fn accepts_resolved_one_day_and_all_batch_records() {
+        let mut entry2 = valid_record(RUN, TS).parts[0].clone();
+        entry2.part = 2;
+
+        let mut whole_day = valid_record(RUN, TS);
+        whole_day.selection.year = None;
+        whole_day.selection.day = None;
+        whole_day.selection.part = None;
+        whole_day.parts.push(entry2.clone());
+        whole_day.summary.parts_total = 2;
+        whole_day.summary.parts_ok = 2;
+        assert!(whole_day.validate().is_ok());
+
+        let mut single = valid_record(RUN, TS);
+        single.selection.year = None;
+        single.selection.day = None;
+        assert!(single.validate().is_ok());
+
+        let mut batch = whole_day.clone();
+        batch.selection.all = true;
+        for day in [8, 9] {
+            for part in [1, 2] {
+                let mut entry = entry2.clone();
+                entry.day = day;
+                entry.part = part;
+                batch.parts.push(entry);
+            }
+        }
+        batch.summary.parts_total = 6;
+        batch.summary.parts_ok = 6;
+        assert!(batch.validate().is_ok());
+    }
+
+    #[test]
+    fn usable_phase_hides_measurements_of_failed_or_incomplete_parts() {
+        let m = || PhaseRecord::Measured(stats(100, 110, 112, 140, 100));
+        let mut part = valid_record(RUN, TS).parts.remove(0);
+        assert!(part.usable_phase(PhaseKind::Parse).measured().is_some());
+        part.execute = PhaseRecord::Missing;
+        part.parse = m();
+        assert!(part.usable_phase(PhaseKind::Parse).measured().is_none());
+        part.execute = PhaseRecord::Failed(failure(FailureStage::Execute, FailureKind::Panic));
+        assert!(part.usable_phase(PhaseKind::Parse).measured().is_none());
     }
 }

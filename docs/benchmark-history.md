@@ -207,8 +207,9 @@ Each schema-v1 record stores:
   - `input_identity`: `Metadata<String>` (currently `unavailable: not_collected`).
 - **Outcomes**:
   - `parts`: per `(year, day, part)` `parse` and `execute` phase outcomes — `measured` (`samples`, `min_ns`, `median_ns`, `mean_ns`, `max_ns`), `failed` (typed `stage`, `kind`, `phase`, `iteration`, `completed_iterations`; no free-text message is stored), or `missing`.
-    - A part is successful only when both `parse` and `execute` are `measured`. Valid failed parts have `parse` failed (stage `input`, `construction` or `parse`) with `execute` `missing`, or `execute` failed (stage `execute`, `teardown` or `verification`) with `parse` `missing` or `measured`. Any other combination, including `measured`/`missing` mixes, is rejected.
-    - Without a `part` filter every recorded day must contain both parts; with `year` and `day` the record holds only that day. Measured statistics must be consistent with `samples` (ordering, bounds, exact values for 1, 2 or 3 samples or equal min/max, and a rounded mean within the possible range).
+    - A part is successful only when both `parse` and `execute` are `measured`. Valid failed parts have `parse` failed (stage `input`, `construction` or `parse`) with `execute` `missing`, or `parse` `missing` with `execute` failed (stage `execute`, `teardown` or `verification`). A failed part discards all of its samples, so any other combination is rejected, including `measured` next to `failed` or `missing`. Comparison and trend extraction only use phases of fully successful parts.
+    - A record without `all` describes exactly one resolved `(year, day)` even when `selection.year`/`day` are `null` (resolved from project defaults): with a `part` filter it holds that single part, otherwise parts 1 and 2; explicit selectors must match the recorded parts. With `all`, every recorded day must contain both parts.
+    - The timestamp encoded in the run ID must equal `recorded_at` at millisecond precision, so file-name order, cursor pagination, baseline early termination and comparison all share one chronological order. Measured statistics must be consistent with `samples` (ordering, bounds, exact values for 1, 2 or 3 samples or equal min/max, and a rounded mean within the possible range).
     - Records that violate these rules (or contain a legacy `message` field) are invalid: `list` reports them as warnings and `load` fails, and the files are never modified or deleted.
   - `summary`: `{ parts_total, parts_ok, parts_failed, status }`.
 
@@ -231,6 +232,8 @@ When no `--baseline` is given (`aoc bench` post-run comparison and `aoc bench co
 ### Trend grouping
 
 A trend series is anchored to the newest valid measurement. Other points join only if project, language, profile, OS, architecture, methodology, input identity, runtime and hardware equal the anchor. Unknown never equals known; points whose value is unknown on both sides group together. Excluded points are counted and the TUI note names the differing axes (for example `1 excluded: differs in build profile`).
+
+The Trend tab is a descriptive timing history, not a verified trend. Whenever input identity, runtime or hardware among the plotted points is unverified (unknown input identity, unavailable runtime, hardware not identified such as a logical CPU count only), the summary area shows an `Unverified: input, runtime, hardware` line (listing only the affected axes) next to the exclusion note. It is derived from the same caveats that withhold verdicts in `compare`, and it is absent when all plotted points are verified comparable. The tab never attributes timing differences to solver changes.
 
 ### Percentage interpretation and noise band
 

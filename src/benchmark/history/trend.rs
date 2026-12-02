@@ -116,7 +116,7 @@ pub fn trend_points<'a>(
         .filter(|record| filter.matches(record))
         .filter_map(|record| {
             let part_record = record.part(year, day, part)?;
-            let PhaseRecord::Measured(stats) = part_record.phase(phase) else {
+            let PhaseRecord::Measured(stats) = part_record.usable_phase(phase) else {
                 return None;
             };
             Some((record, stats.median_ns))
@@ -439,5 +439,43 @@ mod tests {
         assert_eq!(series.points.len(), 2);
         assert_eq!(series.excluded.len(), 1);
         assert_eq!(series.excluded[0].reasons, vec![TrendExclusion::Runtime]);
+    }
+
+    #[test]
+    fn ignores_measurements_of_failed_or_incomplete_parts() {
+        let ok = measured_run(
+            "20261202T000001000Z-00000001",
+            "2026-12-02T00:00:01Z",
+            "release",
+            10,
+        );
+        // Hand-built records bypassing validation: a Measured phase beside a failure or gap.
+        let mut incomplete = measured_run(
+            "20261202T000002000Z-00000002",
+            "2026-12-02T00:00:02Z",
+            "release",
+            20,
+        );
+        incomplete.parts[0].parse = PhaseRecord::Missing;
+        let mut failed = measured_run(
+            "20261202T000003000Z-00000003",
+            "2026-12-02T00:00:03Z",
+            "release",
+            30,
+        );
+        failed.parts[0].execute = PhaseRecord::Failed(FailureRecord {
+            stage: FailureStage::Execute,
+            kind: FailureKind::Panic,
+            phase: Some(FailurePhase::Measured),
+            iteration: Some(1),
+            completed_iterations: 0,
+        });
+        let records = [ok, incomplete, failed];
+        for phase in [PhaseKind::Parse, PhaseKind::Execute] {
+            let series = trend_points(&records, 2024, 7, 1, phase, &TrendFilter::default());
+            assert_eq!(series.points.len(), 1, "{phase}");
+            assert_eq!(series.points[0].run_id, records[0].run_id);
+            assert_eq!(series.excluded, Vec::new());
+        }
     }
 }

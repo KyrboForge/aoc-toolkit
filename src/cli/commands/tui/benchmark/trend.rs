@@ -8,8 +8,8 @@ use ratatui::{
 };
 
 use crate::benchmark::history::{
-    BenchmarkRecord, ExcludedTrendPoint, PhaseKind, PhaseRecord, TrendExclusion, TrendFilter,
-    TrendPoint, TrendSeries, trend_points,
+    BenchmarkRecord, Caveat, ComparePolicy, ExcludedTrendPoint, MetadataField, PhaseKind,
+    PhaseRecord, TrendExclusion, TrendFilter, TrendPoint, TrendSeries, compare, trend_points,
 };
 use crate::cli::commands::tui::picker::Puzzle;
 
@@ -76,6 +76,9 @@ pub(crate) struct TrendAnalysis<'a> {
     pub total_part_records: usize,
     pub excluded_failed_or_missing: usize,
     pub excluded: Vec<ExcludedTrendPoint>,
+    /// Axes (`input`, `runtime`, `hardware`) whose comparability among the
+    /// plotted points is unverified, per the shared verdict policy.
+    pub unverified: Vec<&'static str>,
 }
 
 pub(crate) fn analyze_trend(
@@ -117,13 +120,73 @@ pub(crate) fn analyze_trend(
         .last()
         .and_then(|latest| records.iter().find(|r| r.run_id == latest.run_id));
 
+    let unverified = anchor.map_or_else(Vec::new, |anchor| {
+        unverified_axes(
+            anchor,
+            points.iter().filter_map(|p| find_record(records, p)),
+        )
+    });
+
     TrendAnalysis {
         points,
         anchor,
         total_part_records,
         excluded_failed_or_missing,
         excluded,
+        unverified,
     }
+}
+
+fn find_record<'a>(
+    records: &'a [BenchmarkRecord],
+    point: &TrendPoint,
+) -> Option<&'a BenchmarkRecord> {
+    records.iter().find(|r| r.run_id == point.run_id)
+}
+
+/// Uses the comparison policy that withholds verdicts: any caveat with
+/// `withholds_verdict` between the anchor and a plotted record (the anchor
+/// itself included) marks that axis as unverified.
+fn unverified_axes<'a>(
+    anchor: &BenchmarkRecord,
+    plotted: impl Iterator<Item = &'a BenchmarkRecord>,
+) -> Vec<&'static str> {
+    let mut axes = Vec::new();
+    for record in plotted {
+        let comparison = compare(anchor, record, ComparePolicy::default());
+        for caveat in comparison.comparability.caveats() {
+            let label = match caveat {
+                Caveat::UnknownInputIdentity => "input",
+                Caveat::MissingMetadata(MetadataField::Runtime)
+                | Caveat::DifferentRuntimeVersion => "runtime",
+                Caveat::MissingMetadata(MetadataField::Hardware)
+                | Caveat::DifferentHardware
+                | Caveat::HardwareNotIdentified => "hardware",
+                _ => continue,
+            };
+            if !axes.contains(&label) {
+                axes.push(label);
+            }
+        }
+    }
+    axes.sort_by_key(|label| {
+        ["input", "runtime", "hardware"]
+            .iter()
+            .position(|a| a == label)
+    });
+    axes
+}
+
+fn unverified_note(analysis: &TrendAnalysis<'_>, width: usize) -> Option<String> {
+    if analysis.unverified.is_empty() {
+        return None;
+    }
+    let list = analysis.unverified.join(", ");
+    Some(if width >= 72 {
+        format!("Unverified: {list} · descriptive timing history, not a verified trend")
+    } else {
+        format!("Unverified: {list}")
+    })
 }
 
 const fn empty_analysis<'a>() -> TrendAnalysis<'a> {
@@ -133,6 +196,7 @@ const fn empty_analysis<'a>() -> TrendAnalysis<'a> {
         total_part_records: 0,
         excluded_failed_or_missing: 0,
         excluded: Vec::new(),
+        unverified: Vec::new(),
     }
 }
 
@@ -263,6 +327,9 @@ fn draw_series(
         width,
     );
     summary_lines.push(Line::from(format::truncate_ellipsis(&stats_line, width)));
+    if let Some(note) = unverified_note(analysis, width) {
+        summary_lines.push(Line::from(format::truncate_ellipsis(&note, width)).yellow());
+    }
     if let Some(note) = exclusion_note(analysis) {
         summary_lines.push(Line::from(format::truncate_ellipsis(&note, width)));
     }

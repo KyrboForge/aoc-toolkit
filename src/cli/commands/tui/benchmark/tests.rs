@@ -958,6 +958,87 @@ fn trend_handles_huge_failed_missing_mixed_profile_and_switching() {
     assert_eq!(workspace.trend.selector.phase, PhaseKind::Execute);
 }
 
+fn trend_workspace(unknown_input: bool, logical_cpus_only: bool) -> BenchmarkWorkspace {
+    let mut workspace = BenchmarkWorkspace::new(false);
+    workspace.open = true;
+    workspace.puzzle = Some((2025, 12));
+    workspace.tab = BenchmarkTab::Trend;
+    workspace.window.loaded = true;
+    workspace.records = (1..=3_u64)
+        .map(|n| {
+            let mut record = sample_record(
+                &format!("2026120{n}T100000000Z-0000000{n}"),
+                &format!("2026-12-0{n}T10:00:00.000Z"),
+                2025,
+                12,
+                "release",
+                "linux",
+                "x86_64",
+                vec![measured_part(2025, 12, 1, 10 * n, 100 * n)],
+            );
+            if unknown_input {
+                record.input_identity = Metadata::Unavailable(
+                    crate::benchmark::history::MetadataUnavailableReason::NotCollected,
+                );
+            }
+            if logical_cpus_only {
+                record.environment.hardware = Metadata::Available("8 logical cpus".to_owned());
+            }
+            record
+        })
+        .collect();
+    workspace
+}
+
+#[test]
+fn trend_caveat_is_shown_when_comparability_is_unverified_and_stays_visible_when_small() {
+    let mut workspace = trend_workspace(true, true);
+    let wide = render_workspace(&mut workspace, 80, 24);
+    assert!(wide.contains("Unverified: input, hardware"), "{wide}");
+    assert!(wide.contains("descriptive timing history"), "{wide}");
+    let small = render_workspace(&mut workspace, 40, 12);
+    assert!(small.contains("Unverified: input, hardware"), "{small}");
+
+    // The caveat and the exclusion note share the summary area.
+    workspace.records.push(sample_record(
+        "20261130T100000000Z-00000004",
+        "2026-11-30T10:00:00.000Z",
+        2025,
+        12,
+        "dev",
+        "linux",
+        "x86_64",
+        vec![measured_part(2025, 12, 1, 1, 1)],
+    ));
+    let both = render_workspace(&mut workspace, 40, 12);
+    assert!(both.contains("Unverified: "), "{both}");
+    assert!(both.contains("1 excluded"), "{both}");
+
+    for screen in [wide, small, both] {
+        let lower = screen.to_lowercase();
+        for causal in [
+            "improved",
+            "regress",
+            "your change",
+            "caused",
+            "faster",
+            "slower",
+        ] {
+            assert!(!lower.contains(causal), "{causal}: {screen}");
+        }
+    }
+}
+
+#[test]
+fn trend_caveat_is_absent_for_verified_comparable_points() {
+    let mut workspace = trend_workspace(false, false);
+    for (w, h) in [(80, 24), (40, 12)] {
+        let out = render_workspace(&mut workspace, w, h);
+        assert!(out.contains("3 pts"), "{out}");
+        assert!(!out.contains("Unverified"), "{out}");
+    }
+}
+
 #[test]
 fn small_terminals_and_help_screen_render_cleanly_without_panics() {
     let mut picker = Picker::new(true);

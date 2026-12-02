@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use super::record::{BenchmarkRecord, Metadata, PartRecord, PhaseRecord, RunId};
+use super::record::{BenchmarkRecord, Metadata, PartRecord, PhaseKind, PhaseRecord, RunId};
 
 /// Percentage difference threshold (5%) below which timings are classified as
 /// [`Change::Similar`].
@@ -394,13 +394,7 @@ fn compare_with_part_predicate(
         let parts = if policy.allow_incomparable {
             matched
                 .into_iter()
-                .map(|(key, b_part, t_part)| PartComparison {
-                    year: key.year,
-                    day: key.day,
-                    part: key.part,
-                    parse: compare_phase(&b_part.parse, &t_part.parse, false),
-                    execute: compare_phase(&b_part.execute, &t_part.execute, false),
-                })
+                .map(|(key, b_part, t_part)| compare_part(key, b_part, t_part, false))
                 .collect()
         } else {
             Vec::new()
@@ -425,13 +419,7 @@ fn compare_with_part_predicate(
     let verdicts = comparability.verdicts_allowed();
     let parts = matched
         .into_iter()
-        .map(|(key, b_part, t_part)| PartComparison {
-            year: key.year,
-            day: key.day,
-            part: key.part,
-            parse: compare_phase(&b_part.parse, &t_part.parse, verdicts),
-            execute: compare_phase(&b_part.execute, &t_part.execute, verdicts),
-        })
+        .map(|(key, b_part, t_part)| compare_part(key, b_part, t_part, verdicts))
         .collect();
 
     Comparison {
@@ -539,6 +527,29 @@ fn hardware_is_identified(hardware: &str) -> bool {
     hardware
         .strip_suffix(" logical cpus")
         .is_none_or(|count| count.is_empty() || !count.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Compares both phases of a matched part, using only phases of fully successful parts.
+fn compare_part(
+    key: PartKey,
+    baseline: &PartRecord,
+    target: &PartRecord,
+    include_verdict: bool,
+) -> PartComparison {
+    let phase = |kind| {
+        compare_phase(
+            baseline.usable_phase(kind),
+            target.usable_phase(kind),
+            include_verdict,
+        )
+    };
+    PartComparison {
+        year: key.year,
+        day: key.day,
+        part: key.part,
+        parse: phase(PhaseKind::Parse),
+        execute: phase(PhaseKind::Execute),
+    }
 }
 
 fn compare_phase(
@@ -828,25 +839,59 @@ mod tests {
                 reason: PhaseExclusionReason::TargetFailed,
             }
         );
+    }
 
-        // Parse succeeds on target while execute only missing on baseline.
-        let (mut b2, mut t2) = fully_comparable_pair(500, 500);
-        b2.parts[0].parse = PhaseRecord::Missing;
-        t2.parts[0].parse = PhaseRecord::Measured(stats(100, 100, 100, 100, 100));
-        t2.parts[0].execute = PhaseRecord::Measured(stats(1_000, 1_000, 1_000, 1_000, 100));
-        let cmp2 = compare(&b2, &t2, ComparePolicy::default());
+    #[test]
+    fn ignores_measurements_of_failed_or_incomplete_parts() {
+        let panic = PhaseRecord::Failed(FailureRecord {
+            stage: FailureStage::Execute,
+            kind: FailureKind::Panic,
+            phase: Some(FailurePhase::Measured),
+            iteration: Some(1),
+            completed_iterations: 0,
+        });
+        // Hand-built records that bypass validation: one phase still looks measured.
+        let (mut b, t) = fully_comparable_pair(500, 1_000);
+        b.parts[0].parse = PhaseRecord::Missing;
+        let cmp = compare(&b, &t, ComparePolicy::default());
+        for phase in [cmp.parts[0].parse, cmp.parts[0].execute] {
+            assert_eq!(
+                phase,
+                PhaseComparison::Excluded {
+                    reason: PhaseExclusionReason::BaselineMissing,
+                }
+            );
+        }
+
+        let (b, mut t) = fully_comparable_pair(500, 1_000);
+        t.parts[0].execute = panic;
+        let cmp = compare(&b, &t, ComparePolicy::default());
         assert_eq!(
-            cmp2.parts[0].parse,
+            cmp.parts[0].parse,
             PhaseComparison::Excluded {
-                reason: PhaseExclusionReason::BaselineMissing,
+                reason: PhaseExclusionReason::TargetMissing,
             }
         );
-        assert!(matches!(
-            cmp2.parts[0].execute,
-            PhaseComparison::Measured {
-                verdict: Some(Change::Slower),
-                ..
+        assert_eq!(
+            cmp.parts[0].execute,
+            PhaseComparison::Excluded {
+                reason: PhaseExclusionReason::TargetFailed,
             }
+        );
+
+        // The allow-incomparable path uses the same gate.
+        t.environment.os = "macos".to_owned();
+        let cmp = compare(
+            &b,
+            &t,
+            ComparePolicy {
+                allow_incomparable: true,
+            },
+        );
+        assert!(!cmp.comparability.is_comparable());
+        assert!(matches!(
+            cmp.parts[0].parse,
+            PhaseComparison::Excluded { .. }
         ));
     }
 

@@ -481,7 +481,8 @@ impl LocalHistoryStore {
             names.push(name.to_owned());
         }
 
-        // Newest first: run ids start with a sortable UTC timestamp.
+        // Newest first: run ids start with a sortable UTC timestamp. Validation pins that
+        // timestamp to `recorded_at`, so this equals the `(recorded_at, run_id)` order.
         names.sort_by(|lhs, rhs| rhs.cmp(lhs));
         if let Some(cursor) = cursor {
             names.retain(|name| name.as_str() < cursor.0.as_str());
@@ -736,7 +737,9 @@ mod tests {
     fn list_all(store: &LocalHistoryStore) -> Result<HistoryPage, HistoryStoreError> {
         store.query(&HistoryQuery::new(HistoryFilter::default(), usize::MAX))
     }
-    use crate::benchmark::history::record::test_support::{stats, valid_record};
+    use crate::benchmark::history::record::test_support::{
+        stats, timestamp_for_run_id, valid_record,
+    };
     use crate::benchmark::history::record::{PhaseRecord, RunId};
 
     fn runs_dir(root: &Path, language: &str) -> PathBuf {
@@ -854,7 +857,8 @@ mod tests {
                     barrier.wait();
                     for i in 0..per_thread {
                         let id = RunId::generate();
-                        let mut record = valid_record(id.as_str(), "2026-12-02T00:00:05.000Z");
+                        let mut record =
+                            valid_record(id.as_str(), &timestamp_for_run_id(id.as_str()));
                         record.parts[0].execute = PhaseRecord::Measured(stats(
                             u64::try_from(t_idx * 100 + i).unwrap() + 1,
                             u64::try_from(t_idx * 100 + i).unwrap() + 1,
@@ -973,7 +977,7 @@ mod tests {
     }
 
     fn tampered_bytes(id: &str, edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
-        let record = valid_record(id, "2026-12-02T00:00:01Z");
+        let record = valid_record(id, &timestamp_for_run_id(id));
         let mut value: serde_json::Value =
             serde_json::from_slice(&record.to_json_bytes().unwrap()).unwrap();
         edit(&mut value);
@@ -1023,6 +1027,29 @@ mod tests {
                     v["parts"][0]["execute"] = json!({ "status": "missing" });
                 }),
             ),
+            // Measured parse next to a failed execute (failed parts discard samples).
+            (
+                "20261202T000005000Z-00000005",
+                tampered_bytes("20261202T000005000Z-00000005", |v| {
+                    v["parts"][0]["execute"] = json!({
+                        "status": "failed",
+                        "failure": {
+                            "stage": "execute", "kind": "panic", "phase": "measured",
+                            "iteration": 1, "completed_iterations": 0
+                        }
+                    });
+                    v["summary"] = json!({
+                        "parts_total": 1, "parts_ok": 0, "parts_failed": 1, "status": "failed"
+                    });
+                }),
+            ),
+            // Run id timestamp differs from `recorded_at`.
+            (
+                "20261202T000006000Z-00000006",
+                tampered_bytes("20261202T000006000Z-00000006", |v| {
+                    v["recorded_at"] = json!("2026-12-02T00:00:07.000Z");
+                }),
+            ),
             // Statistics impossible for a single sample.
             (
                 "20261202T000002000Z-00000002",
@@ -1048,6 +1075,26 @@ mod tests {
                             "stage": "parse", "kind": "panic", "phase": "measured",
                             "iteration": 1, "completed_iterations": 0, "message": "boom"
                         }
+                    });
+                }),
+            ),
+            // Non-`all` selection resolved from defaults but spanning two days.
+            (
+                "20261202T000007000Z-00000007",
+                tampered_bytes("20261202T000007000Z-00000007", |v| {
+                    v["selection"]["year"] = json!(null);
+                    v["selection"]["day"] = json!(null);
+                    v["selection"]["part"] = json!(null);
+                    let part = v["parts"][0].clone();
+                    let mut other_day = part.clone();
+                    other_day["day"] = json!(8);
+                    let mut part_two = part.clone();
+                    part_two["part"] = json!(2);
+                    let mut other_day_two = other_day.clone();
+                    other_day_two["part"] = json!(2);
+                    v["parts"] = json!([part, part_two, other_day, other_day_two]);
+                    v["summary"] = json!({
+                        "parts_total": 4, "parts_ok": 4, "parts_failed": 0, "status": "success"
                     });
                 }),
             ),

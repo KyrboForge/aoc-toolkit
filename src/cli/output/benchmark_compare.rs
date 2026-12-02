@@ -391,7 +391,7 @@ mod tests {
             year: 2024,
             day: 7,
             part: 2,
-            parse: PhaseRecord::Measured(Statistics::from_samples(&[1_020, 1_020, 1_020]).unwrap()),
+            parse: PhaseRecord::Missing,
             execute: PhaseRecord::Failed(FailureRecord {
                 stage: FailureStage::Execute,
                 kind: FailureKind::Panic,
@@ -434,10 +434,11 @@ mod tests {
             "Year  Day  Part  Phase         Baseline         Target          Delta    Change  Verdict\n",
             "2024   07     1  parse             0 ns         500 ns        +500 ns       n/a  ▲ slower\n",
             "2024   07     1  execute       1.000 us         800 ns        -200 ns   -20.00%  ▼ faster\n",
-            "2024   07     2  parse         1.000 us       1.020 us         +20 ns    +2.00%  = similar (within noise ±5%)\n",
+            "2024   07     2  parse                -              -              -         -  excluded (target phase missing)\n",
             "2024   07     2  execute              -              -              -         -  excluded (target failed)\n",
             "\n",
             "Excluded phases (not numerically compared):\n",
+            "  2024 Day 07  part 2  parse: target phase missing\n",
             "  2024 Day 07  part 2  execute: target failed\n",
             "\n",
             "Unmatched parts (not compared):\n",
@@ -558,6 +559,13 @@ mod tests {
         let mut baseline =
             fixture_record("20261202T000001000Z-00000001", "2026-12-02T00:00:01.000Z");
         baseline.parts[0].parse = PhaseRecord::Missing;
+        baseline.parts[0].execute = PhaseRecord::Failed(FailureRecord {
+            stage: FailureStage::Execute,
+            kind: FailureKind::Panic,
+            phase: Some(FailurePhase::Measured),
+            iteration: Some(1),
+            completed_iterations: 0,
+        });
         let target = fixture_record("20261202T000002000Z-00000002", "2026-12-02T00:00:02.000Z");
 
         let cmp = compare(&baseline, &target, ComparePolicy::default());
@@ -566,7 +574,7 @@ mod tests {
         assert!(rendered.contains("Comparability: Comparable\n"));
         assert!(rendered.contains("excluded (baseline phase missing)"));
         assert!(rendered.contains("2024 Day 07  part 1  parse: baseline phase missing"));
-        assert!(rendered.contains("= similar (within noise ±5%)"));
+        assert!(rendered.contains("2024 Day 07  part 1  execute: baseline failed"));
         assert!(rendered.contains(MEDIANS_NOISE_NOTE));
     }
 }
