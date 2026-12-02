@@ -5,11 +5,13 @@ use std::sync::atomic::AtomicBool;
 
 use crate::application::run::RunOptions;
 use crate::benchmark::BenchmarkOptions;
+use crate::benchmark::history::Metadata;
 use crate::project::{Language, Project};
 
 pub(crate) mod benchmark;
 pub(crate) mod browser;
 mod process;
+pub(crate) use process::scrub_runner_env;
 pub mod rust;
 
 pub(crate) fn plan_cancellable(
@@ -34,5 +36,11 @@ pub(crate) fn benchmark(
         Language::Rust => rust::benchmark(
             project, selection, options, input_dir, read_limit, cancelled,
         ),
+    }
+}
+
+pub(crate) fn runtime_version(project: &Project) -> Metadata<String> {
+    match project.config.project.language {
+        Language::Rust => rust::runtime_version(project),
     }
 }

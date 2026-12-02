@@ -9,7 +9,7 @@ use process_wrap::std::CommandWrap;
 
 pub(super) const BENCHMARK_REPORT_FILE: &str = "AOC_TOOLKIT_RUNNER_BENCHMARK_REPORT_FILE";
 
-pub(super) fn scrub_runner_env(command: &mut Command) {
+pub(crate) fn scrub_runner_env(command: &mut Command) {
     for name in [
         "SESSION_ID",
         "AOC_TOOLKIT_RUNNER_REPORT_FILE",

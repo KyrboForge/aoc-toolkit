@@ -5,7 +5,7 @@ mod package;
 mod run;
 mod scaffold;
 
-pub(crate) use benchmark::benchmark;
+pub(crate) use benchmark::{benchmark, runtime_version};
 pub use run::run;
 
 pub(crate) use package::is_valid_package_name;

@@ -35,6 +35,18 @@ impl BenchmarkRequest {
         let options = BenchmarkOptions::new(iterations, warmup)?;
         Ok(Self { selection, options })
     }
+
+    /// Returns the validated puzzle selection for this request.
+    #[must_use]
+    pub const fn selection(&self) -> RunOptions {
+        self.selection
+    }
+
+    /// Returns the validated iteration and warmup counts for this request.
+    #[must_use]
+    pub const fn options(&self) -> BenchmarkOptions {
+        self.options
+    }
 }
 
 /// Host-side execution stages reported before long operations start.
@@ -47,6 +59,7 @@ pub enum BenchmarkPhase {
         iterations: u32,
         warmup: u32,
     },
+    Recording,
 }
 
 /// Validated benchmark results in plan order.

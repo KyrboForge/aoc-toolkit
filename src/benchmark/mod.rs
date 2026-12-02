@@ -1,5 +1,7 @@
 //! Shared benchmark options, timing statistics, and report protocol.
 
+#[cfg(feature = "cli")]
+pub mod history;
 mod options;
 mod report;
 mod stats;

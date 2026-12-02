@@ -7,6 +7,7 @@ use crate::application::init::InitError;
 use crate::application::new::NewError;
 use crate::application::progress::{LocalProgressStoreError, ReadmeWriteError, StarSyncError};
 use crate::application::run::RunError;
+use crate::benchmark::history::{HistoryQueryError, RunId};
 use crate::project::ProjectError;
 
 #[derive(Debug, thiserror::Error)]
@@ -38,6 +39,23 @@ pub enum CliError {
 
     #[error(transparent)]
     Benchmark(#[from] BenchmarkError),
+
+    #[error(transparent)]
+    BenchmarkHistoryQuery(#[from] HistoryQueryError),
+
+    #[error("{0}")]
+    BenchmarkHistory(String),
+
+    #[error("Baseline and target run IDs must be different (`{run_id}`)")]
+    SameCompareRunId { run_id: RunId },
+
+    #[error("Benchmark runs `{baseline}` and `{target}` are not comparable: {reasons}{hint}")]
+    IncomparableRuns {
+        baseline: RunId,
+        target: RunId,
+        reasons: String,
+        hint: &'static str,
+    },
 
     #[error(transparent)]
     Init(#[from] InitError),

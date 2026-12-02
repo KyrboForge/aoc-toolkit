@@ -22,7 +22,7 @@ pub enum Commands {
     /// Run Advent of Code solutions
     Run(RunArgs),
 
-    /// Benchmark Advent of Code solutions.
+    /// Benchmark Advent of Code solutions, or inspect and compare saved history
     Bench(BenchArgs),
 
     /// Generate and register a new puzzle solver

@@ -1,0 +1,952 @@
+use std::ffi::OsStr;
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+
+use tempfile::NamedTempFile;
+use thiserror::Error;
+
+use super::record::{BenchmarkRecord, MAX_RECORD_BYTES, RecordError, RunId, is_valid_language_id};
+
+/// Maximum number of `.json` files inspected in a single [`LocalHistoryStore::list`] scan.
+pub const MAX_RECORDS_SCANNED: usize = 10_000;
+
+const MAX_DIR_ENTRIES_READ: usize = 100_000;
+const STATE_DIR_NAME: &str = ".aoc-toolkit";
+const BENCHMARKS_DIR_NAME: &str = "benchmarks";
+const RUNS_DIR_NAME: &str = "runs";
+
+/// A validated record loaded from local project history along with its project-relative path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredRecord {
+    pub record: BenchmarkRecord,
+    pub relative_path: PathBuf,
+}
+
+/// Receipt returned after atomically persisting a [`BenchmarkRecord`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedRecord {
+    pub run_id: RunId,
+    pub relative_path: PathBuf,
+}
+
+/// Non-fatal diagnostic emitted when [`LocalHistoryStore::list`] skips an unusable entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryWarning {
+    pub file: String,
+    pub reason: HistoryWarningReason,
+}
+
+/// Typed reason a file in the history directory was skipped during listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HistoryWarningReason {
+    Io(String),
+    TooLarge,
+    SymbolicLink,
+    NotRegularFile,
+    InvalidJson,
+    UnsupportedSchema(u32),
+    InvalidRecord(String),
+    LanguageMismatch,
+    RunIdMismatch,
+    ScanLimitReached(usize),
+}
+
+impl std::fmt::Display for HistoryWarningReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(detail) => write!(f, "cannot read record ({detail})"),
+            Self::TooLarge => write!(f, "record exceeds {MAX_RECORD_BYTES} bytes"),
+            Self::SymbolicLink => f.write_str("symbolic link rejected"),
+            Self::NotRegularFile => f.write_str("not a regular file"),
+            Self::InvalidJson => f.write_str("corrupt JSON"),
+            Self::UnsupportedSchema(version) => {
+                write!(f, "unsupported schema version {version}")
+            }
+            Self::InvalidRecord(detail) => write!(f, "invalid record ({detail})"),
+            Self::LanguageMismatch => f.write_str("record language does not match store"),
+            Self::RunIdMismatch => f.write_str("run id does not match filename"),
+            Self::ScanLimitReached(limit) => {
+                write!(f, "scan limit reached ({limit} records inspected)")
+            }
+        }
+    }
+}
+
+/// Result of listing local benchmark history, pairing valid records with skipped-file warnings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HistoryListing {
+    pub records: Vec<StoredRecord>,
+    pub warnings: Vec<HistoryWarning>,
+}
+
+impl HistoryListing {
+    /// Iterates over the decoded [`BenchmarkRecord`] values in listing order.
+    pub fn iter_records(&self) -> impl Iterator<Item = &BenchmarkRecord> {
+        self.records.iter().map(|entry| &entry.record)
+    }
+}
+
+/// Errors returned by [`LocalHistoryStore`] operations.
+#[derive(Debug, Error)]
+pub enum HistoryStoreError {
+    #[error("Invalid benchmark history language identifier")]
+    InvalidLanguage,
+
+    #[error("Symbolic link rejected in benchmark history path: {path}")]
+    SymbolicLink { path: PathBuf },
+
+    #[error("Expected directory in benchmark history path: {path}")]
+    NotDirectory { path: PathBuf },
+
+    #[error("Expected regular file in benchmark history path: {path}")]
+    NotRegularFile { path: PathBuf },
+
+    #[error("Benchmark history record `{run_id}` already exists")]
+    AlreadyExists { run_id: RunId },
+
+    #[error("Benchmark history record `{run_id}` was not found")]
+    NotFound { run_id: RunId },
+
+    #[error("Benchmark history record language `{actual}` does not match store `{expected}`")]
+    LanguageMismatch { expected: String, actual: String },
+
+    #[error("Benchmark history record run id does not match filename `{file}`")]
+    RunIdMismatch { file: String },
+
+    #[error("Cannot access benchmark history at {path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    #[error(transparent)]
+    Record(#[from] RecordError),
+}
+
+/// Project-local, per-language storage for immutable benchmark history records.
+///
+/// Layout: `<project_root>/.aoc-toolkit/benchmarks/<language>/runs/<run-id>.json`.
+#[derive(Debug, Clone)]
+pub struct LocalHistoryStore {
+    project_root: PathBuf,
+    language: String,
+}
+
+impl LocalHistoryStore {
+    /// Creates a store handle for `project_root` and a validated `language` identifier.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HistoryStoreError::InvalidLanguage`] if `language` does not match
+    /// `[a-z0-9_-]{1,32}`.
+    pub fn new(project_root: &Path, language: &str) -> Result<Self, HistoryStoreError> {
+        if !is_valid_language_id(language) {
+            return Err(HistoryStoreError::InvalidLanguage);
+        }
+        Ok(Self {
+            project_root: project_root.to_path_buf(),
+            language: language.to_owned(),
+        })
+    }
+
+    /// Returns the store's validated language identifier.
+    #[must_use]
+    pub fn language(&self) -> &str {
+        &self.language
+    }
+
+    /// Returns the project-relative path for a run file (`<state>/benchmarks/<lang>/runs/<id>.json`).
+    #[must_use]
+    pub fn relative_run_path(&self, run_id: &RunId) -> PathBuf {
+        Path::new(STATE_DIR_NAME)
+            .join(BENCHMARKS_DIR_NAME)
+            .join(&self.language)
+            .join(RUNS_DIR_NAME)
+            .join(format!("{run_id}.json"))
+    }
+
+    /// Validates and atomically persists `record` without clobbering existing files.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HistoryStoreError`] if validation fails, the record already exists,
+    /// a symlink is encountered in the store path, or filesystem I/O fails.
+    pub fn save(&self, record: &BenchmarkRecord) -> Result<SavedRecord, HistoryStoreError> {
+        record.validate()?;
+        if record.language != self.language {
+            return Err(HistoryStoreError::LanguageMismatch {
+                expected: self.language.clone(),
+                actual: record.language.clone(),
+            });
+        }
+
+        let bytes = record.to_json_bytes()?;
+        let runs_dir = self.ensure_runs_dir()?;
+        let target_path = runs_dir.join(format!("{}.json", record.run_id));
+
+        match fs::symlink_metadata(&target_path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(HistoryStoreError::SymbolicLink { path: target_path });
+            }
+            Ok(_) => {
+                return Err(HistoryStoreError::AlreadyExists {
+                    run_id: record.run_id.clone(),
+                });
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(source) => return Err(io_error(&target_path, source)),
+        }
+
+        let mut temporary =
+            NamedTempFile::new_in(&runs_dir).map_err(|source| io_error(&runs_dir, source))?;
+        temporary
+            .write_all(&bytes)
+            .map_err(|source| io_error(&target_path, source))?;
+        temporary
+            .flush()
+            .map_err(|source| io_error(&target_path, source))?;
+        temporary
+            .as_file()
+            .sync_all()
+            .map_err(|source| io_error(&target_path, source))?;
+
+        temporary
+            .persist_noclobber(&target_path)
+            .map_err(|persist_err| {
+                if persist_err.error.kind() == ErrorKind::AlreadyExists {
+                    HistoryStoreError::AlreadyExists {
+                        run_id: record.run_id.clone(),
+                    }
+                } else {
+                    io_error(&target_path, persist_err.error)
+                }
+            })?;
+
+        // Best-effort directory sync: Unix persists rename metadata, while Windows
+        // rejects opening a directory handle with File::open.
+        if let Ok(dir) = File::open(&runs_dir) {
+            let _ = dir.sync_all();
+        }
+
+        Ok(SavedRecord {
+            run_id: record.run_id.clone(),
+            relative_path: self.relative_run_path(&record.run_id),
+        })
+    }
+
+    /// Loads and validates a single record by [`RunId`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HistoryStoreError`] if the record does not exist, exceeds
+    /// [`MAX_RECORD_BYTES`], encounters a symlink, or fails validation.
+    pub fn load(&self, run_id: &RunId) -> Result<BenchmarkRecord, HistoryStoreError> {
+        RunId::parse(run_id.as_str())?;
+        let Some(runs_dir) = self.inspect_runs_dir()? else {
+            return Err(HistoryStoreError::NotFound {
+                run_id: run_id.clone(),
+            });
+        };
+
+        let file_name = format!("{run_id}.json");
+        let path = runs_dir.join(&file_name);
+        match read_record_file(&path, run_id.as_str(), &self.language) {
+            Ok(record) => Ok(record),
+            Err(ReadFileError::NotFound) => Err(HistoryStoreError::NotFound {
+                run_id: run_id.clone(),
+            }),
+            Err(ReadFileError::Store(err)) => Err(err),
+        }
+    }
+
+    /// Lists all valid records in newest-first order, skipping invalid files with warnings.
+    ///
+    /// Invalid or unrecognized files are never deleted or overwritten.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HistoryStoreError`] if a directory along the store path is a
+    /// symlink or non-directory, or if the runs directory itself cannot be read.
+    pub fn list(&self) -> Result<HistoryListing, HistoryStoreError> {
+        self.list_with_scan_limit(MAX_RECORDS_SCANNED)
+    }
+
+    pub(crate) fn list_with_scan_limit(
+        &self,
+        max_records: usize,
+    ) -> Result<HistoryListing, HistoryStoreError> {
+        let Some(runs_dir) = self.inspect_runs_dir()? else {
+            return Ok(HistoryListing::default());
+        };
+
+        let entries = fs::read_dir(&runs_dir).map_err(|source| io_error(&runs_dir, source))?;
+        let mut candidates = Vec::new();
+        let mut warnings = Vec::new();
+        let mut dir_entries_read = 0usize;
+
+        for entry_result in entries {
+            dir_entries_read += 1;
+            if dir_entries_read > MAX_DIR_ENTRIES_READ {
+                warnings.push(HistoryWarning {
+                    file: runs_dir_label(&self.language),
+                    reason: HistoryWarningReason::ScanLimitReached(MAX_DIR_ENTRIES_READ),
+                });
+                break;
+            }
+
+            let entry = match entry_result {
+                Ok(entry) => entry,
+                Err(error) => {
+                    warnings.push(HistoryWarning {
+                        file: runs_dir_label(&self.language),
+                        reason: HistoryWarningReason::Io(error.kind().to_string()),
+                    });
+                    continue;
+                }
+            };
+
+            let os_name = entry.file_name();
+            let Some(name) = os_name.to_str() else {
+                if Path::new(&os_name).extension() == Some(OsStr::new("json")) {
+                    warnings.push(HistoryWarning {
+                        file: "<non-utf8>.json".to_owned(),
+                        reason: HistoryWarningReason::InvalidRecord(
+                            "non-UTF-8 filename".to_owned(),
+                        ),
+                    });
+                }
+                continue;
+            };
+
+            // Ignore temp files and non-JSON entries while keeping them untouched.
+            if name.starts_with('.') || Path::new(name).extension() != Some(OsStr::new("json")) {
+                continue;
+            }
+
+            candidates.push(name.to_owned());
+        }
+
+        // Sort descending so lexicographically newest `<run_id>.json` files are scanned first.
+        candidates.sort_by(|lhs, rhs| rhs.cmp(lhs));
+        if candidates.len() > max_records {
+            warnings.push(HistoryWarning {
+                file: runs_dir_label(&self.language),
+                reason: HistoryWarningReason::ScanLimitReached(max_records),
+            });
+            candidates.truncate(max_records);
+        }
+
+        let mut records = Vec::new();
+        for file_name in candidates {
+            let path = runs_dir.join(&file_name);
+            let stem = file_name.strip_suffix(".json").unwrap_or(&file_name);
+            match read_record_file(&path, stem, &self.language) {
+                Ok(record) => {
+                    let relative_path = self.relative_run_path(&record.run_id);
+                    records.push(StoredRecord {
+                        record,
+                        relative_path,
+                    });
+                }
+                Err(ReadFileError::NotFound) => {}
+                Err(ReadFileError::Store(err)) => {
+                    warnings.push(HistoryWarning {
+                        file: file_name,
+                        reason: warning_reason_from_error(&err),
+                    });
+                }
+            }
+        }
+
+        records.sort_by(|lhs, rhs| rhs.record.cmp_chronological(&lhs.record));
+        warnings.sort_by(|lhs, rhs| lhs.file.cmp(&rhs.file));
+
+        Ok(HistoryListing { records, warnings })
+    }
+
+    fn dir_segments(&self) -> [&str; 4] {
+        [
+            STATE_DIR_NAME,
+            BENCHMARKS_DIR_NAME,
+            &self.language,
+            RUNS_DIR_NAME,
+        ]
+    }
+
+    fn ensure_runs_dir(&self) -> Result<PathBuf, HistoryStoreError> {
+        verify_existing_dir(&self.project_root)?;
+        let mut current = self.project_root.clone();
+        for segment in self.dir_segments() {
+            current.push(segment);
+            ensure_dir_segment(&current)?;
+        }
+        Ok(current)
+    }
+
+    fn inspect_runs_dir(&self) -> Result<Option<PathBuf>, HistoryStoreError> {
+        verify_existing_dir(&self.project_root)?;
+        let mut current = self.project_root.clone();
+        for segment in self.dir_segments() {
+            current.push(segment);
+            match fs::symlink_metadata(&current) {
+                Ok(meta) => {
+                    if meta.file_type().is_symlink() {
+                        return Err(HistoryStoreError::SymbolicLink { path: current });
+                    }
+                    if !meta.is_dir() {
+                        return Err(HistoryStoreError::NotDirectory { path: current });
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+                Err(source) => return Err(io_error(&current, source)),
+            }
+        }
+        Ok(Some(current))
+    }
+}
+
+enum ReadFileError {
+    NotFound,
+    Store(HistoryStoreError),
+}
+
+fn read_record_file(
+    path: &Path,
+    expected_run_id: &str,
+    expected_language: &str,
+) -> Result<BenchmarkRecord, ReadFileError> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Err(ReadFileError::NotFound),
+        Err(source) => return Err(ReadFileError::Store(io_error(path, source))),
+    };
+    if meta.file_type().is_symlink() {
+        return Err(ReadFileError::Store(HistoryStoreError::SymbolicLink {
+            path: path.to_path_buf(),
+        }));
+    }
+    if !meta.is_file() {
+        return Err(ReadFileError::Store(HistoryStoreError::NotRegularFile {
+            path: path.to_path_buf(),
+        }));
+    }
+
+    let max_bytes_u64 = u64::try_from(MAX_RECORD_BYTES).expect("MAX_RECORD_BYTES fits in u64");
+    if meta.len() > max_bytes_u64 {
+        return Err(ReadFileError::Store(HistoryStoreError::Record(
+            RecordError::TooLarge,
+        )));
+    }
+
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Err(ReadFileError::NotFound),
+        Err(source) => return Err(ReadFileError::Store(io_error(path, source))),
+    };
+    let file_meta = file
+        .metadata()
+        .map_err(|source| ReadFileError::Store(io_error(path, source)))?;
+    if !file_meta.is_file() {
+        return Err(ReadFileError::Store(HistoryStoreError::NotRegularFile {
+            path: path.to_path_buf(),
+        }));
+    }
+
+    let mut bytes = Vec::new();
+    (&file)
+        .take(max_bytes_u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|source| ReadFileError::Store(io_error(path, source)))?;
+    if bytes.len() > MAX_RECORD_BYTES {
+        return Err(ReadFileError::Store(HistoryStoreError::Record(
+            RecordError::TooLarge,
+        )));
+    }
+
+    let record = BenchmarkRecord::from_json_slice(&bytes)
+        .map_err(|err| ReadFileError::Store(HistoryStoreError::Record(err)))?;
+    if record.language != expected_language {
+        return Err(ReadFileError::Store(HistoryStoreError::LanguageMismatch {
+            expected: expected_language.to_owned(),
+            actual: record.language,
+        }));
+    }
+    if record.run_id.as_str() != expected_run_id {
+        return Err(ReadFileError::Store(HistoryStoreError::RunIdMismatch {
+            file: format!("{expected_run_id}.json"),
+        }));
+    }
+    Ok(record)
+}
+
+fn verify_existing_dir(path: &Path) -> Result<(), HistoryStoreError> {
+    let meta = fs::symlink_metadata(path).map_err(|source| io_error(path, source))?;
+    if meta.file_type().is_symlink() {
+        return Err(HistoryStoreError::SymbolicLink {
+            path: path.to_path_buf(),
+        });
+    }
+    if !meta.is_dir() {
+        return Err(HistoryStoreError::NotDirectory {
+            path: path.to_path_buf(),
+        });
+    }
+    Ok(())
+}
+
+fn ensure_dir_segment(path: &Path) -> Result<(), HistoryStoreError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(HistoryStoreError::SymbolicLink {
+                    path: path.to_path_buf(),
+                });
+            }
+            if !meta.is_dir() {
+                return Err(HistoryStoreError::NotDirectory {
+                    path: path.to_path_buf(),
+                });
+            }
+            Ok(())
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => match fs::create_dir(path) {
+            Ok(()) => Ok(()),
+            Err(create_err) if create_err.kind() == ErrorKind::AlreadyExists => {
+                verify_existing_dir(path)
+            }
+            Err(source) => Err(io_error(path, source)),
+        },
+        Err(source) => Err(io_error(path, source)),
+    }
+}
+
+fn warning_reason_from_error(error: &HistoryStoreError) -> HistoryWarningReason {
+    match error {
+        HistoryStoreError::SymbolicLink { .. } => HistoryWarningReason::SymbolicLink,
+        HistoryStoreError::NotRegularFile { .. } | HistoryStoreError::NotDirectory { .. } => {
+            HistoryWarningReason::NotRegularFile
+        }
+        HistoryStoreError::LanguageMismatch { .. } => HistoryWarningReason::LanguageMismatch,
+        HistoryStoreError::RunIdMismatch { .. } => HistoryWarningReason::RunIdMismatch,
+        HistoryStoreError::Io { source, .. } => HistoryWarningReason::Io(source.kind().to_string()),
+        HistoryStoreError::Record(record_err) => match record_err {
+            RecordError::TooLarge => HistoryWarningReason::TooLarge,
+            RecordError::Json(_) => HistoryWarningReason::InvalidJson,
+            RecordError::UnsupportedSchema { version } => {
+                HistoryWarningReason::UnsupportedSchema(*version)
+            }
+            other => HistoryWarningReason::InvalidRecord(other.to_string()),
+        },
+        HistoryStoreError::InvalidLanguage
+        | HistoryStoreError::AlreadyExists { .. }
+        | HistoryStoreError::NotFound { .. } => {
+            HistoryWarningReason::InvalidRecord(error.to_string())
+        }
+    }
+}
+
+fn runs_dir_label(language: &str) -> String {
+    format!("{STATE_DIR_NAME}/{BENCHMARKS_DIR_NAME}/{language}/{RUNS_DIR_NAME}")
+}
+
+fn io_error(path: &Path, source: io::Error) -> HistoryStoreError {
+    HistoryStoreError::Io {
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::{Arc, Barrier};
+    use std::thread;
+
+    use serde_json::json;
+    use tempfile::tempdir;
+
+    use super::*;
+    use crate::benchmark::history::record::test_support::{stats, valid_record};
+    use crate::benchmark::history::record::{PhaseRecord, RunId};
+
+    fn runs_dir(root: &Path, language: &str) -> PathBuf {
+        root.join(".aoc-toolkit")
+            .join("benchmarks")
+            .join(language)
+            .join("runs")
+    }
+
+    #[test]
+    fn empty_project_lists_empty_without_creating_directories() {
+        let root = tempdir().unwrap();
+        let store = LocalHistoryStore::new(root.path(), "rust").unwrap();
+        let listing = store.list().unwrap();
+        assert_eq!(listing.records, []);
+        assert_eq!(listing.warnings, []);
+        assert!(!root.path().join(".aoc-toolkit").exists());
+    }
+
+    #[test]
+    fn saves_loads_orders_and_breaks_same_timestamp_ties_deterministically() {
+        let root = tempdir().unwrap();
+        let store = LocalHistoryStore::new(root.path(), "rust").unwrap();
+
+        let r1 = valid_record("20261202T000001000Z-00000001", "2026-12-02T00:00:01.000Z");
+        let r2_a = valid_record("20261202T000002000Z-0000000a", "2026-12-02T00:00:02.000Z");
+        let r2_b = valid_record("20261202T000002000Z-0000000b", "2026-12-02T00:00:02.000Z");
+
+        let saved = store.save(&r1).unwrap();
+        assert_eq!(
+            saved.relative_path,
+            PathBuf::from(".aoc-toolkit/benchmarks/rust/runs/20261202T000001000Z-00000001.json")
+        );
+        store.save(&r2_a).unwrap();
+        store.save(&r2_b).unwrap();
+
+        let loaded = store.load(&r2_a.run_id).unwrap();
+        assert_eq!(loaded, r2_a);
+
+        let listing = store.list().unwrap();
+        assert_eq!(listing.warnings, []);
+        assert_eq!(
+            listing
+                .iter_records()
+                .map(|r| r.run_id.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "20261202T000002000Z-0000000b",
+                "20261202T000002000Z-0000000a",
+                "20261202T000001000Z-00000001",
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_clobber_and_cleans_up_temp_files_on_failed_write() {
+        let root = tempdir().unwrap();
+        let store = LocalHistoryStore::new(root.path(), "rust").unwrap();
+        let first = valid_record("20261202T000001000Z-00000001", "2026-12-02T00:00:01Z");
+        store.save(&first).unwrap();
+
+        let mut modified = first.clone();
+        modified.profile = "dev".to_owned();
+        assert!(matches!(
+            store.save(&modified),
+            Err(HistoryStoreError::AlreadyExists { .. })
+        ));
+        assert_eq!(store.load(&first.run_id).unwrap().profile, "release");
+
+        // Temp file cleanup: failed save due to oversized record leaves zero temp files.
+        let mut oversized_record =
+            valid_record("20261202T000002000Z-00000002", "2026-12-02T00:00:02Z");
+        oversized_record.parts = (0..1500)
+            .map(|i| crate::benchmark::history::record::PartRecord {
+                year: u16::try_from(2015 + (i / 50)).unwrap(),
+                day: u8::try_from(1 + ((i % 50) / 2)).unwrap(),
+                part: u8::try_from(1 + (i % 2)).unwrap(),
+                parse: PhaseRecord::Measured(stats(100, 110, 112, 140, 100)),
+                execute: PhaseRecord::Measured(stats(1_000, 1_100, 1_120, 1_400, 100)),
+            })
+            .collect();
+        oversized_record.selection.year = None;
+        oversized_record.selection.day = None;
+        oversized_record.selection.all = true;
+        oversized_record.summary.parts_total = 1500;
+        oversized_record.summary.parts_ok = 1500;
+        assert!(matches!(
+            store.save(&oversized_record),
+            Err(HistoryStoreError::Record(RecordError::TooLarge))
+        ));
+
+        let leftover_entries: Vec<_> = fs::read_dir(runs_dir(root.path(), "rust"))
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(leftover_entries, vec!["20261202T000001000Z-00000001.json"]);
+    }
+
+    #[test]
+    fn concurrent_writers_save_all_runs_without_clobber_or_warnings() {
+        let root = tempdir().unwrap();
+        let dir = Arc::new(root);
+        let thread_count = 6;
+        let per_thread = 15;
+        let barrier = Arc::new(Barrier::new(thread_count));
+
+        let handles: Vec<_> = (0..thread_count)
+            .map(|t_idx| {
+                let dir = Arc::clone(&dir);
+                let barrier = Arc::clone(&barrier);
+                thread::spawn(move || {
+                    let store = LocalHistoryStore::new(dir.path(), "rust").unwrap();
+                    barrier.wait();
+                    for i in 0..per_thread {
+                        let id = RunId::generate();
+                        let mut record = valid_record(id.as_str(), "2026-12-02T00:00:05.000Z");
+                        record.parts[0].execute = PhaseRecord::Measured(stats(
+                            u64::try_from(t_idx * 100 + i).unwrap() + 1,
+                            u64::try_from(t_idx * 100 + i).unwrap() + 1,
+                            u64::try_from(t_idx * 100 + i).unwrap() + 1,
+                            u64::try_from(t_idx * 100 + i).unwrap() + 1,
+                            100,
+                        ));
+                        store.save(&record).unwrap();
+                    }
+                })
+            })
+            .collect();
+
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        let store = LocalHistoryStore::new(dir.path(), "rust").unwrap();
+        let listing = store.list().unwrap();
+        assert_eq!(listing.warnings, []);
+        assert_eq!(listing.records.len(), thread_count * per_thread);
+    }
+
+    #[test]
+    fn isolates_languages_ignores_temp_files_and_preserves_invalid_or_unrelated_files() {
+        let root = tempdir().unwrap();
+        let rust_store = LocalHistoryStore::new(root.path(), "rust").unwrap();
+        let py_store = LocalHistoryStore::new(root.path(), "python").unwrap();
+
+        let rust_run = valid_record("20261202T000001000Z-00000001", "2026-12-02T00:00:01Z");
+        rust_store.save(&rust_run).unwrap();
+
+        let mut py_run = valid_record("20261202T000002000Z-00000002", "2026-12-02T00:00:02Z");
+        py_run.language = "python".to_owned();
+        py_store.save(&py_run).unwrap();
+
+        // Cross-language file manually placed in rust/runs must be warned and skipped.
+        let misplaced = runs_dir(root.path(), "rust").join("20261202T000003000Z-00000003.json");
+        let mut wrong_lang = valid_record("20261202T000003000Z-00000003", "2026-12-02T00:00:03Z");
+        wrong_lang.language = "python".to_owned();
+        fs::write(&misplaced, wrong_lang.to_json_bytes().unwrap()).unwrap();
+
+        // Corrupt JSON, unsupported schema, invalid stats, oversized file, temp files, unrelated files.
+        let rust_runs = runs_dir(root.path(), "rust");
+        let corrupt = rust_runs.join("20261202T000004000Z-00000004.json");
+        fs::write(&corrupt, b"{not valid json").unwrap();
+
+        let unsupported = rust_runs.join("20261202T000005000Z-00000005.json");
+        fs::write(
+            &unsupported,
+            serde_json::to_vec(&json!({ "schema_version": 99 })).unwrap(),
+        )
+        .unwrap();
+
+        let mut bad_stats = valid_record("20261202T000006000Z-00000006", "2026-12-02T00:00:06Z");
+        bad_stats.parts[0].parse = PhaseRecord::Measured(stats(500, 100, 200, 300, 100));
+        let bad_stats_path = rust_runs.join("20261202T000006000Z-00000006.json");
+        fs::write(&bad_stats_path, serde_json::to_vec(&bad_stats).unwrap()).unwrap();
+
+        let oversized = rust_runs.join("20261202T000007000Z-00000007.json");
+        fs::write(&oversized, vec![b' '; MAX_RECORD_BYTES + 1]).unwrap();
+
+        let temp_file = rust_runs.join(".tmp12345");
+        let temp_json = rust_runs.join(".tmp12345.json");
+        let unrelated = rust_runs.join("notes.txt");
+        fs::write(&temp_file, b"partial").unwrap();
+        fs::write(&temp_json, b"partial json").unwrap();
+        fs::write(&unrelated, b"keep me").unwrap();
+
+        let listing = rust_store.list().unwrap();
+        assert_eq!(listing.records.len(), 1);
+        assert_eq!(listing.records[0].record.run_id, rust_run.run_id);
+        assert_eq!(listing.warnings.len(), 5);
+        assert!(
+            listing
+                .warnings
+                .iter()
+                .any(|w| matches!(w.reason, HistoryWarningReason::LanguageMismatch))
+        );
+        assert!(
+            listing
+                .warnings
+                .iter()
+                .any(|w| matches!(w.reason, HistoryWarningReason::InvalidJson))
+        );
+        assert!(
+            listing
+                .warnings
+                .iter()
+                .any(|w| matches!(w.reason, HistoryWarningReason::UnsupportedSchema(99)))
+        );
+        assert!(
+            listing
+                .warnings
+                .iter()
+                .any(|w| matches!(w.reason, HistoryWarningReason::InvalidRecord(_)))
+        );
+        assert!(
+            listing
+                .warnings
+                .iter()
+                .any(|w| matches!(w.reason, HistoryWarningReason::TooLarge))
+        );
+
+        // Skipped/unrelated/temp files are never deleted or modified.
+        assert_eq!(fs::read(&corrupt).unwrap(), b"{not valid json");
+        assert_eq!(fs::read(&unrelated).unwrap(), b"keep me");
+        assert!(temp_file.exists());
+        assert!(temp_json.exists());
+
+        // Python store remains completely isolated.
+        let py_listing = py_store.list().unwrap();
+        assert_eq!(py_listing.records.len(), 1);
+        assert_eq!(py_listing.records[0].record.run_id, py_run.run_id);
+        assert_eq!(py_listing.warnings, []);
+    }
+
+    #[test]
+    fn rejects_unsafe_languages_and_run_id_filename_mismatches() {
+        let root = tempdir().unwrap();
+        for bad_lang in ["", "Rust", "../evil", "a/b", &"x".repeat(33)] {
+            assert!(matches!(
+                LocalHistoryStore::new(root.path(), bad_lang),
+                Err(HistoryStoreError::InvalidLanguage)
+            ));
+        }
+
+        let store = LocalHistoryStore::new(root.path(), "rust").unwrap();
+        let rec = valid_record("20261202T000001000Z-00000001", "2026-12-02T00:00:01Z");
+        store.save(&rec).unwrap();
+
+        let mismatched_id = RunId::parse("20261202T000002000Z-00000002").unwrap();
+        let mismatched_path = runs_dir(root.path(), "rust").join(format!("{mismatched_id}.json"));
+        fs::write(&mismatched_path, rec.to_json_bytes().unwrap()).unwrap();
+        assert!(matches!(
+            store.load(&mismatched_id),
+            Err(HistoryStoreError::RunIdMismatch { .. })
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinks_in_store_dirs_and_record_files() {
+        use std::os::unix::fs::symlink;
+
+        let outside = tempdir().unwrap();
+        let outside_file = outside.path().join("secret.json");
+        let rec = valid_record("20261202T000001000Z-00000001", "2026-12-02T00:00:01Z");
+        fs::write(&outside_file, rec.to_json_bytes().unwrap()).unwrap();
+
+        // Symlinked .aoc-toolkit directory is rejected on save, list, and load.
+        let root_dir_link = tempdir().unwrap();
+        symlink(outside.path(), root_dir_link.path().join(".aoc-toolkit")).unwrap();
+        let store = LocalHistoryStore::new(root_dir_link.path(), "rust").unwrap();
+        assert!(matches!(
+            store.save(&rec),
+            Err(HistoryStoreError::SymbolicLink { .. })
+        ));
+        assert!(matches!(
+            store.list(),
+            Err(HistoryStoreError::SymbolicLink { .. })
+        ));
+        assert!(matches!(
+            store.load(&rec.run_id),
+            Err(HistoryStoreError::SymbolicLink { .. })
+        ));
+
+        // Symlinked run file inside valid directory is rejected on load and warned on list.
+        let root_file_link = tempdir().unwrap();
+        let store = LocalHistoryStore::new(root_file_link.path(), "rust").unwrap();
+        let dummy = valid_record("20261202T000002000Z-00000002", "2026-12-02T00:00:02Z");
+        store.save(&dummy).unwrap();
+        let linked_file =
+            runs_dir(root_file_link.path(), "rust").join("20261202T000001000Z-00000001.json");
+        symlink(&outside_file, &linked_file).unwrap();
+
+        assert!(matches!(
+            store.load(&rec.run_id),
+            Err(HistoryStoreError::SymbolicLink { .. })
+        ));
+        let listing = store.list().unwrap();
+        assert_eq!(listing.records.len(), 1);
+        assert_eq!(listing.warnings.len(), 1);
+        assert_eq!(
+            listing.warnings[0].reason,
+            HistoryWarningReason::SymbolicLink
+        );
+    }
+
+    #[test]
+    fn load_rejects_missing_corrupt_unsupported_and_oversized_records() {
+        let root = tempdir().unwrap();
+        let store = LocalHistoryStore::new(root.path(), "rust").unwrap();
+        let missing_id = RunId::parse("20261202T000001000Z-00000001").unwrap();
+        assert!(matches!(
+            store.load(&missing_id),
+            Err(HistoryStoreError::NotFound { .. })
+        ));
+
+        let dummy = valid_record("20261202T000009000Z-00000009", "2026-12-02T00:00:09Z");
+        store.save(&dummy).unwrap();
+        let dir = runs_dir(root.path(), "rust");
+
+        let corrupt_id = RunId::parse("20261202T000002000Z-00000002").unwrap();
+        fs::write(dir.join(format!("{corrupt_id}.json")), b"not json").unwrap();
+        assert!(matches!(
+            store.load(&corrupt_id),
+            Err(HistoryStoreError::Record(RecordError::Json(_)))
+        ));
+
+        let v2_id = RunId::parse("20261202T000003000Z-00000003").unwrap();
+        fs::write(
+            dir.join(format!("{v2_id}.json")),
+            serde_json::to_vec(&json!({ "schema_version": 2 })).unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            store.load(&v2_id),
+            Err(HistoryStoreError::Record(RecordError::UnsupportedSchema {
+                version: 2
+            }))
+        ));
+
+        let oversized_id = RunId::parse("20261202T000004000Z-00000004").unwrap();
+        fs::write(
+            dir.join(format!("{oversized_id}.json")),
+            vec![b' '; MAX_RECORD_BYTES + 1],
+        )
+        .unwrap();
+        assert!(matches!(
+            store.load(&oversized_id),
+            Err(HistoryStoreError::Record(RecordError::TooLarge))
+        ));
+    }
+
+    #[test]
+    fn list_caps_scanned_files_keeping_newest_and_emitting_warning() {
+        let root = tempdir().unwrap();
+        let store = LocalHistoryStore::new(root.path(), "rust").unwrap();
+        let r1 = valid_record("20261202T000001000Z-00000001", "2026-12-02T00:00:01Z");
+        let r2 = valid_record("20261202T000002000Z-00000002", "2026-12-02T00:00:02Z");
+        let r3 = valid_record("20261202T000003000Z-00000003", "2026-12-02T00:00:03Z");
+        store.save(&r1).unwrap();
+        store.save(&r2).unwrap();
+        store.save(&r3).unwrap();
+
+        let listing = store.list_with_scan_limit(2).unwrap();
+        assert_eq!(
+            listing
+                .iter_records()
+                .map(|r| r.run_id.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "20261202T000003000Z-00000003",
+                "20261202T000002000Z-00000002",
+            ]
+        );
+        assert_eq!(listing.warnings.len(), 1);
+        assert_eq!(
+            listing.warnings[0].reason,
+            HistoryWarningReason::ScanLimitReached(2)
+        );
+    }
+}

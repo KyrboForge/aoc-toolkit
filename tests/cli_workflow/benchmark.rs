@@ -121,7 +121,7 @@ fn fake_runner_target_dir() -> PathBuf {
     Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-workflow-fake-runner-target")
 }
 
-fn setup_fake_runner_project(
+pub(super) fn setup_fake_runner_project(
     days: &[(usize, usize)],
 ) -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
     let manifest = fake_runner_manifest();
@@ -148,7 +148,7 @@ fn setup_fake_runner_project(
     (directory, root, cache, temporary_files)
 }
 
-fn fake_bench_command(root: &Path, cache: &Path, tmp: &Path) -> Command {
+pub(super) fn fake_bench_command(root: &Path, cache: &Path, tmp: &Path) -> Command {
     let mut command = aoc_command(root, cache);
     command
         .env("CARGO_TARGET_DIR", fake_runner_target_dir())
@@ -160,14 +160,14 @@ fn fake_bench_command(root: &Path, cache: &Path, tmp: &Path) -> Command {
 
 static FAKE_RUN_LOCK: Mutex<()> = Mutex::new(());
 
-fn run_fake_bench(command: &mut Command) -> Output {
+pub(super) fn run_fake_bench(command: &mut Command) -> Output {
     let _guard = FAKE_RUN_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     command.output().unwrap()
 }
 
-fn assert_no_secrets_in_output(output: &Output, secrets: &[&str]) {
+pub(super) fn assert_no_secrets_in_output(output: &Output, secrets: &[&str]) {
     for stream in [&output.stdout, &output.stderr] {
         let text = String::from_utf8_lossy(stream);
         for secret in secrets {
@@ -257,12 +257,19 @@ fn benchmarks_selected_parts_and_continues_after_solver_failures() {
     );
     assert_benchmark_rows(&selected, &[(2025, 1, 2)], "3");
     assert_stdout_contains(&selected, "Summary: 1 of 1 part completed");
+    assert_stdout_contains(
+        &selected,
+        "No previous comparable benchmark to compare against.",
+    );
+    assert_stdout_contains(&selected, "History: saved ");
 
     let year = bench(&["--year", "2025", "--all", "--warmup", "0"]);
     assert_success(&year);
     assert_stdout_contains(&year, "3 measured, 0 warmup");
     assert_benchmark_rows(&year, &[(2025, 1, 1), (2025, 1, 2)], "3");
     assert_stdout_contains(&year, "Summary: 2 of 2 parts completed");
+    assert_stdout_contains(&year, "Comparison vs ");
+    assert_stdout_contains(&year, "History: saved ");
 
     let batch = bench(&["--all", "--warmup", "1"]);
     assert_eq!(
@@ -288,6 +295,8 @@ fn benchmarks_selected_parts_and_continues_after_solver_failures() {
         &batch,
         "Summary: 4 of 6 parts completed, 2 failed (2 days affected)",
     );
+    assert_stdout_contains(&batch, "Comparison vs ");
+    assert_stdout_contains(&batch, "History: saved ");
 
     for output in [selected, year, batch] {
         assert_no_secrets_in_output(
@@ -302,7 +311,17 @@ fn benchmarks_selected_parts_and_continues_after_solver_failures() {
     }
     assert_eq!(fs::read(progress).unwrap(), progress_before);
     assert_eq!(fs::read(readme).unwrap(), readme_before);
-    assert_eq!(directory_entries(&root), project_paths);
+    let benchmarks_prefix = root.join(".aoc-toolkit/benchmarks");
+    let non_benchmark_entries: Vec<_> = directory_entries(&root)
+        .into_iter()
+        .filter(|path| !path.starts_with(&benchmarks_prefix))
+        .collect();
+    assert_eq!(non_benchmark_entries, project_paths);
+    let run_files: Vec<_> = fs::read_dir(benchmarks_prefix.join("rust/runs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(run_files.len(), 3);
     assert_eq!(directory_entries(&cache), cache_paths);
     assert_eq!(directory_entries(&temporary_files), Vec::<PathBuf>::new());
 }
@@ -720,6 +739,7 @@ mod unix_cancellation {
         );
 
         assert_processes_gone(&pids, Duration::from_secs(10));
+        assert!(!root.join(".aoc-toolkit").exists());
         assert_eq!(directory_entries(&tmp), Vec::<std::path::PathBuf>::new());
     }
 
@@ -769,6 +789,7 @@ mod unix_cancellation {
         );
 
         assert_processes_gone(&pids, Duration::from_secs(10));
+        assert!(!root.join(".aoc-toolkit").exists());
         assert_eq!(directory_entries(&tmp), Vec::<std::path::PathBuf>::new());
     }
 }
@@ -875,7 +896,7 @@ fn nanos(value: &str, unit: &str) -> f64 {
     value.parse::<f64>().unwrap() * scale
 }
 
-fn directory_entries(directory: &Path) -> Vec<PathBuf> {
+pub(super) fn directory_entries(directory: &Path) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     let mut directories = vec![directory.to_path_buf()];
     while let Some(directory) = directories.pop() {

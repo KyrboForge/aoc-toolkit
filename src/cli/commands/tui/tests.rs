@@ -48,6 +48,8 @@ fn loaded_picker() -> Picker {
             stars: BTreeMap::from([(2025, StarSnapshot::new(2025, 1, vec![1; 12]).unwrap())]),
         },
         warning: None,
+        benchmark_history: crate::benchmark::history::HistoryListing::default(),
+        benchmark_warning: None,
     })));
     press(&mut picker, KeyCode::Enter);
     picker

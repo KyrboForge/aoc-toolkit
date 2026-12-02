@@ -1,0 +1,1094 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::fs;
+use std::path::PathBuf;
+use std::process::ExitStatus;
+use std::sync::atomic::AtomicBool;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{Terminal, backend::TestBackend};
+use tempfile::tempdir;
+
+use crate::application::benchmark::{
+    BenchmarkDayOutcome, BenchmarkDayResult, BenchmarkError, BenchmarkExecution,
+    BenchmarkPartOutcome, BenchmarkPartResult, BenchmarkPhase, BenchmarkRequest,
+};
+use crate::application::benchmark_history::{
+    NotRecordedReason, RecordMode, SkipReason, record_benchmark,
+};
+use crate::application::progress::{LocalProgress, StarSnapshot};
+use crate::application::run::RunOptions;
+use crate::benchmark::history::{
+    BenchmarkRecord, ComparePolicy, EnvironmentMetadata, FailureRecord, HISTORY_SCHEMA_VERSION,
+    HistoryListing, HistoryWarning, HistoryWarningReason, LocalHistoryStore, METHODOLOGY_VERSION,
+    Metadata, PartRecord, PhaseKind, PhaseRecord, ProjectScope, RecordStatus, RecordSummary, RunId,
+    SelectionMetadata, VcsMetadata, compare_scoped,
+};
+use crate::benchmark::{
+    BenchmarkFailure, BenchmarkOptions, FailureKind, FailurePhase, FailureStage, MAX_ITERATIONS,
+    MAX_SAMPLE_NS, MAX_WARMUP, Statistics,
+};
+use crate::cli::commands::tui::{
+    picker::Picker,
+    should_cancel_task, should_quit, view,
+    work::{Account, ProjectData, Request, Task, Update},
+};
+use crate::project::{Project, ProjectConfig};
+
+use super::config::ConfigField;
+use super::{BenchmarkTab, BenchmarkTaskRequest, BenchmarkWorkspace, RecordingStatusView};
+
+fn press(picker: &mut Picker, code: KeyCode) -> Option<Request> {
+    picker.handle_key(KeyEvent::new(code, KeyModifiers::NONE), false)
+}
+
+fn press_busy(picker: &mut Picker, code: KeyCode) -> Option<Request> {
+    picker.handle_key(KeyEvent::new(code, KeyModifiers::NONE), true)
+}
+
+fn screen(picker: &mut Picker, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|frame| view::draw(frame, picker, None))
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    buffer
+        .content
+        .chunks(usize::from(width))
+        .map(|row| {
+            row.iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn loaded_picker_with_history(listing: HistoryListing) -> Picker {
+    let mut picker = Picker::new(false);
+    picker.year = 2025;
+    picker.apply(Ok(Update::Loaded(ProjectData {
+        registered: BTreeSet::from([(2025, 12)]),
+        local: LocalProgress::default(),
+        account: Account::Known {
+            inputs: BTreeMap::from([((2025, 12), true)]),
+            stars: BTreeMap::from([(2025, StarSnapshot::new(2025, 1, vec![1; 12]).unwrap())]),
+        },
+        warning: None,
+        benchmark_history: listing,
+        benchmark_warning: None,
+    })));
+    picker
+}
+
+fn exit_status(code: u8) -> ExitStatus {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        ExitStatus::from_raw(i32::from(code) << 8)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::ExitStatusExt;
+        ExitStatus::from_raw(u32::from(code))
+    }
+}
+
+fn stats(median_ns: u64) -> Statistics {
+    Statistics {
+        samples: 100,
+        min_ns: median_ns.saturating_sub(median_ns / 10),
+        median_ns,
+        mean_ns: median_ns.saturating_add(median_ns / 20),
+        max_ns: median_ns.saturating_add(median_ns / 2),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sample_record(
+    id: &str,
+    ts: &str,
+    year: u16,
+    day: u8,
+    profile: &str,
+    os: &str,
+    arch: &str,
+    parts: Vec<PartRecord>,
+) -> BenchmarkRecord {
+    let parts_ok = parts.iter().filter(|p| p.is_success()).count();
+    let parts_failed = parts.iter().filter(|p| p.is_failed()).count();
+    let status = if parts_failed == 0 {
+        RecordStatus::Success
+    } else if parts_ok > 0 {
+        RecordStatus::Partial
+    } else {
+        RecordStatus::Failed
+    };
+    BenchmarkRecord {
+        schema_version: HISTORY_SCHEMA_VERSION,
+        run_id: RunId::parse(id).unwrap(),
+        recorded_at: ts.to_owned(),
+        toolkit_version: "0.1.0-alpha.5".to_owned(),
+        methodology_version: METHODOLOGY_VERSION,
+        project: ProjectScope {
+            id: "test-proj".to_owned(),
+            name: Metadata::Available("test-proj".to_owned()),
+        },
+        language: "rust".to_owned(),
+        profile: profile.to_owned(),
+        runtime: Metadata::Available("rustc 1.90.0".to_owned()),
+        environment: EnvironmentMetadata {
+            os: os.to_owned(),
+            arch: arch.to_owned(),
+            hardware: Metadata::Available("8 logical cpus".to_owned()),
+        },
+        selection: SelectionMetadata {
+            year: Some(year),
+            day: Some(day),
+            part: None,
+            all: false,
+            iterations: 100,
+            warmup: 10,
+        },
+        vcs: Metadata::Available(VcsMetadata {
+            revision: "abcdef123456".to_owned(),
+            dirty: false,
+        }),
+        input_identity: Metadata::Available("synthetic-input".to_owned()),
+        parts,
+        summary: RecordSummary {
+            parts_total: parts_ok + parts_failed,
+            parts_ok,
+            parts_failed,
+            status,
+        },
+    }
+}
+
+fn measured_part(year: u16, day: u8, part: u8, parse_ns: u64, exec_ns: u64) -> PartRecord {
+    PartRecord {
+        year,
+        day,
+        part,
+        parse: PhaseRecord::Measured(stats(parse_ns)),
+        execute: PhaseRecord::Measured(stats(exec_ns)),
+    }
+}
+
+fn test_project(root: &std::path::Path) -> Project {
+    let config: ProjectConfig = toml::from_str(
+        r#"
+schema_version = 1
+
+[project]
+language = "rust"
+solutions = "src"
+
+[runner]
+manifest = "Cargo.toml"
+profile = "release"
+"#,
+    )
+    .unwrap();
+    Project {
+        root: root.to_path_buf(),
+        config,
+    }
+}
+
+#[test]
+fn demo_records_validate() {
+    for record in super::demo::build_demo_records() {
+        record.validate().unwrap();
+    }
+}
+
+#[test]
+fn navigation_dashboard_to_benchmark_workspace_and_back() {
+    let mut picker = loaded_picker_with_history(HistoryListing::default());
+    assert!(picker.is_dashboard());
+    assert!(screen(&mut picker, 80, 24).contains("b Benchmark"));
+
+    assert!(press(&mut picker, KeyCode::Char('b')).is_none());
+    assert!(picker.benchmark.open);
+    assert_eq!(picker.benchmark.puzzle, Some((2025, 12)));
+    assert_eq!(picker.benchmark.tab, BenchmarkTab::Run);
+    assert!(screen(&mut picker, 80, 24).contains("2025 / Day 12"));
+
+    // Navigate sub-tabs and back to Run, then back to Dashboard
+    press(&mut picker, KeyCode::Char('h'));
+    assert_eq!(picker.benchmark.tab, BenchmarkTab::History);
+    press(&mut picker, KeyCode::Esc);
+    assert_eq!(picker.benchmark.tab, BenchmarkTab::Run);
+    press(&mut picker, KeyCode::Backspace);
+    assert!(!picker.benchmark.open);
+    assert!(picker.is_dashboard());
+
+    // Open from Puzzles -> Part 2 details pre-selects Part 2
+    press(&mut picker, KeyCode::Enter);
+    press(&mut picker, KeyCode::Enter);
+    press(&mut picker, KeyCode::Down);
+    press(&mut picker, KeyCode::Char('b'));
+    assert!(picker.benchmark.open);
+    assert_eq!(picker.benchmark.config.part.as_option_u8(), Some(2));
+    press(&mut picker, KeyCode::Esc);
+    assert!(!picker.benchmark.open);
+}
+
+#[test]
+fn config_validation_handles_defaults_bounds_and_non_numeric() {
+    let mut picker = loaded_picker_with_history(HistoryListing::default());
+    press(&mut picker, KeyCode::Char('b'));
+
+    // Enter starts immediately with defaults (100 / 10)
+    let req = press(&mut picker, KeyCode::Enter).expect("default benchmark request");
+    assert!(matches!(
+        req,
+        Request::Benchmark(BenchmarkTaskRequest {
+            puzzle: (2025, 12),
+            part: None,
+            iterations: 100,
+            warmup: 10,
+        })
+    ));
+
+    // Empty inputs resolve to defaults (100 / 10)
+    press(&mut picker, KeyCode::Down); // Iterations
+    for _ in 0..3 {
+        press(&mut picker, KeyCode::Backspace);
+    }
+    press(&mut picker, KeyCode::Down); // Warmup
+    press(&mut picker, KeyCode::Delete);
+    let req_empty = press(&mut picker, KeyCode::Char('s')).expect("empty resolves to defaults");
+    assert!(matches!(
+        req_empty,
+        Request::Benchmark(BenchmarkTaskRequest {
+            iterations: 100,
+            warmup: 10,
+            ..
+        })
+    ));
+
+    // Boundary values accepted
+    let form = &mut picker.benchmark.config;
+    form.set_iterations_text("1");
+    form.set_warmup_text("0");
+    assert_eq!(form.validate(), Ok((None, 1, 0)));
+    form.set_iterations_text(MAX_ITERATIONS.to_string());
+    form.set_warmup_text(MAX_WARMUP.to_string());
+    assert_eq!(form.validate(), Ok((None, MAX_ITERATIONS, MAX_WARMUP)));
+
+    // Out-of-bounds values rejected with inline errors
+    for bad_iters in ["0", "100001", "99999999999999999999999"] {
+        picker.benchmark.config.set_iterations_text(bad_iters);
+        assert_eq!(
+            picker.benchmark.config.validate(),
+            Err(ConfigField::Iterations)
+        );
+        assert!(press(&mut picker, KeyCode::Enter).is_none());
+        let rendered = screen(&mut picker, 80, 24);
+        assert!(rendered.contains("Iterations must be between 1 and 100000"));
+    }
+    picker.benchmark.config.set_iterations_text("100");
+    for bad_warm in ["10001", "99999999999999999999999"] {
+        picker.benchmark.config.set_warmup_text(bad_warm);
+        assert_eq!(picker.benchmark.config.validate(), Err(ConfigField::Warmup));
+        assert!(press(&mut picker, KeyCode::Enter).is_none());
+        let rendered = screen(&mut picker, 80, 24);
+        assert!(rendered.contains("Warmup must be between 0 and 10000"));
+    }
+
+    // Non-numeric input via `e` free-text edit mode
+    picker.benchmark.config.set_warmup_text("10");
+    picker.benchmark.run_focus = super::config::RunFocus::Iterations;
+    press(&mut picker, KeyCode::Char('e'));
+    assert!(picker.benchmark.is_editing());
+    press(&mut picker, KeyCode::Delete);
+    for ch in ['a', 'b', 'c'] {
+        press(&mut picker, KeyCode::Char(ch));
+    }
+    assert!(
+        picker
+            .benchmark
+            .config
+            .iterations_error
+            .as_deref()
+            .is_some_and(|e| e.contains("whole number"))
+    );
+    // Enter exits edit mode without launching invalid request
+    assert!(press(&mut picker, KeyCode::Enter).is_none());
+    assert!(!picker.benchmark.is_editing());
+    assert!(press(&mut picker, KeyCode::Enter).is_none());
+    assert!(screen(&mut picker, 80, 24).contains("Iterations must be a whole number"));
+}
+
+#[test]
+fn part_selection_request_start_overlap_prevention_and_rerun() {
+    let mut picker = loaded_picker_with_history(HistoryListing::default());
+    press(&mut picker, KeyCode::Char('b'));
+
+    // Cycle Both -> Part 1 -> Part 2
+    press(&mut picker, KeyCode::Right);
+    assert_eq!(picker.benchmark.config.part.as_option_u8(), Some(1));
+    press(&mut picker, KeyCode::Tab);
+    assert_eq!(picker.benchmark.config.part.as_option_u8(), Some(2));
+
+    // Set custom iterations = 250, warmup = 25
+    press(&mut picker, KeyCode::Down);
+    press(&mut picker, KeyCode::Delete);
+    for ch in ['2', '5', '0'] {
+        press(&mut picker, KeyCode::Char(ch));
+    }
+    press(&mut picker, KeyCode::Down);
+    press(&mut picker, KeyCode::Delete);
+    for ch in ['2', '5'] {
+        press(&mut picker, KeyCode::Char(ch));
+    }
+
+    let req = press(&mut picker, KeyCode::Char('s')).unwrap();
+    let Request::Benchmark(bench_req) = req else {
+        panic!("expected Request::Benchmark");
+    };
+    assert_eq!(
+        bench_req,
+        BenchmarkTaskRequest {
+            puzzle: (2025, 12),
+            part: Some(2),
+            iterations: 250,
+            warmup: 25,
+        }
+    );
+
+    // Mark started -> overlap prevention blocks s / Enter / r and explains why
+    picker.started(req);
+    assert!(press_busy(&mut picker, KeyCode::Char('s')).is_none());
+    assert!(picker.notice.contains("already running"));
+    assert!(press_busy(&mut picker, KeyCode::Enter).is_none());
+    assert!(press_busy(&mut picker, KeyCode::Char('r')).is_none());
+
+    // Stream real phases
+    picker.apply(Ok(Update::BenchmarkPhase(BenchmarkPhase::Planning)));
+    assert!(screen(&mut picker, 80, 24).contains("Planning (building runner)"));
+    picker.apply(Ok(Update::BenchmarkPhase(BenchmarkPhase::PreparingInputs)));
+    assert!(screen(&mut picker, 80, 24).contains("Preparing puzzle inputs"));
+    picker.apply(Ok(Update::BenchmarkPhase(BenchmarkPhase::Running {
+        parts: 1,
+        iterations: 250,
+        warmup: 25,
+    })));
+    let running_screen = screen(&mut picker, 80, 24);
+    assert!(running_screen.contains("Running 1 part (250 iters, 25 warmup)"));
+    assert!(!running_screen.contains('%'));
+    picker.apply(Ok(Update::BenchmarkPhase(BenchmarkPhase::Recording)));
+    assert!(screen(&mut picker, 80, 24).contains("Recording benchmark history"));
+
+    // Cancellation key handling & update
+    assert!(should_cancel_task(
+        req,
+        KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)
+    ));
+    assert!(should_cancel_task(
+        req,
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE)
+    ));
+    assert!(should_cancel_task(
+        req,
+        KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)
+    ));
+    assert!(!should_cancel_task(
+        Request::Load,
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE)
+    ));
+
+    // Pressing Esc while running marks cancelling without leaving workspace
+    press_busy(&mut picker, KeyCode::Esc);
+    assert!(picker.benchmark.open);
+    assert!(screen(&mut picker, 80, 24).contains("Cancelling benchmark"));
+
+    picker.apply(Ok(Update::BenchmarkCancelled));
+    assert!(screen(&mut picker, 80, 24).contains("Cancelled (not recorded)"));
+
+    // Change config, then press `r` -> reruns previous configuration (Part 2, 250, 25)
+    press(&mut picker, KeyCode::Char('p'));
+    let rerun = press(&mut picker, KeyCode::Char('r')).unwrap();
+    assert!(matches!(
+        rerun,
+        Request::Benchmark(BenchmarkTaskRequest {
+            puzzle: (2025, 12),
+            part: Some(2),
+            iterations: 250,
+            warmup: 25,
+        })
+    ));
+}
+
+#[test]
+fn worker_task_loads_benchmark_history_and_record_benchmark_respects_cancel() {
+    let dir = tempdir().unwrap();
+    let project = std::sync::Arc::new(test_project(dir.path()));
+    let store = LocalHistoryStore::new(dir.path(), "rust").unwrap();
+    let rec = sample_record(
+        "20261202T010000000Z-aaaa0001",
+        "2026-12-02T01:00:00.000Z",
+        2025,
+        12,
+        "release",
+        "linux",
+        "x86_64",
+        vec![measured_part(2025, 12, 1, 1_000, 10_000)],
+    );
+    store.save(&rec).unwrap();
+
+    let corrupt_path = dir
+        .path()
+        .join(".aoc-toolkit/benchmarks/rust/runs/20261202T020000000Z-bbbb0002.json");
+    fs::write(&corrupt_path, b"{corrupt").unwrap();
+
+    let task = Task::spawn(
+        std::sync::Arc::clone(&project),
+        Request::LoadBenchmarkHistory,
+    )
+    .unwrap();
+    let update = task.finish().unwrap();
+    match update {
+        Update::BenchmarkHistoryLoaded { history, warning } => {
+            assert!(warning.is_none());
+            assert_eq!(history.records.len(), 1);
+            assert_eq!(history.warnings.len(), 1);
+        }
+        _ => panic!("expected BenchmarkHistoryLoaded"),
+    }
+
+    // Cancelled benchmark via AtomicBool never spawns runner or persists anything
+    let cancelled = AtomicBool::new(true);
+    let request = BenchmarkRequest::new(RunOptions::default(), 10, 1).unwrap();
+    let err = record_benchmark(
+        &project,
+        &request,
+        &cancelled,
+        &mut |_| {},
+        RecordMode::Record,
+    )
+    .unwrap_err();
+    assert!(matches!(err, BenchmarkError::Cancelled));
+    assert_eq!(store.list().unwrap().records.len(), 1);
+}
+
+#[test]
+fn result_renders_medians_details_partial_failures_and_recording_variants() {
+    let mut picker = loaded_picker_with_history(HistoryListing::default());
+    press(&mut picker, KeyCode::Char('b'));
+
+    let execution = BenchmarkExecution {
+        options: BenchmarkOptions::new(100, 10).unwrap(),
+        status: exit_status(1),
+        diagnostics: "synthetic diagnostic\x1b".to_owned(),
+        days: vec![BenchmarkDayResult {
+            year: 2025,
+            day: 12,
+            outcome: BenchmarkDayOutcome::Measured {
+                parts: vec![
+                    BenchmarkPartResult {
+                        part: 1,
+                        outcome: BenchmarkPartOutcome::Completed {
+                            parse: stats(12_345),
+                            execute: stats(456_789),
+                        },
+                    },
+                    BenchmarkPartResult {
+                        part: 2,
+                        outcome: BenchmarkPartOutcome::Failed(BenchmarkFailure {
+                            stage: FailureStage::Execute,
+                            kind: FailureKind::Panic,
+                            phase: Some(FailurePhase::Measured),
+                            iteration: Some(7),
+                            completed_iterations: 6,
+                        }),
+                    },
+                ],
+            },
+        }],
+    };
+
+    let run_id = RunId::parse("20261202T030000000Z-cccc0003").unwrap();
+    picker.benchmark.last_result = Some(super::BenchmarkResultView::from_execution_for_test(
+        (2025, 12),
+        &execution,
+        RecordingStatusView::Saved {
+            run_id: run_id.clone(),
+        },
+        None,
+    ));
+
+    let out = screen(&mut picker, 80, 24);
+    assert!(out.contains("Summary: 1/2 completed, 1 failed"));
+    assert!(out.contains(&format!("Recording: Saved {run_id}")));
+    assert!(out.contains("Parse   median: 12.345 us"));
+    assert!(out.contains("Execute median: 456.789 us"));
+    assert!(out.contains("Part 2  [FAILED]  execute panic in measured iteration 7"));
+    assert!(out.contains("No comparable previous run"));
+    assert!(!out.contains("min="));
+
+    // Toggle details with `d`
+    press(&mut picker, KeyCode::Char('d'));
+    let detailed = screen(&mut picker, 80, 24);
+    assert!(detailed.contains("n=100 min="));
+    assert!(detailed.contains("mean="));
+    assert!(detailed.contains("max="));
+    assert!(detailed.contains("Runner diagnostics:"));
+    assert!(!detailed.contains('\x1b'));
+
+    // Check remaining recording variants + no absolute paths leaked
+    for (variant, expected_fragment) in [
+        (
+            RecordingStatusView::Skipped(SkipReason::NoHistory),
+            "Recording: Skipped (no history)",
+        ),
+        (
+            RecordingStatusView::NotRecorded(NotRecordedReason::InvalidExecution),
+            "Recording: Not recorded (invalid execution)",
+        ),
+        (
+            RecordingStatusView::Failed(super::format::format_store_error_safe(
+                &crate::benchmark::history::HistoryStoreError::Io {
+                    path: PathBuf::from("/private/secret/home/run.json"),
+                    source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"),
+                },
+            )),
+            "Recording: Failed: history storage I/O error",
+        ),
+    ] {
+        picker.benchmark.last_result.as_mut().unwrap().recording = variant;
+        let rendered = screen(&mut picker, 80, 24);
+        assert!(rendered.contains(expected_fragment));
+        assert!(!rendered.contains("/private/secret/home"));
+    }
+}
+
+#[test]
+fn history_list_empty_state_filter_scroll_and_corrupt_warnings() {
+    let mut picker = loaded_picker_with_history(HistoryListing {
+        records: Vec::new(),
+        warnings: vec![HistoryWarning {
+            file: "20261202T000000000Z-deadbeef.json".to_owned(),
+            reason: HistoryWarningReason::InvalidJson,
+        }],
+    });
+    press(&mut picker, KeyCode::Char('b'));
+    press(&mut picker, KeyCode::Char('h'));
+
+    let empty_screen = screen(&mut picker, 80, 24);
+    assert!(empty_screen.contains("No benchmarks recorded for this puzzle yet."));
+    assert!(empty_screen.contains("Start a benchmark"));
+    assert!(empty_screen.contains("1 corrupt/unsupported record skipped (w to view)"));
+
+    // View warnings with `w`, then close
+    press(&mut picker, KeyCode::Char('w'));
+    let warnings_screen = screen(&mut picker, 80, 24);
+    assert!(warnings_screen.contains("20261202T000000000Z-deadbeef.json"));
+    assert!(warnings_screen.contains("corrupt JSON"));
+    press(&mut picker, KeyCode::Esc);
+    assert!(picker.benchmark.warnings_modal.is_none());
+
+    // Populate multiple runs to verify newest-first order, part filter, and scrolling
+    let r1 = sample_record(
+        "20261201T100000000Z-00000001",
+        "2026-12-01T10:00:00.000Z",
+        2025,
+        12,
+        "release",
+        "linux",
+        "x86_64",
+        vec![measured_part(2025, 12, 1, 100, 1_000)],
+    );
+    let r2 = sample_record(
+        "20261202T100000000Z-00000002",
+        "2026-12-02T10:00:00.000Z",
+        2025,
+        12,
+        "release",
+        "linux",
+        "x86_64",
+        vec![measured_part(2025, 12, 2, 200, 2_000)],
+    );
+    picker.benchmark.records = vec![r1.clone(), r2.clone()];
+
+    let list_screen = screen(&mut picker, 80, 24);
+    let pos_r2 = list_screen.find("12-02 10:00").unwrap();
+    let pos_r1 = list_screen.find("12-01 10:00").unwrap();
+    assert!(pos_r2 < pos_r1, "history must be ordered newest-first");
+
+    // Filter by Part 1 -> only r1 matches
+    press(&mut picker, KeyCode::Tab);
+    let part1_screen = screen(&mut picker, 80, 24);
+    assert!(part1_screen.contains("Filter: Part 1 · 1 run"));
+    assert!(part1_screen.contains("P1: 1.000 us"));
+    assert!(!part1_screen.contains("P2: 2.000 us"));
+
+    // Filter back to All parts and scroll
+    press(&mut picker, KeyCode::Tab);
+    press(&mut picker, KeyCode::Tab);
+    assert_eq!(picker.benchmark.history.list_state.selected(), Some(0));
+    press(&mut picker, KeyCode::Down);
+    assert_eq!(picker.benchmark.history.list_state.selected(), Some(1));
+}
+
+#[test]
+fn compare_separates_parse_execute_and_requires_confirm_for_cross_env() {
+    let mut picker = loaded_picker_with_history(HistoryListing::default());
+    let base_linux = sample_record(
+        "20261201T100000000Z-00000001",
+        "2026-12-01T10:00:00.000Z",
+        2025,
+        12,
+        "release",
+        "linux",
+        "x86_64",
+        vec![measured_part(2025, 12, 1, 10_000, 100_000)],
+    );
+    let cross_macos = sample_record(
+        "20261201T120000000Z-00000002",
+        "2026-12-01T12:00:00.000Z",
+        2025,
+        12,
+        "release",
+        "macos",
+        "aarch64",
+        vec![measured_part(2025, 12, 1, 12_000, 50_000)],
+    );
+    let mut target_linux = sample_record(
+        "20261202T100000000Z-00000003",
+        "2026-12-02T10:00:00.000Z",
+        2025,
+        12,
+        "release",
+        "linux",
+        "x86_64",
+        vec![measured_part(2025, 12, 1, 8_000, 80_000)],
+    );
+    target_linux.vcs = Metadata::Available(VcsMetadata {
+        revision: "999999999999".to_owned(),
+        dirty: true,
+    });
+    picker.benchmark.records = vec![
+        target_linux.clone(),
+        cross_macos.clone(),
+        base_linux.clone(),
+    ];
+
+    press(&mut picker, KeyCode::Char('b'));
+    press(&mut picker, KeyCode::Char('h'));
+
+    // Pin `base_linux` (index 2) as baseline and compare with `target_linux` (index 0)
+    press(&mut picker, KeyCode::Down);
+    press(&mut picker, KeyCode::Down);
+    press(&mut picker, KeyCode::Char(' '));
+    assert_eq!(
+        picker.benchmark.history.selected_baseline,
+        Some(base_linux.run_id.clone())
+    );
+    press(&mut picker, KeyCode::Up);
+    press(&mut picker, KeyCode::Up);
+    press(&mut picker, KeyCode::Enter);
+    assert_eq!(picker.benchmark.tab, BenchmarkTab::Compare);
+
+    let cmp_screen = screen(&mut picker, 80, 24);
+    assert!(cmp_screen.contains("Comparability: With caveats"));
+    assert!(cmp_screen.contains("different VCS revision"));
+    assert!(cmp_screen.contains("dirty working tree"));
+    assert!(cmp_screen.contains("Parse  :"));
+    assert!(cmp_screen.contains("Execute:"));
+    assert!(cmp_screen.contains("▼ faster"));
+
+    // Select cross-env baseline (`cross_macos`) -> requires explicit `y` confirm, NO verdict!
+    picker
+        .benchmark
+        .compare
+        .set_pair(Some(cross_macos.run_id.clone()), Some(target_linux.run_id));
+    let blocked_screen = screen(&mut picker, 80, 24);
+    assert!(blocked_screen.contains("Comparability: Not valid"));
+    assert!(blocked_screen.contains("different operating system"));
+    assert!(blocked_screen.contains("[y] Confirm cross-environment"));
+    assert!(!blocked_screen.contains("▼ faster"));
+    assert!(!blocked_screen.contains("▲ slower"));
+
+    press(&mut picker, KeyCode::Char('y'));
+    let confirmed_screen = screen(&mut picker, 80, 24);
+    assert!(confirmed_screen.contains("CROSS-ENVIRONMENT COMPARISON"));
+    assert!(confirmed_screen.contains("Parse  :"));
+    assert!(confirmed_screen.contains("Execute:"));
+    assert!(confirmed_screen.contains("— no verdict"));
+    assert!(!confirmed_screen.contains("faster"));
+    assert!(!confirmed_screen.contains("slower"));
+}
+
+fn render_workspace(ws: &mut BenchmarkWorkspace, w: u16, h: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+    terminal
+        .draw(|frame| super::view::draw(frame, ws, false, frame.area()))
+        .unwrap();
+    terminal
+        .backend()
+        .buffer()
+        .content
+        .chunks(usize::from(w))
+        .map(|r| {
+            r.iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn trend_handles_none_one_constant_and_zero_series() {
+    let mut workspace = BenchmarkWorkspace::new(false);
+    workspace.open = true;
+    workspace.puzzle = Some((2025, 12));
+    workspace.tab = BenchmarkTab::Trend;
+
+    // 1. None
+    assert!(
+        render_workspace(&mut workspace, 80, 20).contains("No comparable successful measurements")
+    );
+
+    // 2. One
+    workspace.records = vec![sample_record(
+        "20261201T100000000Z-00000001",
+        "2026-12-01T10:00:00.000Z",
+        2025,
+        12,
+        "release",
+        "linux",
+        "x86_64",
+        vec![measured_part(2025, 12, 1, 100, 420)],
+    )];
+    assert!(
+        render_workspace(&mut workspace, 80, 20).contains("Only 1 comparable measurement recorded")
+    );
+
+    // 3. Constant
+    workspace.records.push(sample_record(
+        "20261201T110000000Z-00000002",
+        "2026-12-01T11:00:00.000Z",
+        2025,
+        12,
+        "release",
+        "linux",
+        "x86_64",
+        vec![measured_part(2025, 12, 1, 100, 420)],
+    ));
+    assert!(render_workspace(&mut workspace, 80, 20).contains("Constant at 420 ns"));
+
+    // 4. Zero
+    workspace.records = vec![
+        sample_record(
+            "20261201T100000000Z-00000001",
+            "2026-12-01T10:00:00.000Z",
+            2025,
+            12,
+            "release",
+            "linux",
+            "x86_64",
+            vec![measured_part(2025, 12, 1, 0, 0)],
+        ),
+        sample_record(
+            "20261201T110000000Z-00000002",
+            "2026-12-01T11:00:00.000Z",
+            2025,
+            12,
+            "release",
+            "linux",
+            "x86_64",
+            vec![measured_part(2025, 12, 1, 0, 0)],
+        ),
+    ];
+    assert!(render_workspace(&mut workspace, 80, 20).contains("Constant at 0 ns"));
+    assert!(render_workspace(&mut workspace, 40, 12).contains("0 ns"));
+}
+
+#[test]
+fn trend_handles_huge_failed_missing_mixed_profile_and_switching() {
+    let mut workspace = BenchmarkWorkspace::new(false);
+    workspace.open = true;
+    workspace.puzzle = Some((2025, 12));
+    workspace.tab = BenchmarkTab::Trend;
+
+    let mut failed = sample_record(
+        "20261201T120000000Z-00000003",
+        "2026-12-01T12:00:00.000Z",
+        2025,
+        12,
+        "release",
+        "linux",
+        "x86_64",
+        vec![PartRecord {
+            year: 2025,
+            day: 12,
+            part: 1,
+            parse: PhaseRecord::Missing,
+            execute: PhaseRecord::Failed(FailureRecord {
+                stage: FailureStage::Execute,
+                kind: FailureKind::Panic,
+                phase: Some(FailurePhase::Measured),
+                iteration: Some(1),
+                completed_iterations: 0,
+                message: None,
+            }),
+        }],
+    );
+    failed.summary.status = RecordStatus::Failed;
+    let dev_profile = sample_record(
+        "20261201T130000000Z-00000004",
+        "2026-12-01T13:00:00.000Z",
+        2025,
+        12,
+        "dev",
+        "linux",
+        "x86_64",
+        vec![measured_part(2025, 12, 1, 50, 999)],
+    );
+    workspace.records = vec![
+        sample_record(
+            "20261201T100000000Z-00000001",
+            "2026-12-01T10:00:00.000Z",
+            2025,
+            12,
+            "release",
+            "linux",
+            "x86_64",
+            vec![measured_part(2025, 12, 1, 10, 0)],
+        ),
+        sample_record(
+            "20261201T110000000Z-00000002",
+            "2026-12-01T11:00:00.000Z",
+            2025,
+            12,
+            "release",
+            "linux",
+            "x86_64",
+            vec![measured_part(2025, 12, 1, 20, MAX_SAMPLE_NS)],
+        ),
+        sample_record(
+            "20261201T140000000Z-00000005",
+            "2026-12-01T14:00:00.000Z",
+            2025,
+            12,
+            "release",
+            "linux",
+            "x86_64",
+            vec![measured_part(2025, 12, 1, 30, u64::MAX)],
+        ),
+        failed,
+        dev_profile,
+    ];
+    let huge_screen = render_workspace(&mut workspace, 80, 20);
+    assert!(huge_screen.contains("3 pts"));
+    assert!(huge_screen.contains("1 failed/missing excluded"));
+    assert!(huge_screen.contains("1 other-profile/env excluded"));
+
+    // Tab switches Part 1 Execute -> Part 1 Parse -> Part 2 Execute
+    workspace.trend.selector.cycle_next();
+    assert_eq!(workspace.trend.selector.part, 1);
+    assert_eq!(workspace.trend.selector.phase, PhaseKind::Parse);
+    workspace.trend.selector.cycle_next();
+    assert_eq!(workspace.trend.selector.part, 2);
+    assert_eq!(workspace.trend.selector.phase, PhaseKind::Execute);
+}
+
+#[test]
+fn small_terminals_and_help_screen_render_cleanly_without_panics() {
+    let mut picker = Picker::new(true);
+
+    // Help screen in demo & real modes lists benchmark shortcuts
+    press(&mut picker, KeyCode::Char('?'));
+    let demo_help = screen(&mut picker, 80, 24);
+    assert!(demo_help.contains("Benchmark workspace"));
+    assert!(demo_help.contains("History"));
+    assert!(demo_help.contains("Compare"));
+    assert!(demo_help.contains("Trend"));
+    press(&mut picker, KeyCode::Esc);
+
+    let mut real_picker = loaded_picker_with_history(HistoryListing::default());
+    press(&mut real_picker, KeyCode::Char('?'));
+    let real_help = screen(&mut real_picker, 80, 24);
+    assert!(real_help.contains("Open benchmark workspace"));
+    assert!(real_help.contains("Cancel running benchmark"));
+
+    // Open demo benchmark on 2026/12 and synthesize a result
+    press(&mut picker, KeyCode::Char('b'));
+    press(&mut picker, KeyCode::Enter);
+
+    for (w, h) in [(40, 12), (60, 16), (80, 24)] {
+        for tab_key in [
+            KeyCode::Char('b'),
+            KeyCode::Char('h'),
+            KeyCode::Char('c'),
+            KeyCode::Char('t'),
+        ] {
+            press(&mut picker, tab_key);
+            let out = screen(&mut picker, w, h);
+            assert!(out.contains("Quit"), "missing Quit hint at {w}x{h}");
+            assert!(out.contains("Help"), "missing Help hint at {w}x{h}");
+        }
+    }
+    assert!(should_quit(KeyEvent::new(
+        KeyCode::Char('q'),
+        KeyModifiers::NONE
+    )));
+}
+
+#[test]
+fn demo_mode_is_deterministic_offline_and_never_creates_benchmark_storage() {
+    let temp = tempdir().unwrap();
+    let mut picker_a = Picker::new(true);
+    let mut picker_b = Picker::new(true);
+
+    // Run full demo flow in memory (including empty history puzzle 2026/1)
+    for picker in [&mut picker_a, &mut picker_b] {
+        assert_eq!(picker.puzzle(), Some((2026, 12)));
+        assert!(press(picker, KeyCode::Char('b')).is_none());
+        assert!(press(picker, KeyCode::Enter).is_none());
+        assert!(press(picker, KeyCode::Char('h')).is_none());
+        assert!(press(picker, KeyCode::Char('c')).is_none());
+        assert!(press(picker, KeyCode::Char('t')).is_none());
+    }
+    assert_eq!(
+        picker_a.benchmark.last_result,
+        picker_b.benchmark.last_result
+    );
+    let result = picker_a.benchmark.last_result.as_ref().unwrap();
+    assert_eq!(result.recording, RecordingStatusView::DemoNotPersisted);
+
+    // Navigate to empty demo puzzle 2026/1 and verify empty state + synthetic run
+    press(&mut picker_a, KeyCode::Esc);
+    press(&mut picker_a, KeyCode::Esc);
+    for _ in 0..4 {
+        press(&mut picker_a, KeyCode::Up);
+    }
+    assert_eq!(picker_a.puzzle(), Some((2026, 1)));
+    assert!(press(&mut picker_a, KeyCode::Char('b')).is_none());
+    assert!(press(&mut picker_a, KeyCode::Char('h')).is_none());
+    assert!(screen(&mut picker_a, 80, 24).contains("No benchmarks recorded for this puzzle yet."));
+    assert!(press(&mut picker_a, KeyCode::Enter).is_none());
+    assert!(screen(&mut picker_a, 80, 24).contains("No comparable previous run"));
+
+    // Demo mode must never create `.aoc-toolkit/benchmarks` or touch store
+    assert!(!temp.path().join(".aoc-toolkit").exists());
+
+    // Also verify demo compare_scoped usage against cross-env record
+    let cross = picker_a
+        .benchmark
+        .records
+        .iter()
+        .find(|r| r.environment.os == "macos")
+        .unwrap();
+    let newest = picker_a
+        .benchmark
+        .records
+        .iter()
+        .find(|r| r.run_id.as_str() == "20261202T103000000Z-d12a0006")
+        .unwrap();
+    let cmp = compare_scoped(
+        cross,
+        newest,
+        Some(2026),
+        Some(12),
+        None,
+        ComparePolicy {
+            allow_incomparable: true,
+        },
+    );
+    assert!(cmp.cross_environment_caveat);
+}
+
+#[test]
+fn demo_isolation_subprocess_never_creates_benchmark_storage_in_cwd() {
+    const FIXTURE: &str = "AOC_TOOLKIT_TEST_DEMO_ISOLATION";
+    let dir = tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "cli::commands::tui::benchmark::tests::demo_isolation_fixture",
+        ])
+        .current_dir(dir.path())
+        .env(FIXTURE, "1")
+        .env("AOC_TOOLKIT_CACHE_DIR", &cache)
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    assert!(!dir.path().join(".aoc-toolkit").exists());
+    assert!(!cache.exists());
+}
+
+#[test]
+#[ignore = "runs in an isolated empty cwd"]
+fn demo_isolation_fixture() {
+    if std::env::var_os("AOC_TOOLKIT_TEST_DEMO_ISOLATION").is_none() {
+        return;
+    }
+    let mut picker = Picker::new(true);
+    assert!(press(&mut picker, KeyCode::Char('b')).is_none());
+    assert!(press(&mut picker, KeyCode::Enter).is_none());
+    assert!(press(&mut picker, KeyCode::Char('d')).is_none());
+    assert!(press(&mut picker, KeyCode::Char('h')).is_none());
+    assert!(press(&mut picker, KeyCode::Char('c')).is_none());
+    assert!(press(&mut picker, KeyCode::Char('t')).is_none());
+    let _ = screen(&mut picker, 80, 24);
+    assert!(!std::path::Path::new(".aoc-toolkit").exists());
+}
+
+#[test]
+#[ignore = "dumps rendered TUI screens for visual inspection when run explicitly"]
+fn dump_benchmark_screens_for_review() {
+    let default_path = "/private/tmp/claude-501/-Users-obryk-dev-private-aoc-toolkit/4060c54f-1668-4029-a2e0-b36a6058ba3b/scratchpad/tui-screens.txt";
+    let out_path =
+        std::env::var("AOC_TUI_DUMP_SCREENS").unwrap_or_else(|_| default_path.to_owned());
+
+    let mut picker = Picker::new(true);
+    press(&mut picker, KeyCode::Char('b'));
+    press(&mut picker, KeyCode::Enter);
+    press(&mut picker, KeyCode::Char('d'));
+
+    let mut dump = String::new();
+    let mut push_screen = |label: &str, p: &mut Picker, w: u16, h: u16| {
+        let _ = writeln!(dump, "=== {label} ({w}x{h}) ===");
+        dump.push_str(&screen(p, w, h));
+        dump.push_str("\n\n");
+    };
+
+    push_screen("Results (details ON)", &mut picker, 80, 24);
+    push_screen("Results (details ON)", &mut picker, 40, 12);
+
+    press(&mut picker, KeyCode::Char('h'));
+    push_screen("History", &mut picker, 80, 24);
+    push_screen("History", &mut picker, 40, 12);
+
+    press(&mut picker, KeyCode::Char('c'));
+    push_screen("Compare", &mut picker, 80, 24);
+    push_screen("Compare", &mut picker, 40, 12);
+
+    // Cross-env confirmed compare
+    for _ in 0..3 {
+        press(&mut picker, KeyCode::Right);
+    }
+    press(&mut picker, KeyCode::Char('y'));
+    push_screen("Compare (Cross-Env Confirmed)", &mut picker, 80, 24);
+    push_screen("Compare (Cross-Env Confirmed)", &mut picker, 40, 12);
+
+    press(&mut picker, KeyCode::Char('t'));
+    push_screen("Trend", &mut picker, 80, 24);
+    push_screen("Trend", &mut picker, 40, 12);
+
+    if let Some(parent) = std::path::Path::new(&out_path).parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(&out_path, dump).unwrap();
+}
