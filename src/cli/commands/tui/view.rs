@@ -31,13 +31,11 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         return;
     }
 
-    let keys = wrapped(shortcuts(picker, task));
-    let footer_rows = keys.line_count(area.width);
-    // Keep at least three rows for the body, plus the header and notice.
-    let max_footer = area.height.saturating_sub(7).max(1);
-    let footer_height = u16::try_from(footer_rows)
+    let keys = shortcut_lines(&shortcuts(picker, task), area.width);
+    let footer_height = u16::try_from(keys.len())
         .unwrap_or(u16::MAX)
-        .clamp(1, max_footer);
+        .min(4)
+        .min(area.height - 7);
     let [header, body, notice, footer] = Layout::vertical([
         Constraint::Length(2),
         Constraint::Min(3),
@@ -66,7 +64,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
                 "Enter  Details / run selected part\n",
                 "r  Run both parts on the day list, or the selected part in details\n",
                 "t  Test selected day / part    T  Last test result\n",
-                "n  Create solver    o  Open puzzle    f  Fetch input\n",
+                "n  Create solver    o  Open puzzle\n",
+                "f  Fetch input    F  Force refresh input\n",
                 "Tab  Dashboard / puzzles    t  Latest puzzle (dashboard)\n",
                 "R  Rerun last selection    d  Result or diagnostics\n",
                 "c  Copy answer    1 / 2  Copy a specific part\n",
@@ -114,7 +113,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         }
     });
     frame.render_widget(wrapped(status), notice);
-    frame.render_widget(keys, footer);
+    frame.render_widget(Paragraph::new(keys), footer);
 }
 
 fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
@@ -141,7 +140,7 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
         }
     };
 
-    // Keep help and quit visible even when a short terminal clips the footer.
+    // Keep global controls visible even when the remaining shortcuts overflow.
     let mut actions = vec!["? Help", "q Quit"];
     if let Some(task) = task {
         if task.request.can_cancel() && !task.is_cancelled() {
@@ -167,7 +166,7 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
             actions.push("n New");
         }
         if picker.openable() {
-            actions.extend(["f Fetch", "o Puzzle"]);
+            actions.extend(["f Fetch", "F Refresh input", "o Puzzle"]);
         }
         actions.push("u Reload");
         if picker.data.is_some() {
@@ -214,11 +213,28 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
     {
         actions.push("d Result");
     }
-    if navigation.is_empty() {
-        actions.join("  ·  ")
-    } else {
-        format!("{}\n{navigation}", actions.join("  ·  "))
+    actions.extend(navigation.split("  ·  "));
+    actions.join("  ·  ")
+}
+
+fn shortcut_lines(keys: &str, width: u16) -> Vec<Line<'static>> {
+    let separator = "  ·  ";
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for label in keys.split(separator) {
+        let required = current.chars().count() + separator.chars().count() + label.chars().count();
+        if !current.is_empty() && required > usize::from(width) {
+            lines.push(Line::from(std::mem::take(&mut current)));
+        }
+        if !current.is_empty() {
+            current.push_str(separator);
+        }
+        current.push_str(label);
     }
+    if !current.is_empty() {
+        lines.push(Line::from(current));
+    }
+    lines
 }
 
 fn account_label(picker: &Picker) -> &'static str {

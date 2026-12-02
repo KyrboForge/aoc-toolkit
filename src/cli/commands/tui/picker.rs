@@ -345,7 +345,12 @@ impl Picker {
     fn action(&mut self, code: KeyCode) -> Option<Request> {
         match code {
             KeyCode::Char('u') if !self.demo => Some(Request::Load),
-            KeyCode::Char('f') if self.openable() => self.puzzle().map(Request::Fetch),
+            KeyCode::Char('f' | 'F') if self.openable() => {
+                self.puzzle().map(|puzzle| Request::Fetch {
+                    puzzle,
+                    force: code == KeyCode::Char('F'),
+                })
+            }
             KeyCode::Char('R') => self.rerun(),
             KeyCode::Char('T') => {
                 if let Some(puzzle) = self.puzzle() {

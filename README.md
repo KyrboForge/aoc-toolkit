@@ -149,11 +149,12 @@ Fetch inputs without a project:
 ```sh
 aoc fetch                         # Latest unlocked day of the current edition
 aoc fetch --year 2025 --day 1       # Specific puzzle
+aoc fetch --year 2025 --day 1 --force # Replace cached input after a successful download
 aoc fetch --year 2025               # Latest unlocked day of that edition
 aoc fetch --year 2025 --all         # All unlocked days of that edition
 ```
 
-The command uses the Advent of Code unlock calendar (midnight UTC-5 in December). Editions 2015–2024 have 25 days; the current policy for 2025 onward is 12 days. Before the current year's event, specify an earlier year. Bulk fetching runs sequentially and stops on the first acquisition error, returning a nonzero exit status. The command reports whether each attempted input was cached or downloaded. Input downloads and settings verification share a cross-process request lock within the same cache root. A two-second cooldown follows each acquisition or verification attempt before the lock is released; cache hits do not wait for the lock. Keep inputs and credentials private; never publish them in version control.
+The command uses the Advent of Code unlock calendar (midnight UTC-5 in December). Editions 2015–2024 have 25 days; the current policy for 2025 onward is 12 days. Before the current year's event, specify an earlier year. Bulk fetching runs sequentially and stops on the first acquisition error, returning a nonzero exit status. The command reports whether each attempted input was cached or downloaded. Input downloads and settings verification share a cross-process request lock within the same cache root. A two-second cooldown follows each acquisition or verification attempt before the lock is released; cache hits do not wait for the lock. Use `--force` to refresh the selected input(s) while preserving the previous cached copy if a download fails. Forced downloads still use the same request lock and cooldown. Keep inputs and credentials private; never publish them in version control.
 
 ## Progress tracking (0.1.0-alpha.4)
 
@@ -187,7 +188,7 @@ and the selected puzzle's input cache status.
 | Enter / Esc | Open day details / return to the day list |
 | r / Enter in details | Run both parts from the day list, or the selected part in details |
 | R / d | Rerun the same day and parts as the last attempt / reopen the result or diagnostics |
-| f | Fetch the selected unlocked puzzle's input |
+| f / F | Fetch the selected unlocked puzzle's input / force refresh from Advent of Code |
 | c / 1 / 2 | Copy the selected available answer / copy a specific part from the result view |
 | n, then y | Create and register a solver for an unlocked day |
 | o | Open the selected puzzle in the browser |
@@ -218,7 +219,8 @@ in the project's progress or README. The TUI saves progress through the same
 store as the CLI, including an opted-in README refresh after a run.
 
 The account and cache indicators use local data. Opening the TUI does not
-verify the session over the network. Running a solver or pressing `f` can fetch its input, and
+verify the session over the network. Running a solver or pressing `f` can fetch its input.
+Press `F` to explicitly refresh the selected input, even if cached.
 `s` explicitly requests a star refresh. `aoc tui --demo` works offline with
 sample data and requires no project. See the [execution report guide](docs/structured-execution.md)
 for compatibility and cancellation behavior.

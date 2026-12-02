@@ -86,7 +86,7 @@ pub(super) enum Request {
     Create(Puzzle),
     Open(Puzzle),
     Sync(usize),
-    Fetch(Puzzle),
+    Fetch { puzzle: Puzzle, force: bool },
 }
 
 impl Request {
@@ -98,7 +98,8 @@ impl Request {
             Self::Create(_) => "Creating solver files…",
             Self::Open(_) => "Opening puzzle…",
             Self::Sync(_) => "Refreshing verified stars…",
-            Self::Fetch(_) => "Fetching puzzle input…",
+            Self::Fetch { force: true, .. } => "Refreshing puzzle input…",
+            Self::Fetch { force: false, .. } => "Fetching puzzle input…",
         }
     }
 
@@ -138,11 +139,15 @@ impl Request {
                     .map_err(message)?;
                 Ok(Update::Notice("Puzzle opened in browser"))
             }
-            Self::Fetch((year, day)) => {
+            Self::Fetch {
+                puzzle: (year, day),
+                force,
+            } => {
                 let mut reports = fetch::execute(&FetchOptions {
                     year: Some(year),
                     day: Some(day),
                     all: false,
+                    force,
                 })
                 .map_err(message)?;
                 let report = reports
