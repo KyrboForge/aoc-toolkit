@@ -22,6 +22,9 @@ pub enum Commands {
     /// Run Advent of Code solutions
     Run(RunArgs),
 
+    /// Run unit tests for selected puzzle solvers
+    Test(RunArgs),
+
     /// Benchmark Advent of Code solutions.
     Bench(BenchArgs),
 
@@ -57,6 +60,13 @@ mod tests {
     use clap::Parser;
 
     use super::{Cli, Commands};
+
+    #[test]
+    fn test_command_uses_run_selectors() {
+        let cli = Cli::try_parse_from(["aoc", "test", "-y", "2026", "-d", "1", "-p", "2"]).unwrap();
+        assert!(matches!(cli.command, Some(Commands::Test(_))));
+        assert!(Cli::try_parse_from(["aoc", "test", "--all", "--day", "1"]).is_err());
+    }
 
     #[test]
     fn benchmark_is_registered_with_run_selectors_and_iteration_flags() {

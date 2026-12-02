@@ -94,3 +94,15 @@ fn generates_manifest_with_current_toolkit_version() {
 
     assert!(dependency.get("git").is_none());
 }
+
+#[test]
+fn new_solver_has_ignored_examples_for_both_parts() {
+    let source = super::render_day(2026, 1).unwrap();
+
+    assert!(source.contains("#[cfg(test)]"));
+    assert!(source.contains("fn test_part1_example()"));
+    assert!(source.contains("fn test_part2_example()"));
+    assert_eq!(source.matches("#[ignore").count(), 2);
+    assert!(source.contains("assert_eq!(solver.task1(),"));
+    assert!(source.contains("assert_eq!(solver.task2(),"));
+}

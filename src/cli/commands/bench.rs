@@ -96,7 +96,7 @@ fn print_phase(phase: BenchmarkPhase) {
     }
 }
 
-fn install_cancel_handler() -> Result<&'static Arc<AtomicBool>, CliError> {
+pub(super) fn install_cancel_handler() -> Result<&'static Arc<AtomicBool>, CliError> {
     static CANCELLED: OnceLock<Arc<AtomicBool>> = OnceLock::new();
     if let Some(flag) = CANCELLED.get() {
         return Ok(flag);

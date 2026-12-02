@@ -7,6 +7,7 @@ pub mod new;
 pub mod progress;
 pub mod run;
 pub mod setup;
+pub mod testing;
 
 #[cfg(feature = "tui")]
 pub mod tui;

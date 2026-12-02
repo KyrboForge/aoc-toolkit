@@ -63,6 +63,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
                 "←/→  Change year    ↑/↓  Select day or part\n",
                 "Enter  Details / run selected part\n",
                 "r  Run both parts on the day list, or the selected part in details\n",
+                "t  Test selected day / part    T  Last test result\n",
                 "n  Create solver    o  Open puzzle\n",
                 "f  Fetch input    F  Force refresh input\n",
                 "Tab  Dashboard / puzzles    t  Latest puzzle (dashboard)\n",
@@ -141,13 +142,20 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
 
     // Keep global controls visible even when the remaining shortcuts overflow.
     let mut actions = vec!["? Help", "q Quit"];
-    actions.extend(navigation.split("  ·  "));
     if let Some(task) = task {
         if task.request.can_cancel() && !task.is_cancelled() {
             actions.push("x Cancel");
         }
     } else if !picker.demo && picker.result_view.is_none() && !picker.is_dashboard() {
         if picker.runnable() {
+            actions.push("t Test");
+            if picker.puzzle().is_some_and(|puzzle| {
+                picker
+                    .tests
+                    .contains_key(&(puzzle, picker.selected_test_part()))
+            }) {
+                actions.push("T Test result");
+            }
             actions.push(if picker.panel == Panel::Days {
                 "r Run both"
             } else {
@@ -171,7 +179,13 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
             actions.push("s Sync stars");
         }
     }
-    if task.is_none() && picker.last_run.is_some() {
+    if task.is_none()
+        && (picker.last_run.is_some()
+            || matches!(
+                picker.result_view,
+                Some(super::picker::ResultView::Test(..))
+            ))
+    {
         actions.push("R Rerun");
     }
     if task.is_none()
@@ -199,6 +213,7 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
     {
         actions.push("d Result");
     }
+    actions.extend(navigation.split("  ·  "));
     actions.join("  ·  ")
 }
 

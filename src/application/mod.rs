@@ -6,3 +6,4 @@ pub mod init;
 pub mod new;
 pub mod progress;
 pub mod run;
+pub(crate) mod testing;

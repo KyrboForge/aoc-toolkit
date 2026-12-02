@@ -16,6 +16,7 @@ use crate::application::{
         current_edition_year, edition_progress, registered_days_cancellable, sync_stars,
     },
     run::{self, RunExecution, RunOptions},
+    testing::{self, TestReport},
 };
 use crate::cli::commands::progress::{update_readme_after_run, update_readme_after_sync};
 use crate::client::{
@@ -81,6 +82,7 @@ pub(super) struct ProjectData {
 pub(super) enum Request {
     Load,
     Run(Puzzle, Option<u8>),
+    Test(Puzzle, Option<u8>),
     Create(Puzzle),
     Open(Puzzle),
     Sync(usize),
@@ -92,6 +94,7 @@ impl Request {
         match self {
             Self::Load => "Loading project registry…",
             Self::Run(..) => "Running solver…",
+            Self::Test(..) => "Running unit tests…",
             Self::Create(_) => "Creating solver files…",
             Self::Open(_) => "Opening puzzle…",
             Self::Sync(_) => "Refreshing verified stars…",
@@ -101,7 +104,7 @@ impl Request {
     }
 
     pub(super) fn can_cancel(self) -> bool {
-        matches!(self, Self::Load | Self::Run(..))
+        matches!(self, Self::Load | Self::Run(..) | Self::Test(..))
     }
 
     fn perform(self, project: &Project, cancelled: &AtomicBool) -> Result<Update, String> {
@@ -109,6 +112,24 @@ impl Request {
         match self {
             Self::Load => Self::load(project, &store, cancelled),
             Self::Run(puzzle, part) => Self::run(project, &store, puzzle, part, cancelled),
+            Self::Test(puzzle, part) => {
+                let (year, day) = puzzle;
+                let options = RunOptions {
+                    year: Some(year),
+                    day: Some(u8::try_from(day).map_err(message)?),
+                    part,
+                    all: false,
+                };
+                match testing::execute(project, &options, cancelled) {
+                    Ok(report) => Ok(Update::Tested {
+                        puzzle,
+                        part,
+                        report,
+                    }),
+                    Err(testing::TestError::Cancelled) => Ok(Update::Cancelled),
+                    Err(error) => Err(message(error)),
+                }
+            }
             Self::Create((year, day)) => {
                 new::execute(project, &NewOptions { year, day }).map_err(message)?;
                 Ok(Update::Created((year, day)))
@@ -242,6 +263,11 @@ pub(super) enum Update {
         local: Option<LocalProgress>,
         account: Account,
         warning: Option<String>,
+    },
+    Tested {
+        puzzle: Puzzle,
+        part: Option<u8>,
+        report: TestReport,
     },
     Created(Puzzle),
     Synced(Account, String),
