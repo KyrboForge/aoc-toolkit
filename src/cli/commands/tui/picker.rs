@@ -331,6 +331,13 @@ impl Picker {
         self.result_scroll = 0;
     }
 
+    pub(super) fn selected_test_part(&self) -> Option<u8> {
+        match self.panel {
+            Panel::Days => None,
+            Panel::Parts => Some(if self.part.selected() == Some(1) { 2 } else { 1 }),
+        }
+    }
+
     fn action(&mut self, code: KeyCode) -> Option<Request> {
         match code {
             KeyCode::Char('u') if !self.demo => Some(Request::Load),
@@ -338,11 +345,7 @@ impl Picker {
             KeyCode::Char('R') => self.rerun(),
             KeyCode::Char('T') => {
                 if let Some(puzzle) = self.puzzle() {
-                    let part = if self.panel == Panel::Parts {
-                        Some(if self.part.selected() == Some(1) { 2 } else { 1 })
-                    } else {
-                        None
-                    };
+                    let part = self.selected_test_part();
                     if self.tests.contains_key(&(puzzle, part)) {
                         self.show_result(ResultView::Test(puzzle, part));
                     }
@@ -360,14 +363,7 @@ impl Picker {
                 None
             }
             KeyCode::Char('r' | 't') | KeyCode::Enter if self.runnable() => {
-                let part = match self.panel {
-                    Panel::Days => None,
-                    Panel::Parts => Some(if self.part.selected() == Some(1) {
-                        2
-                    } else {
-                        1
-                    }),
-                };
+                let part = self.selected_test_part();
                 self.puzzle().map(|puzzle| {
                     if code == KeyCode::Char('t') {
                         Request::Test(puzzle, part)

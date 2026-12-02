@@ -330,3 +330,43 @@ fn legacy_runner_shows_timings_and_upgrade_guidance_without_copy() {
     assert!(!output.contains("Copy"));
     assert_eq!(picker.copy_target(KeyCode::Char('c')), None);
 }
+
+#[test]
+fn test_action_matches_day_and_part_and_can_repeat_report() {
+    use crate::application::testing::{DayTestReport, TestCounts, TestReport};
+
+    let mut picker = loaded_picker();
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('t')),
+        Some(Request::Test((2025, 12), None))
+    ));
+    press(&mut picker, KeyCode::Enter);
+    press(&mut picker, KeyCode::Down);
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('t')),
+        Some(Request::Test((2025, 12), Some(2)))
+    ));
+    picker.apply(Ok(Update::Tested {
+        puzzle: (2025, 12),
+        part: Some(2),
+        report: TestReport {
+            days: vec![DayTestReport {
+                year: 2025,
+                day: 12,
+                counts: TestCounts {
+                    passed: 1,
+                    failed: 0,
+                    ignored: 0,
+                },
+                process_success: true,
+                diagnostics: String::new(),
+            }],
+        },
+    }));
+    assert!(screen(&mut picker, 100, 28).contains("1 passed"));
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('R')),
+        Some(Request::Test((2025, 12), Some(2)))
+    ));
+    assert!(Request::Test((2025, 12), Some(2)).can_cancel());
+}

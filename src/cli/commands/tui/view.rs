@@ -148,7 +148,11 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
     } else if !picker.demo && picker.result_view.is_none() && !picker.is_dashboard() {
         if picker.runnable() {
             actions.push("t Test");
-            actions.push("T Test result");
+            if picker.puzzle().is_some_and(|puzzle| {
+                picker.tests.contains_key(&(puzzle, picker.selected_test_part()))
+            }) {
+                actions.push("T Test result");
+            }
             actions.push(if picker.panel == Panel::Days {
                 "r Run both"
             } else {

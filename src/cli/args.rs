@@ -63,8 +63,8 @@ mod tests {
 
     #[test]
     fn test_command_uses_run_selectors() {
-        let cli = Cli::try_parse_from(["aoc", "test", "-y", "2026", "-d", "1", "-p", "2"])
-            .unwrap();
+        let cli =
+            Cli::try_parse_from(["aoc", "test", "-y", "2026", "-d", "1", "-p", "2"]).unwrap();
         assert!(matches!(cli.command, Some(Commands::Test(_))));
         assert!(Cli::try_parse_from(["aoc", "test", "--all", "--day", "1"]).is_err());
     }
