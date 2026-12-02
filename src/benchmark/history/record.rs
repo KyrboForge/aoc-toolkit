@@ -184,6 +184,8 @@ pub enum MetadataUnavailableReason {
     TimedOut,
     InvalidOutput,
     Redacted,
+    /// The value could not be tied to the toolchain the build actually used.
+    Unverified,
 }
 
 impl MetadataUnavailableReason {
@@ -198,6 +200,7 @@ impl MetadataUnavailableReason {
             Self::TimedOut => "timed_out",
             Self::InvalidOutput => "invalid_output",
             Self::Redacted => "redacted",
+            Self::Unverified => "unverified",
         }
     }
 }

@@ -144,7 +144,7 @@ impl RecordContext {
     /// Collects non-sensitive host, runtime, hardware, and VCS metadata after
     /// solver measurements complete.
     #[must_use]
-    pub fn collect(project: &Project) -> Self {
+    pub fn collect(project: &Project, cancelled: &AtomicBool) -> Self {
         let (run_id, recorded_at) = RunId::generate_with_timestamp();
         let hardware = match std::thread::available_parallelism() {
             Ok(count) => Metadata::Available(format!("{count} logical cpus")),
@@ -160,7 +160,7 @@ impl RecordContext {
             ),
             language: language_id(project.config.project.language).to_owned(),
             profile: project.config.runner.profile.clone(),
-            runtime: adapters::runtime_version(project),
+            runtime: adapters::runtime_version(project, cancelled),
             environment: EnvironmentMetadata {
                 os: std::env::consts::OS.to_owned(),
                 arch: std::env::consts::ARCH.to_owned(),
@@ -338,7 +338,7 @@ pub fn record_execution(
         });
     }
     on_phase(BenchmarkPhase::Recording);
-    let context = RecordContext::collect(project);
+    let context = RecordContext::collect(project, cancelled);
     if cancelled.load(Ordering::Relaxed) {
         return Err(BenchmarkError::Cancelled);
     }
@@ -1142,7 +1142,7 @@ profile = "release"
     fn collects_safe_metadata_outside_git_repo_without_failing() {
         let root = tempdir().unwrap();
         let project = test_project(root.path());
-        let collected = RecordContext::collect(&project);
+        let collected = RecordContext::collect(&project, &AtomicBool::new(false));
         assert_eq!(collected.language, "rust");
         assert_eq!(collected.profile, "release");
         assert!(matches!(
@@ -1312,7 +1312,7 @@ profile = "release"
 
         // Dirty tree is flagged without exposing untracked filenames.
         fs::write(root.path().join("untracked_secret_name.txt"), b"x").unwrap();
-        let dirty_ctx = RecordContext::collect(&project);
+        let dirty_ctx = RecordContext::collect(&project, &AtomicBool::new(false));
         assert!(matches!(
             dirty_ctx.vcs,
             Metadata::Available(VcsMetadata { dirty: true, .. })

@@ -39,9 +39,12 @@ pub(crate) fn benchmark(
     }
 }
 
-pub(crate) fn runtime_version(project: &Project) -> Metadata<String> {
+/// Returns the toolchain identity the build uses, or an unavailable /
+/// `Unverified` marker. Adapters must never guess or report an unverified
+/// value as available.
+pub(crate) fn runtime_version(project: &Project, cancelled: &AtomicBool) -> Metadata<String> {
     match project.config.project.language {
-        Language::Rust => rust::runtime_version(project),
+        Language::Rust => rust::runtime_version(project, cancelled),
     }
 }
 

@@ -1046,13 +1046,23 @@ mod tests {
             &[Caveat::DifferentRuntimeVersion]
         );
         assert_eq!(verdict_of(&cmp), None);
-        t.runtime = Metadata::Unavailable(MetadataUnavailableReason::CommandFailed);
-        let cmp = compare(&b, &t, ComparePolicy::default());
-        assert_eq!(
-            cmp.comparability.caveats(),
-            &[Caveat::MissingMetadata(MetadataField::Runtime)]
-        );
-        assert_eq!(verdict_of(&cmp), None);
+        for reason in [
+            MetadataUnavailableReason::CommandFailed,
+            MetadataUnavailableReason::Unverified,
+        ] {
+            t.runtime = Metadata::Unavailable(reason);
+            let cmp = compare(&b, &t, ComparePolicy::default());
+            assert_eq!(
+                cmp.comparability.caveats(),
+                &[Caveat::MissingMetadata(MetadataField::Runtime)]
+            );
+            assert_eq!(verdict_of(&cmp), None);
+            // Unverified on both sides is still not "same runtime" evidence.
+            let mut b2 = b.clone();
+            b2.runtime = Metadata::Unavailable(reason);
+            let cmp = compare(&b2, &t, ComparePolicy::default());
+            assert_eq!(verdict_of(&cmp), None);
+        }
 
         // Hardware: known difference and unknown value withhold the verdict.
         let (b, mut t) = fully_comparable_pair(1_000, 500);
