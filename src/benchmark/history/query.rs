@@ -115,6 +115,8 @@ pub enum NoBaselineReason {
     NoSuccessfulEarlierResult,
     /// Older successful results exist, but none is comparable under the policy.
     NoComparableEarlierResult,
+    /// The search stopped at the scan cap after inspecting this many records.
+    NotFoundWithinScanLimit(usize),
 }
 
 impl fmt::Display for NoBaselineReason {
@@ -125,6 +127,12 @@ impl fmt::Display for NoBaselineReason {
             Self::NoComparableEarlierResult => {
                 "no earlier successful result is comparable (project, language, profile, \
                  OS, architecture, methodology or input identity differ)"
+            }
+            Self::NotFoundWithinScanLimit(scanned) => {
+                return write!(
+                    f,
+                    "no baseline found within the last {scanned} records scanned"
+                );
             }
         })
     }
@@ -165,69 +173,88 @@ pub fn select_baselines<'a>(
     target: &BenchmarkRecord,
     filter: &HistoryFilter,
 ) -> Vec<PartBaselineResult> {
-    let older: Vec<&BenchmarkRecord> = records
-        .into_iter()
-        .filter(|candidate| candidate.run_id != target.run_id)
-        .filter(|candidate| candidate.cmp_chronological(target) == Ordering::Less)
-        .filter(|candidate| {
-            filter
-                .language
-                .as_deref()
-                .is_none_or(|l| candidate.language == l)
-                && filter
-                    .profile
-                    .as_deref()
-                    .is_none_or(|p| candidate.profile == p)
-        })
-        .collect();
-
-    let mut targets: Vec<&PartRecord> = target
-        .parts
-        .iter()
-        .filter(|part| part.is_success() && filter.matches_part(part))
-        .collect();
-    targets.sort_by_key(|part| (part.year, part.day, part.part));
-
-    targets
-        .into_iter()
-        .map(|part| {
-            let key = PartKey {
-                year: part.year,
-                day: part.day,
-                part: part.part,
-            };
-            PartBaselineResult {
-                key,
-                outcome: select_for_part(&older, target, key),
-            }
-        })
-        .collect()
+    let mut search = BaselineSearch::new(target, filter);
+    for candidate in records {
+        search.observe(candidate);
+    }
+    search.finish(None)
 }
 
-fn select_for_part(
-    older: &[&BenchmarkRecord],
-    target: &BenchmarkRecord,
+struct PartSearch {
     key: PartKey,
-) -> PartBaselineOutcome {
-    let with_part: Vec<&BenchmarkRecord> = older
-        .iter()
-        .copied()
-        .filter(|candidate| candidate.part(key.year, key.day, key.part).is_some())
-        .collect();
-    let successful: Vec<&BenchmarkRecord> = with_part
-        .iter()
-        .copied()
-        .filter(|candidate| {
-            candidate
-                .part(key.year, key.day, key.part)
-                .is_some_and(PartRecord::is_success)
-        })
-        .collect();
+    with_part: bool,
+    successful: bool,
+    chosen: Option<(Option<u128>, RunId, PartBaseline)>,
+}
 
-    let chosen = successful
-        .iter()
-        .copied()
-        .filter_map(|candidate| {
+/// Incremental form of [`select_baselines`] for streaming candidates in any order.
+///
+/// Feed candidates with [`observe`](Self::observe) (newest first lets
+/// [`is_complete`](Self::is_complete) stop the scan early), then call
+/// [`finish`](Self::finish).
+pub struct BaselineSearch<'t> {
+    target: &'t BenchmarkRecord,
+    filter: &'t HistoryFilter,
+    parts: Vec<PartSearch>,
+}
+
+impl<'t> BaselineSearch<'t> {
+    #[must_use]
+    pub fn new(target: &'t BenchmarkRecord, filter: &'t HistoryFilter) -> Self {
+        let mut targets: Vec<&PartRecord> = target
+            .parts
+            .iter()
+            .filter(|part| part.is_success() && filter.matches_part(part))
+            .collect();
+        targets.sort_by_key(|part| (part.year, part.day, part.part));
+        let parts = targets
+            .into_iter()
+            .map(|part| PartSearch {
+                key: PartKey {
+                    year: part.year,
+                    day: part.day,
+                    part: part.part,
+                },
+                with_part: false,
+                successful: false,
+                chosen: None,
+            })
+            .collect();
+        Self {
+            target,
+            filter,
+            parts,
+        }
+    }
+
+    /// Considers one candidate; records that are not strictly older or do not match are ignored.
+    pub fn observe(&mut self, candidate: &BenchmarkRecord) {
+        let target = self.target;
+        if candidate.run_id == target.run_id
+            || candidate.cmp_chronological(target) != Ordering::Less
+            || self
+                .filter
+                .language
+                .as_deref()
+                .is_some_and(|l| candidate.language != l)
+            || self
+                .filter
+                .profile
+                .as_deref()
+                .is_some_and(|p| candidate.profile != p)
+        {
+            return;
+        }
+        for state in &mut self.parts {
+            let key = state.key;
+            let Some(part) = candidate.part(key.year, key.day, key.part) else {
+                continue;
+            };
+            state.with_part = true;
+            if !part.is_success() {
+                continue;
+            }
+            state.successful = true;
             let comparison = compare_scoped(
                 candidate,
                 target,
@@ -236,24 +263,69 @@ fn select_for_part(
                 Some(key.part),
                 ComparePolicy::default(),
             );
-            (comparison.comparability.is_comparable() && !comparison.parts.is_empty())
-                .then_some((candidate, comparison))
-        })
-        .max_by(|(lhs, _), (rhs, _)| lhs.cmp_chronological(rhs));
+            if !comparison.comparability.is_comparable() || comparison.parts.is_empty() {
+                continue;
+            }
+            let order = (
+                candidate.recorded_at_epoch_nanos(),
+                candidate.run_id.clone(),
+            );
+            if state
+                .chosen
+                .as_ref()
+                .is_some_and(|(nanos, id, _)| (*nanos, id) >= (order.0, &order.1))
+            {
+                continue;
+            }
+            state.chosen = Some((
+                order.0,
+                order.1,
+                PartBaseline {
+                    baseline_run_id: candidate.run_id.clone(),
+                    baseline_recorded_at: candidate.recorded_at.clone(),
+                    comparison,
+                },
+            ));
+        }
+    }
 
-    match chosen {
-        Some((baseline, comparison)) => PartBaselineOutcome::Baseline(Box::new(PartBaseline {
-            baseline_run_id: baseline.run_id.clone(),
-            baseline_recorded_at: baseline.recorded_at.clone(),
-            comparison,
-        })),
-        None if with_part.is_empty() => {
-            PartBaselineOutcome::NoBaseline(NoBaselineReason::NoEarlierResult)
-        }
-        None if successful.is_empty() => {
-            PartBaselineOutcome::NoBaseline(NoBaselineReason::NoSuccessfulEarlierResult)
-        }
-        None => PartBaselineOutcome::NoBaseline(NoBaselineReason::NoComparableEarlierResult),
+    /// True once every target part has a baseline, so scanning older records is pointless.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.parts.iter().all(|state| state.chosen.is_some())
+    }
+
+    /// Produces per-part results. `scan_stopped_after` is `Some(n)` when the search
+    /// ended at the scan cap after `n` records, which is reported distinctly from
+    /// "no earlier result" for parts still without a baseline.
+    #[must_use]
+    pub fn finish(self, scan_stopped_after: Option<usize>) -> Vec<PartBaselineResult> {
+        self.parts
+            .into_iter()
+            .map(|state| {
+                let outcome = match (state.chosen, scan_stopped_after) {
+                    (Some((_, _, baseline)), _) => {
+                        PartBaselineOutcome::Baseline(Box::new(baseline))
+                    }
+                    (None, Some(scanned)) => PartBaselineOutcome::NoBaseline(
+                        NoBaselineReason::NotFoundWithinScanLimit(scanned),
+                    ),
+                    (None, None) if !state.with_part => {
+                        PartBaselineOutcome::NoBaseline(NoBaselineReason::NoEarlierResult)
+                    }
+                    (None, None) if !state.successful => {
+                        PartBaselineOutcome::NoBaseline(NoBaselineReason::NoSuccessfulEarlierResult)
+                    }
+                    (None, None) => {
+                        PartBaselineOutcome::NoBaseline(NoBaselineReason::NoComparableEarlierResult)
+                    }
+                };
+                PartBaselineResult {
+                    key: state.key,
+                    outcome,
+                }
+            })
+            .collect()
     }
 }
 

@@ -14,8 +14,8 @@ pub use compare::{
     compare, compare_scoped,
 };
 pub use query::{
-    HistoryFilter, HistoryQueryError, NoBaselineReason, PartBaseline, PartBaselineOutcome,
-    PartBaselineResult, filter_records, select_baselines,
+    BaselineSearch, HistoryFilter, HistoryQueryError, NoBaselineReason, PartBaseline,
+    PartBaselineOutcome, PartBaselineResult, filter_records, select_baselines,
 };
 pub use record::{
     BenchmarkRecord, EnvironmentMetadata, FailureRecord, HISTORY_SCHEMA_VERSION,
@@ -24,8 +24,9 @@ pub use record::{
     RecordStatus, RecordSummary, RunId, SelectionMetadata, VcsMetadata,
 };
 pub use store::{
-    HistoryListing, HistoryStoreError, HistoryWarning, HistoryWarningReason, LocalHistoryStore,
-    MAX_RECORDS_SCANNED, SavedRecord, StoredRecord,
+    HistoryCursor, HistoryPage, HistoryQuery, HistoryStoreError, HistoryTruncation, HistoryWarning,
+    HistoryWarningReason, LocalHistoryStore, MAX_RECORDS_SCANNED, MAX_WARNINGS_PER_PAGE,
+    SavedRecord, StoredRecord,
 };
 pub use trend::{
     ExcludedTrendPoint, TrendExclusion, TrendFilter, TrendPoint, TrendSeries, trend_points,

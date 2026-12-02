@@ -52,8 +52,15 @@ pub(crate) fn draw(
         return;
     }
 
+    if workspace.tab == BenchmarkTab::Run {
+        draw_run_tab(frame, workspace, task_cancelling, inner);
+        return;
+    }
+    let Some(inner) = draw_history_window_note(frame, workspace, inner) else {
+        return;
+    };
     match workspace.tab {
-        BenchmarkTab::Run => draw_run_tab(frame, workspace, task_cancelling, inner),
+        BenchmarkTab::Run => {}
         BenchmarkTab::History => {
             history::draw(frame, workspace, puzzle, inner);
         }
@@ -76,6 +83,44 @@ pub(crate) fn draw(
             );
         }
     }
+}
+
+/// Explains what part of the history the History/Compare/Trend tabs cover.
+///
+/// Returns the area left for the tab, or `None` when the history is not loaded yet.
+fn draw_history_window_note(
+    frame: &mut Frame<'_>,
+    workspace: &BenchmarkWorkspace,
+    area: Rect,
+) -> Option<Rect> {
+    let window = &workspace.window;
+    if !window.loaded {
+        let text = if window.requested {
+            "Loading benchmark history…"
+        } else {
+            "Benchmark history is not loaded. Press u to load it."
+        };
+        frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), area);
+        return None;
+    }
+    if window.next.is_none() || area.height < 3 {
+        return Some(area);
+    }
+    let [note, rest] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+    let limit = if window.scan_limited {
+        " (scan limit reached)"
+    } else {
+        ""
+    };
+    let text = format!(
+        "{} most recent loaded{limit} · m load more",
+        workspace.records.len()
+    );
+    frame.render_widget(
+        Paragraph::new(format::truncate_ellipsis(&text, usize::from(area.width))).dim(),
+        note,
+    );
+    Some(rest)
 }
 
 fn workspace_title(puzzle: (usize, usize), tab: BenchmarkTab, width: usize) -> String {
@@ -642,6 +687,9 @@ pub(crate) fn shortcuts(
         }
     }
     if !workspace.demo && !busy {
+        if workspace.tab != BenchmarkTab::Run && workspace.window.next.is_some() {
+            parts.push("m More");
+        }
         parts.push("u Reload");
     }
     parts.extend(["Esc Back", "? Help", "q Quit"]);

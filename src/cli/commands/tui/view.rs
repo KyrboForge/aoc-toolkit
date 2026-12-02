@@ -143,7 +143,7 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
             "  s / Enter  Start benchmark    r  Rerun previous config\n",
             "  h  History    c  Compare    t  Trend    d  Details\n",
             "  Tab / p  Switch part/phase    e  Edit iterations/warmup\n",
-            "  Space  Pin baseline    y  Confirm cross-env    w  Warnings\n",
+            "  Space  Pin    y  Confirm cross-env    w  Warnings    m  Load more\n",
             "  Esc / c / x  Cancel running benchmark\n",
             "x  Cancel runner    Esc / Backspace  Back    q / Ctrl+C  Quit"
         )

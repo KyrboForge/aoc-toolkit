@@ -48,8 +48,6 @@ fn loaded_picker() -> Picker {
             stars: BTreeMap::from([(2025, StarSnapshot::new(2025, 1, vec![1; 12]).unwrap())]),
         },
         warning: None,
-        benchmark_history: crate::benchmark::history::HistoryListing::default(),
-        benchmark_warning: None,
     })));
     press(&mut picker, KeyCode::Enter);
     picker
@@ -240,7 +238,7 @@ fn dashboard_reruns_the_original_part_after_browsing_elsewhere() {
             force: false,
         })
     ));
-    picker.started(Request::Run((2025, 12), Some(2)));
+    picker.started(&Request::Run((2025, 12), Some(2)));
     press(&mut picker, KeyCode::Left);
     press(&mut picker, KeyCode::Tab);
     let output = screen(&mut picker, 60, 20);

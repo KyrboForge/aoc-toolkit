@@ -35,7 +35,7 @@ Options:
 | `-y`, `--year <YEAR>` | `2015`–`9999` | Filter runs that include puzzles from this Advent of Code year |
 | `-d`, `--day <DAY>` | `1`–`25` | Filter runs that include this puzzle day |
 | `-p`, `--part <PART>` | `1` or `2` | Filter runs that include this puzzle part |
-| `--limit <LIMIT>` | `1`–`1000` (default `20`) | Maximum number of runs to display |
+| `--limit <LIMIT>` | `1`–`1000` (default `20`) | Maximum number of runs to display; when older matching runs exist the output ends with an explicit truncation line |
 | `--language <LANGUAGE>` | `[a-z0-9_-]{1,32}` | Override the project language store to inspect |
 
 Runs are listed newest-first (`recorded_at` descending, then `run_id` descending). When part/day/year filters are active, only matching parts are rendered under each matching run.
@@ -92,6 +92,8 @@ The workspace has four tabs:
 3. **Compare (`c`)**: inspect side-by-side phase deltas, comparability status, caveats, and details; cycle candidate baselines or confirm cross-environment raw comparisons.
 4. **Trend (`t`)**: view an ASCII/Braille chart (or compact sparkline on smaller viewports) of comparable median timings oldest-to-newest for a selected `(part, phase)` series, anchored to the newest valid measurement (requires at least 2 comparable points).
 
+History is not read at TUI startup. The first page (the newest records) loads when the History, Compare or Trend tab is first opened; `m` appends older pages. A finished recording is added to the loaded window in memory without re-reading the directory. Compare and Trend cover only the loaded window and say so (`N most recent loaded · m load more`). Demo mode keeps its in-memory history and ignores `u`/`m`.
+
 ### Workspace keyboard shortcuts
 
 Global workspace shortcuts (when not editing a field, viewing warnings, or running):
@@ -100,7 +102,8 @@ Global workspace shortcuts (when not editing a field, viewing warnings, or runni
 | --- | --- |
 | `b` / `h` / `c` / `t` | Switch to Run / History / Compare / Trend tab |
 | `r` | Rerun the previous benchmark configuration (when not busy and puzzle is runnable) |
-| `u` | Reload benchmark history from disk (disabled in `--demo` mode or when busy) |
+| `u` | Reload the first page of benchmark history from disk (disabled in `--demo` mode or when busy) |
+| `m` | Load the next older page of history (History / Compare / Trend, when more is available) |
 | `w` | Open the skipped-record warnings modal (when warnings exist) |
 | `?` | Open the keyboard shortcuts help screen |
 | `q` / `Ctrl+C` | Quit the TUI |
@@ -178,7 +181,10 @@ What is **not** persisted:
 - **Size & scan limits**:
   - `MAX_RECORD_BYTES = 262_144` (256 KiB). Records are pretty-printed when they fit within 256 KiB and compact-serialized otherwise; records exceeding 256 KiB are rejected. Reads are bounded with `Read::take(MAX_RECORD_BYTES + 1)`.
   - `MAX_PARTS_PER_RECORD = 2048`.
-  - `MAX_RECORDS_SCANNED = 10_000` `.json` files per listing (sorted descending by filename so newest `<run-id>.json` files are scanned first; up to `100_000` directory entries read). Exceeding the scan limit emits a warning.
+  - Queries are bounded and streaming: file names are enumerated and sorted descending (newest `<run-id>.json` first; up to `MAX_DIR_ENTRIES_READ = 100_000` directory entries), then one file at a time is decoded, filtered immediately and discarded unless it is one of the `limit` newest matches. A limit-N query therefore decodes about N files, and a selective filter stops as soon as the page is full.
+  - Each query also has `max_scanned` (default `MAX_RECORDS_SCANNED = 10_000` decoded files). Hitting it is never silent: the page carries a typed truncation reason (scan limit or directory-entry limit) and a cursor to resume with older records.
+  - Warnings are reported in newest-first file order and capped at `MAX_WARNINGS_PER_PAGE = 64`; further ones are only counted (`suppressed_warnings`).
+  - Explicit run-id lookups (`aoc bench compare --baseline/--target`) load exactly those files and never list the directory.
 - **Invalid-record handling**:
   - Hidden dot-files (such as `.tmp*`) and non-`.json` entries in `runs/` are ignored.
   - Corrupt JSON, unsupported schema versions, oversized files, symlinks, non-regular files, language/filename mismatches, and invariant violations are **skipped with warnings** and **never deleted or overwritten**.
@@ -218,7 +224,7 @@ Each schema-v1 record stores:
 
 ### Automatic per-part baselines
 
-When no `--baseline` is given (`aoc bench` post-run comparison and `aoc bench compare`), each successful `(year, day, part)` of the target gets its own baseline: the most recent strictly older run (store order, `RunId` tie-break) that measured the same part successfully and is comparable or comparable with caveats. Failed or incomplete parts are never baselines or targets. Parts without a baseline are listed with a typed reason (`no earlier run recorded this part`, `no earlier run measured this part successfully`, `no earlier successful result is comparable`). Explicit `--baseline`/`--target` comparisons are unchanged apart from the policy above. Exit codes are unchanged; `compare` without any part baseline reports no comparable baseline.
+When no `--baseline` is given (`aoc bench` post-run comparison and `aoc bench compare`), each successful `(year, day, part)` of the target gets its own baseline: the most recent strictly older run (store order, `RunId` tie-break) that measured the same part successfully and is comparable or comparable with caveats. Failed or incomplete parts are never baselines or targets. The search walks backwards from the target decoding lazily and stops as soon as every part has a baseline, so a baseline older than any displayed page is still found. The application caps this search at `BASELINE_SCAN_LIMIT = 1_000` records. If the cap is reached first, the remaining parts report `no baseline found within the last N records scanned`, which is distinct from `no earlier run recorded this part`. Parts without a baseline are listed with a typed reason (`no earlier run recorded this part`, `no earlier run measured this part successfully`, `no earlier successful result is comparable`). Explicit `--baseline`/`--target` comparisons are unchanged apart from the policy above. Exit codes are unchanged; `compare` without any part baseline reports no comparable baseline.
 
 ### Trend grouping
 

@@ -1,13 +1,13 @@
 use std::fmt::Write;
 
 use crate::benchmark::history::{
-    BenchmarkRecord, HistoryFilter, HistoryListing, Metadata, PhaseRecord, RecordStatus,
+    BenchmarkRecord, HistoryFilter, HistoryPage, Metadata, PhaseRecord, RecordStatus,
     SelectionMetadata,
 };
 
 use super::benchmark::duration;
 
-pub(crate) fn render(listing: &HistoryListing, filter: &HistoryFilter) -> String {
+pub(crate) fn render(listing: &HistoryPage, filter: &HistoryFilter) -> String {
     let mut output = String::new();
 
     if listing.records.is_empty() {
@@ -30,6 +30,20 @@ pub(crate) fn render(listing: &HistoryListing, filter: &HistoryFilter) -> String
         }
     }
 
+    let shown = listing.records.len();
+    if let Some(truncated) = listing.truncated {
+        let _ = writeln!(
+            output,
+            "\nShowing {shown} runs; more may exist ({truncated}). Narrow the filters to reach older runs."
+        );
+    } else if listing.next.is_some() {
+        let _ = writeln!(
+            output,
+            "\nShowing {shown} of at least {} runs (truncated by --limit); use a larger --limit to see more.",
+            shown + 1
+        );
+    }
+
     if !listing.warnings.is_empty() {
         let entry_word = if listing.warnings.len() == 1 {
             "entry"
@@ -43,6 +57,13 @@ pub(crate) fn render(listing: &HistoryListing, filter: &HistoryFilter) -> String
         );
         for warning in &listing.warnings {
             let _ = writeln!(output, "  {}: {}", warning.file, warning.reason);
+        }
+        if listing.suppressed_warnings > 0 {
+            let _ = writeln!(
+                output,
+                "  ... and {} more warnings not shown",
+                listing.suppressed_warnings
+            );
         }
     }
 
@@ -188,15 +209,16 @@ mod tests {
 
     #[test]
     fn renders_empty_state_with_and_without_warnings() {
-        let empty = render(&HistoryListing::default(), &HistoryFilter::default());
+        let empty = render(&HistoryPage::default(), &HistoryFilter::default());
         assert_eq!(empty, "No benchmark history recorded.\n");
 
-        let with_warning = HistoryListing {
+        let with_warning = HistoryPage {
             records: Vec::new(),
             warnings: vec![HistoryWarning {
                 file: "20261202T000001000Z-deadbeef.json".to_owned(),
                 reason: HistoryWarningReason::InvalidJson,
             }],
+            ..HistoryPage::default()
         };
         let rendered = render(&with_warning, &HistoryFilter::default());
         assert!(rendered.starts_with("No benchmark history recorded.\n"));
@@ -236,7 +258,7 @@ mod tests {
             status: RecordStatus::Partial,
         };
 
-        let listing = HistoryListing {
+        let listing = HistoryPage {
             records: vec![
                 StoredRecord {
                     relative_path: PathBuf::from(
@@ -255,6 +277,7 @@ mod tests {
                 file: "broken.json".to_owned(),
                 reason: HistoryWarningReason::UnsupportedSchema(99),
             }],
+            ..HistoryPage::default()
         };
 
         let rendered = render(&listing, &HistoryFilter::default());

@@ -213,7 +213,7 @@ fn execute_history(args: &BenchHistoryArgs) -> Result<ExitCode, CliError> {
 
     let cwd = env::current_dir().map_err(CliError::CurrentDirectory)?;
     let project = Project::discover(&cwd)?;
-    let listing = benchmark_history::list_history(&project, &filter)
+    let listing = benchmark_history::list_history(&project, &filter, None)
         .map_err(|err| map_history_error(&project.root, &err))?;
     print!("{}", output::benchmark_history::render(&listing, &filter));
     Ok(ExitCode::SUCCESS)

@@ -108,7 +108,7 @@ fn event_loop(
             }
             if key.kind == KeyEventKind::Press
                 && let Some(active) = &task
-                && should_cancel_task(active.request, key)
+                && should_cancel_task(&active.request, key)
             {
                 active.cancel();
                 if active.request.is_benchmark() {
@@ -118,8 +118,8 @@ fn event_loop(
             if let Some(request) = picker.handle_key(key, task.is_some())
                 && let Some(project) = project
             {
-                *task = Some(Task::spawn(Arc::clone(project), request)?);
-                picker.started(request);
+                *task = Some(Task::spawn(Arc::clone(project), request.clone())?);
+                picker.started(&request);
             }
         }
     }
@@ -148,7 +148,7 @@ fn copy_answer(
     clipboard.set_text(answer)
 }
 
-fn should_cancel_task(request: Request, key: KeyEvent) -> bool {
+fn should_cancel_task(request: &Request, key: KeyEvent) -> bool {
     if key.kind != KeyEventKind::Press || !request.can_cancel() {
         return false;
     }

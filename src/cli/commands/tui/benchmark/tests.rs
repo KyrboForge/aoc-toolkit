@@ -20,9 +20,10 @@ use crate::application::progress::{LocalProgress, StarSnapshot};
 use crate::application::run::RunOptions;
 use crate::benchmark::history::{
     BenchmarkRecord, ComparePolicy, EnvironmentMetadata, FailureRecord, HISTORY_SCHEMA_VERSION,
-    HistoryListing, HistoryWarning, HistoryWarningReason, LocalHistoryStore, METHODOLOGY_VERSION,
-    Metadata, PartRecord, PhaseKind, PhaseRecord, ProjectScope, RecordStatus, RecordSummary, RunId,
-    SelectionMetadata, VcsMetadata, compare_scoped,
+    HistoryCursor, HistoryFilter, HistoryPage, HistoryQuery, HistoryWarning, HistoryWarningReason,
+    LocalHistoryStore, METHODOLOGY_VERSION, Metadata, PartRecord, PhaseKind, PhaseRecord,
+    ProjectScope, RecordStatus, RecordSummary, RunId, SelectionMetadata, StoredRecord, VcsMetadata,
+    compare_scoped,
 };
 use crate::benchmark::{
     BenchmarkFailure, BenchmarkOptions, FailureKind, FailurePhase, FailureStage, MAX_ITERATIONS,
@@ -36,7 +37,10 @@ use crate::cli::commands::tui::{
 use crate::project::{Project, ProjectConfig};
 
 use super::config::ConfigField;
-use super::{BenchmarkTab, BenchmarkTaskRequest, BenchmarkWorkspace, RecordingStatusView};
+use super::{
+    BenchmarkResultView, BenchmarkTab, BenchmarkTaskRequest, BenchmarkWorkspace,
+    RecordingStatusView,
+};
 
 fn press(picker: &mut Picker, code: KeyCode) -> Option<Request> {
     picker.handle_key(KeyEvent::new(code, KeyModifiers::NONE), false)
@@ -64,7 +68,7 @@ fn screen(picker: &mut Picker, width: u16, height: u16) -> String {
         .join("\n")
 }
 
-fn loaded_picker_with_history(listing: HistoryListing) -> Picker {
+fn loaded_picker_with_history(listing: HistoryPage) -> Picker {
     let mut picker = Picker::new(false);
     picker.year = 2025;
     picker.apply(Ok(Update::Loaded(ProjectData {
@@ -75,9 +79,8 @@ fn loaded_picker_with_history(listing: HistoryListing) -> Picker {
             stars: BTreeMap::from([(2025, StarSnapshot::new(2025, 1, vec![1; 12]).unwrap())]),
         },
         warning: None,
-        benchmark_history: listing,
-        benchmark_warning: None,
     })));
+    picker.benchmark.apply_history_page(listing, None, false);
     picker
 }
 
@@ -205,7 +208,7 @@ fn demo_records_validate() {
 
 #[test]
 fn navigation_dashboard_to_benchmark_workspace_and_back() {
-    let mut picker = loaded_picker_with_history(HistoryListing::default());
+    let mut picker = loaded_picker_with_history(HistoryPage::default());
     assert!(picker.is_dashboard());
     assert!(screen(&mut picker, 80, 24).contains("b Benchmark"));
 
@@ -237,7 +240,7 @@ fn navigation_dashboard_to_benchmark_workspace_and_back() {
 
 #[test]
 fn config_validation_handles_defaults_bounds_and_non_numeric() {
-    let mut picker = loaded_picker_with_history(HistoryListing::default());
+    let mut picker = loaded_picker_with_history(HistoryPage::default());
     press(&mut picker, KeyCode::Char('b'));
 
     // Enter starts immediately with defaults (100 / 10)
@@ -324,7 +327,7 @@ fn config_validation_handles_defaults_bounds_and_non_numeric() {
 
 #[test]
 fn part_selection_request_start_overlap_prevention_and_rerun() {
-    let mut picker = loaded_picker_with_history(HistoryListing::default());
+    let mut picker = loaded_picker_with_history(HistoryPage::default());
     press(&mut picker, KeyCode::Char('b'));
 
     // Cycle Both -> Part 1 -> Part 2
@@ -360,7 +363,7 @@ fn part_selection_request_start_overlap_prevention_and_rerun() {
     );
 
     // Mark started -> overlap prevention blocks s / Enter / r and explains why
-    picker.started(req);
+    picker.started(&req);
     assert!(press_busy(&mut picker, KeyCode::Char('s')).is_none());
     assert!(picker.notice.contains("already running"));
     assert!(press_busy(&mut picker, KeyCode::Enter).is_none());
@@ -384,19 +387,19 @@ fn part_selection_request_start_overlap_prevention_and_rerun() {
 
     // Cancellation key handling & update
     assert!(should_cancel_task(
-        req,
+        &req,
         KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)
     ));
     assert!(should_cancel_task(
-        req,
+        &req,
         KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE)
     ));
     assert!(should_cancel_task(
-        req,
+        &req,
         KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)
     ));
     assert!(!should_cancel_task(
-        Request::Load,
+        &Request::Load,
         KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE)
     ));
 
@@ -446,15 +449,20 @@ fn worker_task_loads_benchmark_history_and_record_benchmark_respects_cancel() {
 
     let task = Task::spawn(
         std::sync::Arc::clone(&project),
-        Request::LoadBenchmarkHistory,
+        Request::LoadBenchmarkHistory(None),
     )
     .unwrap();
     let update = task.finish().unwrap();
     match update {
-        Update::BenchmarkHistoryLoaded { history, warning } => {
+        Update::BenchmarkHistoryLoaded {
+            page,
+            warning,
+            append,
+        } => {
             assert!(warning.is_none());
-            assert_eq!(history.records.len(), 1);
-            assert_eq!(history.warnings.len(), 1);
+            assert!(!append);
+            assert_eq!(page.records.len(), 1);
+            assert_eq!(page.warnings.len(), 1);
         }
         _ => panic!("expected BenchmarkHistoryLoaded"),
     }
@@ -471,12 +479,19 @@ fn worker_task_loads_benchmark_history_and_record_benchmark_respects_cancel() {
     )
     .unwrap_err();
     assert!(matches!(err, BenchmarkError::Cancelled));
-    assert_eq!(store.list().unwrap().records.len(), 1);
+    assert_eq!(
+        store
+            .query(&HistoryQuery::new(HistoryFilter::default(), 10))
+            .unwrap()
+            .records
+            .len(),
+        1
+    );
 }
 
 #[test]
 fn result_renders_medians_details_partial_failures_and_recording_variants() {
-    let mut picker = loaded_picker_with_history(HistoryListing::default());
+    let mut picker = loaded_picker_with_history(HistoryPage::default());
     press(&mut picker, KeyCode::Char('b'));
 
     let execution = BenchmarkExecution {
@@ -567,12 +582,13 @@ fn result_renders_medians_details_partial_failures_and_recording_variants() {
 
 #[test]
 fn history_list_empty_state_filter_scroll_and_corrupt_warnings() {
-    let mut picker = loaded_picker_with_history(HistoryListing {
+    let mut picker = loaded_picker_with_history(HistoryPage {
         records: Vec::new(),
         warnings: vec![HistoryWarning {
             file: "20261202T000000000Z-deadbeef.json".to_owned(),
             reason: HistoryWarningReason::InvalidJson,
         }],
+        ..HistoryPage::default()
     });
     press(&mut picker, KeyCode::Char('b'));
     press(&mut picker, KeyCode::Char('h'));
@@ -635,7 +651,7 @@ fn history_list_empty_state_filter_scroll_and_corrupt_warnings() {
 
 #[test]
 fn unidentified_hardware_shows_caveat_and_no_verdict_at_80x24_and_40x12() {
-    let mut picker = loaded_picker_with_history(HistoryListing::default());
+    let mut picker = loaded_picker_with_history(HistoryPage::default());
     let mut base = sample_record(
         "20261201T100000000Z-00000001",
         "2026-12-01T10:00:00.000Z",
@@ -676,7 +692,7 @@ fn unidentified_hardware_shows_caveat_and_no_verdict_at_80x24_and_40x12() {
 
 #[test]
 fn compare_separates_parse_execute_and_requires_confirm_for_cross_env() {
-    let mut picker = loaded_picker_with_history(HistoryListing::default());
+    let mut picker = loaded_picker_with_history(HistoryPage::default());
     let base_linux = sample_record(
         "20261201T100000000Z-00000001",
         "2026-12-01T10:00:00.000Z",
@@ -788,6 +804,7 @@ fn trend_handles_none_one_constant_and_zero_series() {
     workspace.open = true;
     workspace.puzzle = Some((2025, 12));
     workspace.tab = BenchmarkTab::Trend;
+    workspace.window.loaded = true;
 
     // 1. None
     assert!(
@@ -855,6 +872,7 @@ fn trend_handles_huge_failed_missing_mixed_profile_and_switching() {
     workspace.open = true;
     workspace.puzzle = Some((2025, 12));
     workspace.tab = BenchmarkTab::Trend;
+    workspace.window.loaded = true;
 
     let mut failed = sample_record(
         "20261201T120000000Z-00000003",
@@ -950,7 +968,7 @@ fn small_terminals_and_help_screen_render_cleanly_without_panics() {
     assert!(demo_help.contains("Trend"));
     press(&mut picker, KeyCode::Esc);
 
-    let mut real_picker = loaded_picker_with_history(HistoryListing::default());
+    let mut real_picker = loaded_picker_with_history(HistoryPage::default());
     press(&mut real_picker, KeyCode::Char('?'));
     let real_help = screen(&mut real_picker, 80, 24);
     assert!(real_help.contains("Open benchmark workspace"));
@@ -1131,4 +1149,104 @@ fn dump_benchmark_screens_for_review() {
         fs::create_dir_all(parent).unwrap();
     }
     fs::write(&out_path, dump).unwrap();
+}
+
+#[test]
+fn history_loads_lazily_pages_on_demand_and_recording_does_not_reload() {
+    let mut picker = Picker::new(false);
+    picker.year = 2025;
+    picker.apply(Ok(Update::Loaded(ProjectData {
+        registered: BTreeSet::from([(2025, 12)]),
+        local: LocalProgress::default(),
+        account: Account::Known {
+            inputs: BTreeMap::from([((2025, 12), true)]),
+            stars: BTreeMap::from([(2025, StarSnapshot::new(2025, 1, vec![1; 12]).unwrap())]),
+        },
+        warning: None,
+    })));
+    press(&mut picker, KeyCode::Enter);
+
+    // Startup and opening the workspace read no history.
+    assert!(!picker.benchmark.window.requested);
+    assert!(press(&mut picker, KeyCode::Char('b')).is_none());
+
+    // First history-backed tab open requests exactly one page; reopening does not repeat it.
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('h')),
+        Some(Request::LoadBenchmarkHistory(None))
+    ));
+    assert!(press(&mut picker, KeyCode::Char('c')).is_none());
+    assert!(press(&mut picker, KeyCode::Char('t')).is_none());
+
+    let record = |id: &str, ts: &str| {
+        sample_record(
+            id,
+            ts,
+            2025,
+            12,
+            "release",
+            "linux",
+            "x86_64",
+            vec![measured_part(2025, 12, 1, 1_000, 10_000)],
+        )
+    };
+    let stored = |r: BenchmarkRecord| StoredRecord {
+        relative_path: std::path::PathBuf::from(format!("{}.json", r.run_id)),
+        record: r,
+    };
+    let cursor = HistoryCursor::before_run(&RunId::parse("20261202T020000000Z-aaaa0002").unwrap());
+    picker.apply(Ok(Update::BenchmarkHistoryLoaded {
+        page: HistoryPage {
+            records: vec![stored(record(
+                "20261202T020000000Z-aaaa0002",
+                "2026-12-02T02:00:00.000Z",
+            ))],
+            next: Some(cursor),
+            ..HistoryPage::default()
+        },
+        warning: None,
+        append: false,
+    }));
+    assert_eq!(picker.benchmark.records.len(), 1);
+
+    // `m` requests the next page with the stored cursor and appends it.
+    press(&mut picker, KeyCode::Char('h'));
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('m')),
+        Some(Request::LoadBenchmarkHistory(Some(_)))
+    ));
+    picker.apply(Ok(Update::BenchmarkHistoryLoaded {
+        page: HistoryPage {
+            records: vec![stored(record(
+                "20261202T010000000Z-aaaa0001",
+                "2026-12-02T01:00:00.000Z",
+            ))],
+            ..HistoryPage::default()
+        },
+        warning: None,
+        append: true,
+    }));
+    assert_eq!(picker.benchmark.records.len(), 2);
+    assert!(picker.benchmark.window.next.is_none());
+    assert!(press(&mut picker, KeyCode::Char('m')).is_none());
+
+    // A recording extends the window in memory without a reload request.
+    picker.benchmark.apply_completed(
+        BenchmarkResultView::from_execution_for_test(
+            (2025, 12),
+            &BenchmarkExecution {
+                options: BenchmarkOptions::new(1, 0).unwrap(),
+                status: exit_status(0),
+                diagnostics: String::new(),
+                days: Vec::new(),
+            },
+            RecordingStatusView::DemoNotPersisted,
+            None,
+        ),
+        Some(record(
+            "20261202T030000000Z-aaaa0003",
+            "2026-12-02T03:00:00.000Z",
+        )),
+    );
+    assert_eq!(picker.benchmark.records.len(), 3);
 }

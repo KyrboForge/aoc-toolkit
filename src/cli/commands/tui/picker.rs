@@ -296,7 +296,7 @@ impl Picker {
                 None
             }
             WorkspaceAction::StartReal(req) => Some(Request::Benchmark(req)),
-            WorkspaceAction::ReloadHistory => Some(Request::LoadBenchmarkHistory),
+            WorkspaceAction::LoadHistory(cursor) => Some(Request::LoadBenchmarkHistory(cursor)),
             WorkspaceAction::CancelRunning => {
                 self.benchmark.mark_cancelling();
                 None
@@ -419,8 +419,8 @@ impl Picker {
         None
     }
 
-    pub fn started(&mut self, request: Request) {
-        match request {
+    pub fn started(&mut self, request: &Request) {
+        match *request {
             Request::Run(puzzle, part) => {
                 self.last_run = Some((puzzle, part));
             }
@@ -673,14 +673,11 @@ impl Picker {
         self.refresh_days(previous);
     }
 
-    fn apply_loaded(&mut self, mut data: ProjectData) -> String {
+    fn apply_loaded(&mut self, data: ProjectData) -> String {
         self.registry_diagnostics = None;
         if matches!(self.result_view, Some(ResultView::Registry)) {
             self.result_view = None;
         }
-        let history = std::mem::take(&mut data.benchmark_history);
-        let history_warning = data.benchmark_warning.take();
-        self.benchmark.set_history(history, history_warning);
         let notice = data.warning.clone().unwrap_or_else(|| {
             if data.registered.is_empty() {
                 "No registered solvers yet. Select an unlocked day and press n.".into()
@@ -706,9 +703,14 @@ impl Picker {
 
     fn apply_benchmark_update(&mut self, update: Update) -> String {
         match update {
-            Update::BenchmarkHistoryLoaded { history, warning } => {
-                let count = history.records.len();
-                self.benchmark.set_history(history, warning.clone());
+            Update::BenchmarkHistoryLoaded {
+                page,
+                warning,
+                append,
+            } => {
+                let count = page.records.len();
+                self.benchmark
+                    .apply_history_page(page, warning.clone(), append);
                 warning.unwrap_or_else(|| {
                     format!(
                         "Loaded {count} benchmark record{}",
@@ -720,16 +722,12 @@ impl Picker {
             Update::Benchmarked {
                 puzzle,
                 recorded,
-                history,
-                history_warning,
+                saved,
             } => {
                 let success = recorded.execution.is_success();
                 let view = BenchmarkResultView::from_recorded(puzzle, &recorded);
-                self.benchmark
-                    .apply_completed(view, history, history_warning.clone());
-                if let Some(warning) = history_warning {
-                    warning
-                } else if success {
+                self.benchmark.apply_completed(view, saved.map(|b| *b));
+                if success {
                     format!("Benchmark finished for {} / Day {:02}", puzzle.0, puzzle.1)
                 } else {
                     format!(

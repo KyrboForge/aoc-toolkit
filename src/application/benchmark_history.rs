@@ -15,11 +15,11 @@ use crate::adapters::{self, scrub_runner_env};
 use crate::benchmark::FailureStage;
 use crate::benchmark::history::{
     BenchmarkRecord, ComparePolicy, Comparison, EnvironmentMetadata, FailureRecord,
-    HISTORY_SCHEMA_VERSION, HistoryFilter, HistoryListing, HistoryQueryError, HistoryStoreError,
-    LocalHistoryStore, METHODOLOGY_VERSION, Metadata, MetadataUnavailableReason,
-    PartBaselineOutcome, PartBaselineResult, PartRecord, PhaseRecord, ProjectScope, RecordError,
-    RecordStatus, RecordSummary, RunId, SelectionMetadata, VcsMetadata, compare_scoped,
-    filter_records, select_baselines,
+    HISTORY_SCHEMA_VERSION, HistoryCursor, HistoryFilter, HistoryPage, HistoryQuery,
+    HistoryQueryError, HistoryStoreError, LocalHistoryStore, METHODOLOGY_VERSION, Metadata,
+    MetadataUnavailableReason, NoBaselineReason, PartBaselineOutcome, PartBaselineResult,
+    PartRecord, PhaseRecord, ProjectScope, RecordError, RecordStatus, RecordSummary, RunId,
+    SelectionMetadata, VcsMetadata, compare_scoped,
 };
 use crate::project::{Language, Project};
 
@@ -396,9 +396,9 @@ pub fn record_execution_with_context(
         }
     };
 
-    let comparison = store.list().ok().map(|listing| {
-        select_baselines(listing.iter_records(), &record, &HistoryFilter::default())
-    });
+    let comparison = store
+        .find_baselines(&record, &HistoryFilter::default(), BASELINE_SCAN_LIMIT)
+        .ok();
 
     RecordedBenchmark {
         execution,
@@ -410,7 +410,14 @@ pub fn record_execution_with_context(
     }
 }
 
-/// Queries locally stored benchmark history without network or session access.
+/// Page size used when a history filter carries no explicit `limit`.
+pub const DEFAULT_PAGE_LIMIT: usize = 50;
+
+/// Maximum records inspected when searching for an automatic baseline.
+pub const BASELINE_SCAN_LIMIT: usize = 1_000;
+
+/// Queries one bounded page of locally stored benchmark history without network or
+/// session access. `filter.limit` is the page size; `cursor` continues a previous page.
 ///
 /// # Errors
 ///
@@ -418,23 +425,31 @@ pub fn record_execution_with_context(
 pub fn list_history(
     project: &Project,
     filter: &HistoryFilter,
-) -> Result<HistoryListing, BenchmarkHistoryError> {
+    cursor: Option<&HistoryCursor>,
+) -> Result<HistoryPage, BenchmarkHistoryError> {
     filter.validate()?;
     let language = filter
         .language
         .as_deref()
         .unwrap_or_else(|| language_id(project.config.project.language));
     let store = LocalHistoryStore::new(&project.root, language)?;
-    let mut listing = store.list()?;
+    let mut query = HistoryQuery::new(filter.clone(), filter.limit.unwrap_or(DEFAULT_PAGE_LIMIT));
+    query.cursor = cursor.cloned();
+    Ok(store.query(&query)?)
+}
 
-    listing
-        .records
-        .retain(|stored| filter.matches_record(&stored.record));
-    if let Some(limit) = filter.limit {
-        listing.records.truncate(limit);
-    }
-
-    Ok(listing)
+/// Loads exactly one stored record by id (one file read; the directory is not listed).
+///
+/// # Errors
+///
+/// Returns [`BenchmarkHistoryError`] if the record is missing, invalid or inaccessible.
+pub fn load_history_record(
+    project: &Project,
+    run_id: &RunId,
+) -> Result<BenchmarkRecord, BenchmarkHistoryError> {
+    let store =
+        LocalHistoryStore::new(&project.root, language_id(project.config.project.language))?;
+    Ok(store.load(run_id)?)
 }
 
 /// Result of [`compare_runs`].
@@ -487,28 +502,38 @@ pub fn compare_runs(
         (Some(baseline_id), Some(target_id)) => (store.load(baseline_id)?, store.load(target_id)?),
         (Some(baseline_id), None) => {
             let baseline_record = store.load(baseline_id)?;
-            let listing = store.list()?;
-            let target_record = filter_records(listing.iter_records(), &selection_filter)
+            let page = store.query(&HistoryQuery::new(selection_filter.clone(), 2))?;
+            let target_record = page
+                .records
                 .into_iter()
+                .map(|stored| stored.record)
                 .find(|candidate| candidate.run_id != *baseline_id)
-                .cloned()
                 .ok_or(BenchmarkHistoryError::NoRunsFound)?;
             (baseline_record, target_record)
         }
         (None, target_id) => {
-            let listing = store.list()?;
             let target_record = match target_id {
                 Some(id) => store.load(id)?,
-                None => filter_records(listing.iter_records(), &selection_filter)
+                None => store
+                    .query(&HistoryQuery::new(selection_filter.clone(), 1))?
+                    .records
                     .into_iter()
                     .next()
-                    .cloned()
+                    .map(|stored| stored.record)
                     .ok_or(BenchmarkHistoryError::NoRunsFound)?,
             };
-            let parts = select_baselines(listing.iter_records(), &target_record, &selection_filter);
-            if !parts
-                .iter()
-                .any(|part| matches!(part.outcome, PartBaselineOutcome::Baseline(_)))
+            let parts =
+                store.find_baselines(&target_record, &selection_filter, BASELINE_SCAN_LIMIT)?;
+            let scan_limited = parts.iter().any(|part| {
+                matches!(
+                    part.outcome,
+                    PartBaselineOutcome::NoBaseline(NoBaselineReason::NotFoundWithinScanLimit(_))
+                )
+            });
+            if !scan_limited
+                && !parts
+                    .iter()
+                    .any(|part| matches!(part.outcome, PartBaselineOutcome::Baseline(_)))
             {
                 return Err(BenchmarkHistoryError::NoBaselineFound {
                     target_run_id: target_record.run_id,
@@ -921,7 +946,7 @@ profile = "release"
         );
 
         // Offline list_history and compare_runs work without session/network.
-        let listing = list_history(&project, &HistoryFilter::default()).unwrap();
+        let listing = list_history(&project, &HistoryFilter::default(), None).unwrap();
         assert_eq!(listing.records.len(), 2);
 
         let explicit_cmp = explicit(

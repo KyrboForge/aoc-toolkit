@@ -12,7 +12,8 @@ use crate::adapters::browser::SystemBrowser;
 use crate::application::{
     benchmark::{BenchmarkError, BenchmarkPhase, BenchmarkRequest},
     benchmark_history::{
-        BenchmarkHistoryError, RecordMode, RecordedBenchmark, list_history, record_benchmark,
+        BenchmarkHistoryError, RecordMode, RecordedBenchmark, RecordingOutcome, list_history,
+        load_history_record, record_benchmark,
     },
     fetch::{self, FetchOptions},
     new::{self, NewOptions},
@@ -23,7 +24,7 @@ use crate::application::{
     run::{self, RunExecution, RunOptions},
     testing::{self, TestReport},
 };
-use crate::benchmark::history::{HistoryFilter, HistoryListing};
+use crate::benchmark::history::{BenchmarkRecord, HistoryCursor, HistoryFilter, HistoryPage};
 use crate::cli::commands::progress::{update_readme_after_run, update_readme_after_sync};
 use crate::client::{
     cache,
@@ -88,30 +89,32 @@ pub(super) struct ProjectData {
     pub local: LocalProgress,
     pub account: Account,
     pub warning: Option<String>,
-    pub benchmark_history: HistoryListing,
-    pub benchmark_warning: Option<String>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum Request {
     Load,
     Run(Puzzle, Option<u8>),
     Benchmark(BenchmarkTaskRequest),
-    LoadBenchmarkHistory,
+    /// Loads one history page: the first when `None`, otherwise the page after the cursor.
+    LoadBenchmarkHistory(Option<HistoryCursor>),
     Test(Puzzle, Option<u8>),
     Create(Puzzle),
     Open(Puzzle),
     Sync(usize),
-    Fetch { puzzle: Puzzle, force: bool },
+    Fetch {
+        puzzle: Puzzle,
+        force: bool,
+    },
 }
 
 impl Request {
-    pub(super) fn label(self) -> &'static str {
+    pub(super) fn label(&self) -> &'static str {
         match self {
             Self::Load => "Loading project registry…",
             Self::Run(..) => "Running solver…",
             Self::Benchmark(..) => "Running benchmark…",
-            Self::LoadBenchmarkHistory => "Loading benchmark history…",
+            Self::LoadBenchmarkHistory(_) => "Loading benchmark history…",
             Self::Test(..) => "Running unit tests…",
             Self::Create(_) => "Creating solver files…",
             Self::Open(_) => "Opening puzzle…",
@@ -121,14 +124,14 @@ impl Request {
         }
     }
 
-    pub(super) fn can_cancel(self) -> bool {
+    pub(super) fn can_cancel(&self) -> bool {
         matches!(
             self,
             Self::Load | Self::Run(..) | Self::Test(..) | Self::Benchmark(..)
         )
     }
 
-    pub(super) fn is_benchmark(self) -> bool {
+    pub(super) fn is_benchmark(&self) -> bool {
         matches!(self, Self::Benchmark(..))
     }
 
@@ -143,9 +146,14 @@ impl Request {
             Self::Load => Self::load(project, &store, cancelled),
             Self::Run(puzzle, part) => Self::run(project, &store, puzzle, part, cancelled),
             Self::Benchmark(req) => Self::benchmark(project, req, cancelled, updates),
-            Self::LoadBenchmarkHistory => {
-                let (history, warning) = load_benchmark_history(project);
-                Ok(Update::BenchmarkHistoryLoaded { history, warning })
+            Self::LoadBenchmarkHistory(cursor) => {
+                let append = cursor.is_some();
+                let (page, warning) = load_benchmark_history(project, cursor.as_ref());
+                Ok(Update::BenchmarkHistoryLoaded {
+                    page,
+                    warning,
+                    append,
+                })
             }
             Self::Test(puzzle, part) => {
                 let (year, day) = puzzle;
@@ -228,14 +236,11 @@ impl Request {
             Ok(local) => (local, None),
             Err(error) => (LocalProgress::default(), Some(message(error))),
         };
-        let (benchmark_history, benchmark_warning) = load_benchmark_history(project);
         Ok(Update::Loaded(ProjectData {
             registered: days.into_iter().collect(),
             local,
             account: Account::load(),
             warning,
-            benchmark_history,
-            benchmark_warning,
         }))
     }
 
@@ -267,12 +272,17 @@ impl Request {
             RecordMode::Record,
         ) {
             Ok(recorded) => {
-                let (history, history_warning) = load_benchmark_history(project);
+                // Load only the new record; the view keeps the rest of its window.
+                let saved = match &recorded.recording {
+                    RecordingOutcome::Saved { run_id, .. } => {
+                        load_history_record(project, run_id).ok().map(Box::new)
+                    }
+                    _ => None,
+                };
                 Ok(Update::Benchmarked {
                     puzzle: req.puzzle,
                     recorded,
-                    history: Some(history),
-                    history_warning,
+                    saved,
                 })
             }
             Err(BenchmarkError::Cancelled) => Ok(Update::BenchmarkCancelled),
@@ -344,15 +354,15 @@ pub(super) enum Update {
         warning: Option<String>,
     },
     BenchmarkHistoryLoaded {
-        history: HistoryListing,
+        page: HistoryPage,
         warning: Option<String>,
+        append: bool,
     },
     BenchmarkPhase(BenchmarkPhase),
     Benchmarked {
         puzzle: Puzzle,
         recorded: RecordedBenchmark,
-        history: Option<HistoryListing>,
-        history_warning: Option<String>,
+        saved: Option<Box<BenchmarkRecord>>,
     },
     BenchmarkCancelled,
     BenchmarkFailed(String),
@@ -379,9 +389,10 @@ impl Task {
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancelled);
         let (tx, rx) = mpsc::channel();
+        let job = request.clone();
         let handle = thread::Builder::new()
             .name("aoc-tui-work".into())
-            .spawn(move || request.perform(&project, &flag, &tx))?;
+            .spawn(move || job.perform(&project, &flag, &tx))?;
         Ok(Self {
             request,
             cancelled,
@@ -417,14 +428,16 @@ impl Task {
     }
 }
 
-fn load_benchmark_history(project: &Project) -> (HistoryListing, Option<String>) {
-    match list_history(project, &HistoryFilter::default()) {
-        Ok(listing) => (listing, None),
-        Err(BenchmarkHistoryError::Store(err)) => (
-            HistoryListing::default(),
-            Some(format_store_error_safe(&err)),
-        ),
-        Err(err) => (HistoryListing::default(), Some(message(err))),
+fn load_benchmark_history(
+    project: &Project,
+    cursor: Option<&HistoryCursor>,
+) -> (HistoryPage, Option<String>) {
+    match list_history(project, &HistoryFilter::default(), cursor) {
+        Ok(page) => (page, None),
+        Err(BenchmarkHistoryError::Store(err)) => {
+            (HistoryPage::default(), Some(format_store_error_safe(&err)))
+        }
+        Err(err) => (HistoryPage::default(), Some(message(err))),
     }
 }
 

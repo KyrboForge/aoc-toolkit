@@ -1,17 +1,21 @@
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use tempfile::NamedTempFile;
 use thiserror::Error;
 
+use super::query::{BaselineSearch, HistoryFilter, PartBaselineResult};
 use super::record::{BenchmarkRecord, MAX_RECORD_BYTES, RecordError, RunId, is_valid_language_id};
 
-/// Maximum number of `.json` files inspected in a single [`LocalHistoryStore::list`] scan.
+/// Maximum number of `.json` files inspected by a single [`LocalHistoryStore::query`] call.
 pub const MAX_RECORDS_SCANNED: usize = 10_000;
 
 const MAX_DIR_ENTRIES_READ: usize = 100_000;
+/// Warnings kept per page; further warnings are only counted.
+pub const MAX_WARNINGS_PER_PAGE: usize = 64;
 const STATE_DIR_NAME: &str = ".aoc-toolkit";
 const BENCHMARKS_DIR_NAME: &str = "benchmarks";
 const RUNS_DIR_NAME: &str = "runs";
@@ -30,7 +34,7 @@ pub struct SavedRecord {
     pub relative_path: PathBuf,
 }
 
-/// Non-fatal diagnostic emitted when [`LocalHistoryStore::list`] skips an unusable entry.
+/// Non-fatal diagnostic emitted when [`LocalHistoryStore::query`] skips an unusable entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryWarning {
     pub file: String,
@@ -49,7 +53,6 @@ pub enum HistoryWarningReason {
     InvalidRecord(String),
     LanguageMismatch,
     RunIdMismatch,
-    ScanLimitReached(usize),
 }
 
 impl std::fmt::Display for HistoryWarningReason {
@@ -66,25 +69,100 @@ impl std::fmt::Display for HistoryWarningReason {
             Self::InvalidRecord(detail) => write!(f, "invalid record ({detail})"),
             Self::LanguageMismatch => f.write_str("record language does not match store"),
             Self::RunIdMismatch => f.write_str("run id does not match filename"),
-            Self::ScanLimitReached(limit) => {
-                write!(f, "scan limit reached ({limit} records inspected)")
+        }
+    }
+}
+
+/// Opaque position in newest-first history order; a query resumes strictly after it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryCursor(String);
+
+impl HistoryCursor {
+    /// Cursor that makes a query start with the records strictly older than `run_id`.
+    #[must_use]
+    pub fn before_run(run_id: &RunId) -> Self {
+        Self(format!("{run_id}.json"))
+    }
+}
+
+/// Bounded, filtered, newest-first query over local history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryQuery {
+    pub filter: HistoryFilter,
+    /// Maximum matching records returned (at least 1).
+    pub limit: usize,
+    /// Maximum files decoded, clamped to [`MAX_RECORDS_SCANNED`].
+    pub max_scanned: usize,
+    pub cursor: Option<HistoryCursor>,
+}
+
+impl HistoryQuery {
+    #[must_use]
+    pub fn new(filter: HistoryFilter, limit: usize) -> Self {
+        Self {
+            filter,
+            limit,
+            max_scanned: MAX_RECORDS_SCANNED,
+            cursor: None,
+        }
+    }
+}
+
+/// Why a query or scan stopped before examining all files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryTruncation {
+    /// `scanned` files were inspected and older files remain.
+    ScanLimit { scanned: usize },
+    /// The directory holds more than `limit` entries; the rest were not enumerated.
+    DirectoryEntryLimit { limit: usize },
+}
+
+impl std::fmt::Display for HistoryTruncation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ScanLimit { scanned } => {
+                write!(f, "scan limit reached after {scanned} files")
+            }
+            Self::DirectoryEntryLimit { limit } => {
+                write!(f, "directory entry limit reached ({limit} entries read)")
             }
         }
     }
 }
 
-/// Result of listing local benchmark history, pairing valid records with skipped-file warnings.
+/// One page of history: matching records (newest first), warnings and continuation state.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct HistoryListing {
+pub struct HistoryPage {
     pub records: Vec<StoredRecord>,
     pub warnings: Vec<HistoryWarning>,
+    /// Warnings beyond [`MAX_WARNINGS_PER_PAGE`] that were counted but not kept.
+    pub suppressed_warnings: usize,
+    /// Files decoded to produce this page.
+    pub scanned: usize,
+    /// Present when older files remain unexamined.
+    pub next: Option<HistoryCursor>,
+    /// Present when the scan stopped because of a bound rather than the page limit.
+    pub truncated: Option<HistoryTruncation>,
 }
 
-impl HistoryListing {
-    /// Iterates over the decoded [`BenchmarkRecord`] values in listing order.
+impl HistoryPage {
+    /// Iterates over the decoded [`BenchmarkRecord`] values in page order.
     pub fn iter_records(&self) -> impl Iterator<Item = &BenchmarkRecord> {
         self.records.iter().map(|entry| &entry.record)
     }
+}
+
+/// Item produced by [`LocalHistoryStore::scan`].
+pub(crate) enum HistoryEntry {
+    Record(Box<StoredRecord>),
+    Skipped(HistoryWarning),
+}
+
+/// Outcome of a [`LocalHistoryStore::scan`].
+pub(crate) struct ScanSummary {
+    pub scanned: usize,
+    pub next: Option<HistoryCursor>,
+    pub truncated: Option<HistoryTruncation>,
 }
 
 /// Errors returned by [`LocalHistoryStore`] operations.
@@ -261,37 +339,112 @@ impl LocalHistoryStore {
         }
     }
 
-    /// Lists all valid records in newest-first order, skipping invalid files with warnings.
+    /// Returns one bounded page of matching records, newest first by run id.
     ///
-    /// Invalid or unrecognized files are never deleted or overwritten.
+    /// Decodes one file at a time and stops once `limit` records match, or once
+    /// `max_scanned` files were decoded (reported as [`HistoryTruncation`] with a
+    /// continuation cursor). Invalid files become warnings and are never modified.
     ///
     /// # Errors
     ///
     /// Returns [`HistoryStoreError`] if a directory along the store path is a
     /// symlink or non-directory, or if the runs directory itself cannot be read.
-    pub fn list(&self) -> Result<HistoryListing, HistoryStoreError> {
-        self.list_with_scan_limit(MAX_RECORDS_SCANNED)
+    pub fn query(&self, query: &HistoryQuery) -> Result<HistoryPage, HistoryStoreError> {
+        let limit = query.limit.max(1);
+        let mut page = HistoryPage::default();
+        let summary = self.scan(query.cursor.as_ref(), query.max_scanned, |entry| {
+            match entry {
+                HistoryEntry::Skipped(warning) => {
+                    if page.warnings.len() < MAX_WARNINGS_PER_PAGE {
+                        page.warnings.push(warning);
+                    } else {
+                        page.suppressed_warnings += 1;
+                    }
+                }
+                HistoryEntry::Record(stored) => {
+                    if query.filter.matches_record(&stored.record) {
+                        page.records.push(*stored);
+                        if page.records.len() >= limit {
+                            return ControlFlow::Break(());
+                        }
+                    }
+                }
+            }
+            ControlFlow::Continue(())
+        })?;
+        page.scanned = summary.scanned;
+        page.next = summary.next;
+        page.truncated = summary.truncated;
+        Ok(page)
     }
 
-    pub(crate) fn list_with_scan_limit(
+    /// Selects a baseline per successful part of `target`, walking from just older than
+    /// `target` towards older records and decoding lazily until every part has one.
+    ///
+    /// Parts still without a baseline when `max_scanned` files were inspected report
+    /// `NoBaselineReason::NotFoundWithinScanLimit`, distinct from "no earlier result".
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HistoryStoreError`] under the same conditions as [`Self::query`].
+    pub fn find_baselines(
         &self,
-        max_records: usize,
-    ) -> Result<HistoryListing, HistoryStoreError> {
-        let Some(runs_dir) = self.inspect_runs_dir()? else {
-            return Ok(HistoryListing::default());
+        target: &BenchmarkRecord,
+        filter: &HistoryFilter,
+        max_scanned: usize,
+    ) -> Result<Vec<PartBaselineResult>, HistoryStoreError> {
+        let mut search = BaselineSearch::new(target, filter);
+        let cursor = HistoryCursor::before_run(&target.run_id);
+        let summary = if search.is_complete() {
+            None
+        } else {
+            Some(self.scan(Some(&cursor), max_scanned, |entry| {
+                if let HistoryEntry::Record(stored) = entry {
+                    search.observe(&stored.record);
+                }
+                if search.is_complete() {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            })?)
         };
+        let stopped = summary.and_then(|s| s.truncated).and_then(|t| match t {
+            HistoryTruncation::ScanLimit { scanned } => Some(scanned),
+            HistoryTruncation::DirectoryEntryLimit { .. } => None,
+        });
+        Ok(search.finish(stopped))
+    }
+
+    /// Visits files newest-first (by file name) strictly after `cursor`, decoding one at a time.
+    ///
+    /// Directory-level warnings are only emitted when starting without a cursor.
+    pub(crate) fn scan(
+        &self,
+        cursor: Option<&HistoryCursor>,
+        max_scanned: usize,
+        mut visit: impl FnMut(HistoryEntry) -> ControlFlow<()>,
+    ) -> Result<ScanSummary, HistoryStoreError> {
+        let mut summary = ScanSummary {
+            scanned: 0,
+            next: None,
+            truncated: None,
+        };
+        let Some(runs_dir) = self.inspect_runs_dir()? else {
+            return Ok(summary);
+        };
+        let max_scanned = max_scanned.clamp(1, MAX_RECORDS_SCANNED);
 
         let entries = fs::read_dir(&runs_dir).map_err(|source| io_error(&runs_dir, source))?;
-        let mut candidates = Vec::new();
-        let mut warnings = Vec::new();
+        let mut names = Vec::new();
+        let mut dir_warnings = Vec::new();
         let mut dir_entries_read = 0usize;
 
         for entry_result in entries {
             dir_entries_read += 1;
             if dir_entries_read > MAX_DIR_ENTRIES_READ {
-                warnings.push(HistoryWarning {
-                    file: runs_dir_label(&self.language),
-                    reason: HistoryWarningReason::ScanLimitReached(MAX_DIR_ENTRIES_READ),
+                summary.truncated = Some(HistoryTruncation::DirectoryEntryLimit {
+                    limit: MAX_DIR_ENTRIES_READ,
                 });
                 break;
             }
@@ -299,7 +452,7 @@ impl LocalHistoryStore {
             let entry = match entry_result {
                 Ok(entry) => entry,
                 Err(error) => {
-                    warnings.push(HistoryWarning {
+                    dir_warnings.push(HistoryWarning {
                         file: runs_dir_label(&self.language),
                         reason: HistoryWarningReason::Io(error.kind().to_string()),
                     });
@@ -310,7 +463,7 @@ impl LocalHistoryStore {
             let os_name = entry.file_name();
             let Some(name) = os_name.to_str() else {
                 if Path::new(&os_name).extension() == Some(OsStr::new("json")) {
-                    warnings.push(HistoryWarning {
+                    dir_warnings.push(HistoryWarning {
                         file: "<non-utf8>.json".to_owned(),
                         reason: HistoryWarningReason::InvalidRecord(
                             "non-UTF-8 filename".to_owned(),
@@ -325,45 +478,56 @@ impl LocalHistoryStore {
                 continue;
             }
 
-            candidates.push(name.to_owned());
+            names.push(name.to_owned());
         }
 
-        // Sort descending so lexicographically newest `<run_id>.json` files are scanned first.
-        candidates.sort_by(|lhs, rhs| rhs.cmp(lhs));
-        if candidates.len() > max_records {
-            warnings.push(HistoryWarning {
-                file: runs_dir_label(&self.language),
-                reason: HistoryWarningReason::ScanLimitReached(max_records),
-            });
-            candidates.truncate(max_records);
-        }
-
-        let mut records = Vec::new();
-        for file_name in candidates {
-            let path = runs_dir.join(&file_name);
-            let stem = file_name.strip_suffix(".json").unwrap_or(&file_name);
-            match read_record_file(&path, stem, &self.language) {
-                Ok(record) => {
-                    let relative_path = self.relative_run_path(&record.run_id);
-                    records.push(StoredRecord {
-                        record,
-                        relative_path,
-                    });
-                }
-                Err(ReadFileError::NotFound) => {}
-                Err(ReadFileError::Store(err)) => {
-                    warnings.push(HistoryWarning {
-                        file: file_name,
-                        reason: warning_reason_from_error(&err),
-                    });
+        // Newest first: run ids start with a sortable UTC timestamp.
+        names.sort_by(|lhs, rhs| rhs.cmp(lhs));
+        if let Some(cursor) = cursor {
+            names.retain(|name| name.as_str() < cursor.0.as_str());
+        } else {
+            dir_warnings.sort_by(|lhs, rhs| lhs.file.cmp(&rhs.file));
+            for warning in dir_warnings {
+                if visit(HistoryEntry::Skipped(warning)).is_break() {
+                    return Ok(summary);
                 }
             }
         }
 
-        records.sort_by(|lhs, rhs| rhs.record.cmp_chronological(&lhs.record));
-        warnings.sort_by(|lhs, rhs| lhs.file.cmp(&rhs.file));
+        for (index, file_name) in names.iter().enumerate() {
+            if summary.scanned >= max_scanned {
+                summary.truncated = Some(HistoryTruncation::ScanLimit {
+                    scanned: summary.scanned,
+                });
+                summary.next = Some(HistoryCursor(names[index - 1].clone()));
+                return Ok(summary);
+            }
+            summary.scanned += 1;
 
-        Ok(HistoryListing { records, warnings })
+            let path = runs_dir.join(file_name);
+            let stem = file_name.strip_suffix(".json").unwrap_or(file_name);
+            let entry = match read_record_file(&path, stem, &self.language) {
+                Ok(record) => {
+                    let relative_path = self.relative_run_path(&record.run_id);
+                    HistoryEntry::Record(Box::new(StoredRecord {
+                        record,
+                        relative_path,
+                    }))
+                }
+                Err(ReadFileError::NotFound) => continue,
+                Err(ReadFileError::Store(err)) => HistoryEntry::Skipped(HistoryWarning {
+                    file: file_name.clone(),
+                    reason: warning_reason_from_error(&err),
+                }),
+            };
+            if visit(entry).is_break() {
+                if index + 1 < names.len() {
+                    summary.next = Some(HistoryCursor(file_name.clone()));
+                }
+                return Ok(summary);
+            }
+        }
+        Ok(summary)
     }
 
     fn dir_segments(&self) -> [&str; 4] {
@@ -568,6 +732,10 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
+
+    fn list_all(store: &LocalHistoryStore) -> Result<HistoryPage, HistoryStoreError> {
+        store.query(&HistoryQuery::new(HistoryFilter::default(), usize::MAX))
+    }
     use crate::benchmark::history::record::test_support::{stats, valid_record};
     use crate::benchmark::history::record::{PhaseRecord, RunId};
 
@@ -582,7 +750,7 @@ mod tests {
     fn empty_project_lists_empty_without_creating_directories() {
         let root = tempdir().unwrap();
         let store = LocalHistoryStore::new(root.path(), "rust").unwrap();
-        let listing = store.list().unwrap();
+        let listing = list_all(&store).unwrap();
         assert_eq!(listing.records, []);
         assert_eq!(listing.warnings, []);
         assert!(!root.path().join(".aoc-toolkit").exists());
@@ -608,7 +776,7 @@ mod tests {
         let loaded = store.load(&r2_a.run_id).unwrap();
         assert_eq!(loaded, r2_a);
 
-        let listing = store.list().unwrap();
+        let listing = list_all(&store).unwrap();
         assert_eq!(listing.warnings, []);
         assert_eq!(
             listing
@@ -705,7 +873,7 @@ mod tests {
         }
 
         let store = LocalHistoryStore::new(dir.path(), "rust").unwrap();
-        let listing = store.list().unwrap();
+        let listing = list_all(&store).unwrap();
         assert_eq!(listing.warnings, []);
         assert_eq!(listing.records.len(), thread_count * per_thread);
     }
@@ -756,7 +924,7 @@ mod tests {
         fs::write(&temp_json, b"partial json").unwrap();
         fs::write(&unrelated, b"keep me").unwrap();
 
-        let listing = rust_store.list().unwrap();
+        let listing = list_all(&rust_store).unwrap();
         assert_eq!(listing.records.len(), 1);
         assert_eq!(listing.records[0].record.run_id, rust_run.run_id);
         assert_eq!(listing.warnings.len(), 5);
@@ -798,7 +966,7 @@ mod tests {
         assert!(temp_json.exists());
 
         // Python store remains completely isolated.
-        let py_listing = py_store.list().unwrap();
+        let py_listing = list_all(&py_store).unwrap();
         assert_eq!(py_listing.records.len(), 1);
         assert_eq!(py_listing.records[0].record.run_id, py_run.run_id);
         assert_eq!(py_listing.warnings, []);
@@ -827,7 +995,7 @@ mod tests {
             fs::write(dir.join(format!("{id}.json")), bytes).unwrap();
         }
 
-        let listing = store.list().unwrap();
+        let listing = list_all(&store).unwrap();
         assert_eq!(listing.records.len(), 1);
         assert_eq!(listing.warnings.len(), cases.len());
         for (id, bytes) in cases {
@@ -935,7 +1103,7 @@ mod tests {
             Err(HistoryStoreError::SymbolicLink { .. })
         ));
         assert!(matches!(
-            store.list(),
+            list_all(&store),
             Err(HistoryStoreError::SymbolicLink { .. })
         ));
         assert!(matches!(
@@ -956,7 +1124,7 @@ mod tests {
             store.load(&rec.run_id),
             Err(HistoryStoreError::SymbolicLink { .. })
         ));
-        let listing = store.list().unwrap();
+        let listing = list_all(&store).unwrap();
         assert_eq!(listing.records.len(), 1);
         assert_eq!(listing.warnings.len(), 1);
         assert_eq!(
@@ -1011,32 +1179,222 @@ mod tests {
         ));
     }
 
+    fn save_n(store: &LocalHistoryStore, count: u32) -> Vec<String> {
+        (1..=count)
+            .map(|n| {
+                let id = format!("20261202T0000{n:02}000Z-{n:08x}");
+                let record = valid_record(&id, &format!("2026-12-02T00:00:{n:02}Z"));
+                store.save(&record).unwrap();
+                id
+            })
+            .collect()
+    }
+
+    fn ids(page: &HistoryPage) -> Vec<String> {
+        page.iter_records()
+            .map(|r| r.run_id.as_str().to_owned())
+            .collect()
+    }
+
     #[test]
-    fn list_caps_scanned_files_keeping_newest_and_emitting_warning() {
+    fn query_stops_after_limit_without_decoding_older_files() {
         let root = tempdir().unwrap();
         let store = LocalHistoryStore::new(root.path(), "rust").unwrap();
-        let r1 = valid_record("20261202T000001000Z-00000001", "2026-12-02T00:00:01Z");
-        let r2 = valid_record("20261202T000002000Z-00000002", "2026-12-02T00:00:02Z");
-        let r3 = valid_record("20261202T000003000Z-00000003", "2026-12-02T00:00:03Z");
-        store.save(&r1).unwrap();
-        store.save(&r2).unwrap();
-        store.save(&r3).unwrap();
+        let saved = save_n(&store, 5);
+        // Older corrupt files would warn if they were ever decoded.
+        let dir = root.path().join(".aoc-toolkit/benchmarks/rust/runs");
+        fs::write(dir.join("20261201T000001000Z-0000000a.json"), b"{corrupt").unwrap();
+        fs::write(dir.join("20261201T000002000Z-0000000b.json"), b"{corrupt").unwrap();
 
-        let listing = store.list_with_scan_limit(2).unwrap();
+        let page = store
+            .query(&HistoryQuery::new(HistoryFilter::default(), 2))
+            .unwrap();
+        assert_eq!(ids(&page), vec![saved[4].clone(), saved[3].clone()]);
+        assert_eq!(page.scanned, 2);
+        assert_eq!(page.warnings, Vec::new());
+        assert!(page.next.is_some());
+        assert_eq!(page.truncated, None);
+    }
+
+    #[test]
+    fn query_filter_is_applied_while_scanning_and_stops_early() {
+        let root = tempdir().unwrap();
+        let store = LocalHistoryStore::new(root.path(), "rust").unwrap();
+        save_n(&store, 4);
+        let dir = root.path().join(".aoc-toolkit/benchmarks/rust/runs");
+        fs::write(dir.join("20261201T000001000Z-0000000a.json"), b"{corrupt").unwrap();
+
+        let matching = HistoryFilter {
+            language: Some("rust".to_owned()),
+            ..HistoryFilter::default()
+        };
+        let page = store.query(&HistoryQuery::new(matching, 1)).unwrap();
+        assert_eq!(page.records.len(), 1);
+        assert_eq!(page.scanned, 1);
+
+        let none = HistoryFilter {
+            profile: Some("no-such-profile".to_owned()),
+            ..HistoryFilter::default()
+        };
+        let page = store.query(&HistoryQuery::new(none, 1)).unwrap();
+        assert_eq!(page.records, Vec::new());
+        assert_eq!(page.scanned, 5);
+        assert_eq!(page.next, None);
+    }
+
+    #[test]
+    fn cursor_pages_cover_the_whole_history_once_in_order() {
+        let root = tempdir().unwrap();
+        let store = LocalHistoryStore::new(root.path(), "rust").unwrap();
+        let mut expected = save_n(&store, 7);
+        expected.reverse();
+
+        let mut seen = Vec::new();
+        let mut query = HistoryQuery::new(HistoryFilter::default(), 3);
+        loop {
+            let page = store.query(&query).unwrap();
+            seen.extend(ids(&page));
+            match page.next {
+                Some(cursor) => query.cursor = Some(cursor),
+                None => break,
+            }
+        }
+        assert_eq!(seen, expected);
+    }
+
+    #[test]
+    fn scan_limit_truncation_is_typed_and_resumable() {
+        let root = tempdir().unwrap();
+        let store = LocalHistoryStore::new(root.path(), "rust").unwrap();
+        let mut expected = save_n(&store, 5);
+        expected.reverse();
+
+        let mut query = HistoryQuery::new(HistoryFilter::default(), 10);
+        query.max_scanned = 2;
+        let first = store.query(&query).unwrap();
+        assert_eq!(ids(&first), expected[..2].to_vec());
         assert_eq!(
-            listing
-                .iter_records()
-                .map(|r| r.run_id.as_str())
+            first.truncated,
+            Some(HistoryTruncation::ScanLimit { scanned: 2 })
+        );
+
+        query.cursor = first.next;
+        let second = store.query(&query).unwrap();
+        assert_eq!(ids(&second), expected[2..4].to_vec());
+
+        query.cursor = second.next;
+        let third = store.query(&query).unwrap();
+        assert_eq!(ids(&third), expected[4..].to_vec());
+        assert_eq!(third.truncated, None);
+        assert_eq!(third.next, None);
+    }
+
+    #[test]
+    fn corrupt_files_warn_in_newest_first_order_and_are_preserved() {
+        let root = tempdir().unwrap();
+        let store = LocalHistoryStore::new(root.path(), "rust").unwrap();
+        save_n(&store, 1);
+        let dir = root.path().join(".aoc-toolkit/benchmarks/rust/runs");
+        let names = [
+            "20261202T000009000Z-0000000a.json",
+            "20261202T000008000Z-0000000b.json",
+        ];
+        for name in names {
+            fs::write(dir.join(name), b"{corrupt").unwrap();
+        }
+
+        let page = store
+            .query(&HistoryQuery::new(HistoryFilter::default(), 10))
+            .unwrap();
+        assert_eq!(page.records.len(), 1);
+        assert_eq!(
+            page.warnings
+                .iter()
+                .map(|w| w.file.as_str())
                 .collect::<Vec<_>>(),
-            vec![
-                "20261202T000003000Z-00000003",
-                "20261202T000002000Z-00000002",
-            ]
+            names
         );
-        assert_eq!(listing.warnings.len(), 1);
-        assert_eq!(
-            listing.warnings[0].reason,
-            HistoryWarningReason::ScanLimitReached(2)
+        assert!(
+            page.warnings
+                .iter()
+                .all(|w| w.reason == HistoryWarningReason::InvalidJson)
         );
+        for name in names {
+            assert_eq!(fs::read(dir.join(name)).unwrap(), b"{corrupt");
+        }
+    }
+
+    #[test]
+    fn warnings_are_capped_with_a_suppressed_count() {
+        let root = tempdir().unwrap();
+        let store = LocalHistoryStore::new(root.path(), "rust").unwrap();
+        let dir = root.path().join(".aoc-toolkit/benchmarks/rust/runs");
+        fs::create_dir_all(&dir).unwrap();
+        let total = MAX_WARNINGS_PER_PAGE + 3;
+        for n in 0..total {
+            fs::write(dir.join(format!("20261202T000000000Z-{n:08x}.json")), b"{").unwrap();
+        }
+        let page = store
+            .query(&HistoryQuery::new(HistoryFilter::default(), 10))
+            .unwrap();
+        assert_eq!(page.warnings.len(), MAX_WARNINGS_PER_PAGE);
+        assert_eq!(page.suppressed_warnings, 3);
+    }
+
+    #[test]
+    fn baseline_older_than_any_page_is_found_and_scan_cap_is_distinct() {
+        use crate::benchmark::history::{NoBaselineReason, PartBaselineOutcome};
+
+        let root = tempdir().unwrap();
+        let store = LocalHistoryStore::new(root.path(), "rust").unwrap();
+        store
+            .save(&valid_record(
+                "20261202T000001000Z-00000001",
+                "2026-12-02T00:00:01Z",
+            ))
+            .unwrap();
+        for n in 2..=4 {
+            let mut other = valid_record(
+                &format!("20261202T00000{n}000Z-0000000{n}"),
+                &format!("2026-12-02T00:00:0{n}Z"),
+            );
+            other.profile = "dev".to_owned();
+            store.save(&other).unwrap();
+        }
+        let target = valid_record("20261202T000005000Z-00000005", "2026-12-02T00:00:05Z");
+        store.save(&target).unwrap();
+        let filter = HistoryFilter::default();
+
+        let found = store.find_baselines(&target, &filter, 100).unwrap();
+        assert!(
+            found
+                .iter()
+                .all(|p| matches!(p.outcome, PartBaselineOutcome::Baseline(_)))
+        );
+
+        let capped = store.find_baselines(&target, &filter, 2).unwrap();
+        assert!(capped.iter().all(|p| matches!(
+            p.outcome,
+            PartBaselineOutcome::NoBaseline(NoBaselineReason::NotFoundWithinScanLimit(2))
+        )));
+
+        let oldest = valid_record("20261202T000001000Z-00000001", "2026-12-02T00:00:01Z");
+        let none = store.find_baselines(&oldest, &filter, 100).unwrap();
+        assert!(none.iter().all(|p| matches!(
+            p.outcome,
+            PartBaselineOutcome::NoBaseline(NoBaselineReason::NoEarlierResult)
+        )));
+    }
+
+    #[test]
+    fn loading_by_id_does_not_need_the_directory_listing() {
+        let root = tempdir().unwrap();
+        let store = LocalHistoryStore::new(root.path(), "rust").unwrap();
+        let ids = save_n(&store, 2);
+        // Corrupt sibling files would surface as warnings if the directory were scanned.
+        let dir = root.path().join(".aoc-toolkit/benchmarks/rust/runs");
+        fs::write(dir.join("20261202T000009000Z-0000000a.json"), b"{").unwrap();
+        let loaded = store.load(&RunId::parse(&ids[0]).unwrap()).unwrap();
+        assert_eq!(loaded.run_id.as_str(), ids[0]);
     }
 }

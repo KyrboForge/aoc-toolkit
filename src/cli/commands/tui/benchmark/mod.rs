@@ -20,7 +20,7 @@ use crate::application::benchmark_history::{
     NotRecordedReason, RecordedBenchmark, RecordingOutcome, SkipReason,
 };
 use crate::benchmark::history::{
-    BenchmarkRecord, HistoryListing, HistoryWarning, PartBaselineResult, RunId,
+    BenchmarkRecord, HistoryCursor, HistoryPage, HistoryWarning, PartBaselineResult, RunId,
 };
 use crate::benchmark::{BenchmarkFailure, Statistics};
 use crate::cli::commands::tui::picker::Puzzle;
@@ -246,10 +246,24 @@ pub(crate) enum WorkspaceAction {
     None,
     Notice(String),
     StartReal(BenchmarkTaskRequest),
-    ReloadHistory,
+    /// Load a history page: the first when `None`, otherwise the page after the cursor.
+    LoadHistory(Option<HistoryCursor>),
     CancelRunning,
     CloseWorkspace,
     OpenHelp,
+}
+
+/// How much of the on-disk history the workspace currently holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct HistoryWindow {
+    /// A load was requested (possibly still running).
+    pub requested: bool,
+    /// The first page arrived (or the load failed); views may draw `records`.
+    pub loaded: bool,
+    /// Cursor for the next older page; `None` when everything was loaded.
+    pub next: Option<HistoryCursor>,
+    /// The last page stopped at the scan bound rather than the page size.
+    pub scan_limited: bool,
 }
 
 pub(crate) struct BenchmarkWorkspace {
@@ -268,6 +282,7 @@ pub(crate) struct BenchmarkWorkspace {
     pub records: Vec<BenchmarkRecord>,
     pub warnings: Vec<HistoryWarning>,
     pub history_error: Option<String>,
+    pub window: HistoryWindow,
     pub warnings_modal: Option<u16>,
     pub history: HistoryViewState,
     pub compare: CompareViewState,
@@ -293,6 +308,7 @@ impl BenchmarkWorkspace {
             records: Vec::new(),
             warnings: Vec::new(),
             history_error: None,
+            window: HistoryWindow::default(),
             warnings_modal: None,
             history: HistoryViewState::default(),
             compare: CompareViewState::default(),
@@ -306,6 +322,11 @@ impl BenchmarkWorkspace {
         self.records = demo::build_demo_records();
         self.warnings.clear();
         self.history_error = None;
+        self.window = HistoryWindow {
+            requested: true,
+            loaded: true,
+            ..HistoryWindow::default()
+        };
     }
 
     pub(crate) fn open_for(&mut self, puzzle: Puzzle, part_hint: Option<u8>) {
@@ -342,14 +363,56 @@ impl BenchmarkWorkspace {
         self.open && self.config.editing.is_some()
     }
 
-    pub(crate) fn set_history(&mut self, listing: HistoryListing, error: Option<String>) {
+    /// Applies a loaded page: the first page replaces the window, later pages append.
+    pub(crate) fn apply_history_page(
+        &mut self,
+        page: HistoryPage,
+        error: Option<String>,
+        append: bool,
+    ) {
         if self.demo {
             return;
         }
-        self.records = listing.records.into_iter().map(|s| s.record).collect();
+        let HistoryPage {
+            records,
+            warnings,
+            next,
+            truncated,
+            ..
+        } = page;
+        if append {
+            for stored in records {
+                if !self
+                    .records
+                    .iter()
+                    .any(|r| r.run_id == stored.record.run_id)
+                {
+                    self.records.push(stored.record);
+                }
+            }
+            self.warnings.extend(warnings);
+        } else {
+            self.records = records.into_iter().map(|s| s.record).collect();
+            self.warnings = warnings;
+        }
         self.records.sort_by(|lhs, rhs| rhs.cmp_chronological(lhs));
-        self.warnings = listing.warnings;
         self.history_error = error;
+        self.window = HistoryWindow {
+            requested: true,
+            loaded: true,
+            next,
+            scan_limited: truncated.is_some(),
+        };
+    }
+
+    /// Requests the first history page the first time a history-backed tab opens.
+    fn open_tab(&mut self, tab: BenchmarkTab, task_busy: bool) -> WorkspaceAction {
+        self.tab = tab;
+        if tab != BenchmarkTab::Run && !self.demo && !self.window.requested && !task_busy {
+            self.window.requested = true;
+            return WorkspaceAction::LoadHistory(None);
+        }
+        WorkspaceAction::None
     }
 
     pub(crate) fn mark_started(&mut self, request: BenchmarkTaskRequest) {
@@ -382,17 +445,20 @@ impl BenchmarkWorkspace {
     pub(crate) fn apply_completed(
         &mut self,
         result: BenchmarkResultView,
-        history: Option<HistoryListing>,
-        history_warning: Option<String>,
+        saved: Option<BenchmarkRecord>,
     ) {
         self.in_flight = None;
         self.last_outcome_banner = Some(RunOutcomeBanner::Completed);
         self.last_result = Some(result);
         self.result_scroll = 0;
-        if let Some(listing) = history {
-            self.set_history(listing, history_warning);
-        } else if let Some(warning) = history_warning {
-            self.history_error = Some(warning);
+        // Only extend a window that exists; otherwise the first open reads it from disk.
+        if let Some(record) = saved
+            && !self.demo
+            && self.window.loaded
+            && !self.records.iter().any(|r| r.run_id == record.run_id)
+        {
+            self.records.push(record);
+            self.records.sort_by(|lhs, rhs| rhs.cmp_chronological(lhs));
         }
     }
 
@@ -431,27 +497,27 @@ impl BenchmarkWorkspace {
         // Global workspace tab / reload / warnings keys
         match key.code {
             KeyCode::Char('b') => {
-                self.tab = BenchmarkTab::Run;
-                return WorkspaceAction::None;
+                return self.open_tab(BenchmarkTab::Run, task_busy);
             }
             KeyCode::Char('h') => {
-                self.tab = BenchmarkTab::History;
-                return WorkspaceAction::None;
+                return self.open_tab(BenchmarkTab::History, task_busy);
             }
             KeyCode::Char('c') => {
-                self.tab = BenchmarkTab::Compare;
-                return WorkspaceAction::None;
+                return self.open_tab(BenchmarkTab::Compare, task_busy);
             }
             KeyCode::Char('t') => {
-                self.tab = BenchmarkTab::Trend;
-                return WorkspaceAction::None;
+                return self.open_tab(BenchmarkTab::Trend, task_busy);
             }
             KeyCode::Char('w') if !self.warnings.is_empty() => {
                 self.warnings_modal = Some(0);
                 return WorkspaceAction::None;
             }
             KeyCode::Char('u') if !self.demo && !task_busy => {
-                return WorkspaceAction::ReloadHistory;
+                self.window.requested = true;
+                return WorkspaceAction::LoadHistory(None);
+            }
+            KeyCode::Char('m') if self.tab != BenchmarkTab::Run => {
+                return self.load_more(task_busy);
             }
             KeyCode::Char('r') => {
                 return self.trigger_rerun(task_busy, can_rerun_last);
@@ -464,6 +530,16 @@ impl BenchmarkWorkspace {
             BenchmarkTab::History => self.handle_history_key(key.code, task_busy, puzzle_runnable),
             BenchmarkTab::Compare => self.handle_compare_key(key.code, task_busy, puzzle_runnable),
             BenchmarkTab::Trend => self.handle_trend_key(key.code, task_busy, puzzle_runnable),
+        }
+    }
+
+    fn load_more(&self, task_busy: bool) -> WorkspaceAction {
+        match &self.window.next {
+            Some(cursor) if !self.demo && !task_busy => {
+                WorkspaceAction::LoadHistory(Some(cursor.clone()))
+            }
+            Some(_) if !self.demo => WorkspaceAction::Notice("Wait for the running task".into()),
+            _ => WorkspaceAction::Notice("All benchmark history is loaded".into()),
         }
     }
 
