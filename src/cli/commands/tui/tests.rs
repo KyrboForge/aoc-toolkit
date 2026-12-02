@@ -113,7 +113,12 @@ fn renders_project_progress_and_keeps_details_through_resize() {
     assert!(screen(&mut picker, 60, 20).contains("› Part 2   Not run · No star"));
     assert!(screen(&mut picker, 100, 28).contains("› Part 2   Not run · No star"));
     press(&mut picker, KeyCode::Esc);
-    assert!(screen(&mut picker, 48, 15).contains("Quit"));
+    let narrow = screen(&mut picker, 48, 15);
+    assert!(narrow.contains("Quit"));
+    assert!(narrow.contains("t Test"));
+    let short = screen(&mut picker, 28, 10);
+    assert!(short.contains("Quit"));
+    assert!(short.contains("Help"));
     assert!(screen(&mut picker, 20, 8).contains("Resize terminal"));
 }
 

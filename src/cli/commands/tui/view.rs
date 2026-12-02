@@ -31,12 +31,13 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         return;
     }
 
-    let keys = shortcuts(picker, task);
-    let footer_rows = keys
-        .split('\n')
-        .map(|line| line.chars().count().div_ceil(usize::from(area.width)))
-        .sum::<usize>();
-    let footer_height = u16::try_from(footer_rows).unwrap_or(3).clamp(1, 4);
+    let keys = wrapped(shortcuts(picker, task));
+    let footer_rows = keys.line_count(area.width);
+    // Keep at least three rows for the body, plus the header and notice.
+    let max_footer = area.height.saturating_sub(7).max(1);
+    let footer_height = u16::try_from(footer_rows)
+        .unwrap_or(u16::MAX)
+        .clamp(1, max_footer);
     let [header, body, notice, footer] = Layout::vertical([
         Constraint::Length(2),
         Constraint::Min(3),
@@ -113,7 +114,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         }
     });
     frame.render_widget(wrapped(status), notice);
-    frame.render_widget(wrapped(keys), footer);
+    frame.render_widget(keys, footer);
 }
 
 fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
@@ -140,7 +141,8 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
         }
     };
 
-    let mut actions = Vec::new();
+    // Keep help and quit visible even when a short terminal clips the footer.
+    let mut actions = vec!["? Help", "q Quit"];
     if let Some(task) = task {
         if task.request.can_cancel() && !task.is_cancelled() {
             actions.push("x Cancel");
@@ -149,7 +151,9 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
         if picker.runnable() {
             actions.push("t Test");
             if picker.puzzle().is_some_and(|puzzle| {
-                picker.tests.contains_key(&(puzzle, picker.selected_test_part()))
+                picker
+                    .tests
+                    .contains_key(&(puzzle, picker.selected_test_part()))
             }) {
                 actions.push("T Test result");
             }
@@ -178,7 +182,10 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
     }
     if task.is_none()
         && (picker.last_run.is_some()
-            || matches!(picker.result_view, Some(super::picker::ResultView::Test(..))))
+            || matches!(
+                picker.result_view,
+                Some(super::picker::ResultView::Test(..))
+            ))
     {
         actions.push("R Rerun");
     }
@@ -207,11 +214,10 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
     {
         actions.push("d Result");
     }
-    actions.extend(["? Help", "q Quit"]);
     if navigation.is_empty() {
         actions.join("  ·  ")
     } else {
-        format!("{navigation}\n{}", actions.join("  ·  "))
+        format!("{}\n{navigation}", actions.join("  ·  "))
     }
 }
 

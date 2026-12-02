@@ -120,7 +120,11 @@ impl Request {
                     all: false,
                 };
                 match testing::execute(project, &options, cancelled) {
-                    Ok(report) => Ok(Update::Tested { puzzle, part, report }),
+                    Ok(report) => Ok(Update::Tested {
+                        puzzle,
+                        part,
+                        report,
+                    }),
                     Err(testing::TestError::Cancelled) => Ok(Update::Cancelled),
                     Err(error) => Err(message(error)),
                 }

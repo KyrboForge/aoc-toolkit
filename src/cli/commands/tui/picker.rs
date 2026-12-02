@@ -334,7 +334,11 @@ impl Picker {
     pub(super) fn selected_test_part(&self) -> Option<u8> {
         match self.panel {
             Panel::Days => None,
-            Panel::Parts => Some(if self.part.selected() == Some(1) { 2 } else { 1 }),
+            Panel::Parts => Some(if self.part.selected() == Some(1) {
+                2
+            } else {
+                1
+            }),
         }
     }
 
@@ -514,7 +518,11 @@ impl Picker {
                 }
                 warning.unwrap_or_else(|| format!("{outcome} {} / Day {:02}", puzzle.0, puzzle.1))
             }
-            Ok(Update::Tested { puzzle, part, report }) => {
+            Ok(Update::Tested {
+                puzzle,
+                part,
+                report,
+            }) => {
                 let notice = report.summary();
                 self.tests.insert((puzzle, part), report);
                 self.show_result(ResultView::Test(puzzle, part));
