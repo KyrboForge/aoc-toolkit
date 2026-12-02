@@ -17,7 +17,7 @@ use crate::application::benchmark::{
     BenchmarkDayOutcome, BenchmarkPartOutcome, BenchmarkPhase, BenchmarkSummary,
 };
 use crate::application::benchmark_history::{
-    NotRecordedReason, RecordedBenchmark, RecordingOutcome, SkipReason,
+    NotRecordedReason, RecordMode, RecordedBenchmark, RecordingOutcome, SkipReason,
 };
 use crate::benchmark::history::{
     BenchmarkRecord, HistoryCursor, HistoryPage, HistoryWarning, PartBaselineResult, RunId,
@@ -36,6 +36,7 @@ pub(crate) struct BenchmarkTaskRequest {
     pub part: Option<u8>,
     pub iterations: u32,
     pub warmup: u32,
+    pub record: RecordMode,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -618,6 +619,14 @@ impl BenchmarkWorkspace {
             KeyCode::Right | KeyCode::Char(' ') if self.run_focus == RunFocus::Part => {
                 self.config.part = self.config.part.next();
             }
+            KeyCode::Left | KeyCode::Right | KeyCode::Char(' ')
+                if self.run_focus == RunFocus::Record =>
+            {
+                // Demo runs are never persisted, so the setting stays fixed there.
+                if !self.demo {
+                    self.config.toggle_record();
+                }
+            }
             KeyCode::Up => self.move_run_focus_up(),
             KeyCode::Down => self.move_run_focus_down(),
             KeyCode::PageUp => self.result_scroll = self.result_scroll.saturating_sub(6),
@@ -655,11 +664,12 @@ impl BenchmarkWorkspace {
             RunFocus::Part => {}
             RunFocus::Iterations => self.run_focus = RunFocus::Part,
             RunFocus::Warmup => self.run_focus = RunFocus::Iterations,
+            RunFocus::Record => self.run_focus = RunFocus::Warmup,
             RunFocus::Result => {
                 if self.result_scroll > 0 {
                     self.result_scroll = self.result_scroll.saturating_sub(1);
                 } else {
-                    self.run_focus = RunFocus::Warmup;
+                    self.run_focus = RunFocus::Record;
                 }
             }
         }
@@ -669,7 +679,8 @@ impl BenchmarkWorkspace {
         match self.run_focus {
             RunFocus::Part => self.run_focus = RunFocus::Iterations,
             RunFocus::Iterations => self.run_focus = RunFocus::Warmup,
-            RunFocus::Warmup => {
+            RunFocus::Warmup => self.run_focus = RunFocus::Record,
+            RunFocus::Record => {
                 if self.last_result.is_some() {
                     self.run_focus = RunFocus::Result;
                 }
@@ -856,6 +867,7 @@ impl BenchmarkWorkspace {
                     part,
                     iterations,
                     warmup,
+                    record: self.config.record,
                 };
                 self.start_validated(req)
             }
@@ -891,7 +903,7 @@ impl BenchmarkWorkspace {
         self.puzzle = Some(last.puzzle);
         self.tab = BenchmarkTab::Run;
         self.config
-            .apply_values(last.part, last.iterations, last.warmup);
+            .apply_values(last.part, last.iterations, last.warmup, last.record);
         self.start_validated(last)
     }
 

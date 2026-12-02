@@ -1,5 +1,6 @@
 use std::num::IntErrorKind;
 
+use crate::application::benchmark_history::RecordMode;
 use crate::benchmark::{DEFAULT_ITERATIONS, DEFAULT_WARMUP, MAX_ITERATIONS, MAX_WARMUP};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -64,6 +65,7 @@ pub(crate) enum RunFocus {
     Part,
     Iterations,
     Warmup,
+    Record,
     Result,
 }
 
@@ -72,7 +74,7 @@ impl RunFocus {
         match self {
             Self::Iterations => Some(ConfigField::Iterations),
             Self::Warmup => Some(ConfigField::Warmup),
-            Self::Part | Self::Result => None,
+            Self::Part | Self::Record | Self::Result => None,
         }
     }
 }
@@ -82,6 +84,7 @@ pub(crate) struct BenchmarkConfigForm {
     pub part: PartChoice,
     pub iterations_text: String,
     pub warmup_text: String,
+    pub record: RecordMode,
     pub editing: Option<ConfigField>,
     pub iterations_error: Option<String>,
     pub warmup_error: Option<String>,
@@ -93,6 +96,7 @@ impl Default for BenchmarkConfigForm {
             part: PartChoice::Both,
             iterations_text: DEFAULT_ITERATIONS.to_string(),
             warmup_text: DEFAULT_WARMUP.to_string(),
+            record: RecordMode::Record,
             editing: None,
             iterations_error: None,
             warmup_error: None,
@@ -141,8 +145,22 @@ impl BenchmarkConfigForm {
         self.revalidate_field(field);
     }
 
-    pub(crate) fn apply_values(&mut self, part: Option<u8>, iterations: u32, warmup: u32) {
+    pub(crate) fn toggle_record(&mut self) {
+        self.record = match self.record {
+            RecordMode::Record => RecordMode::Skip,
+            RecordMode::Skip => RecordMode::Record,
+        };
+    }
+
+    pub(crate) fn apply_values(
+        &mut self,
+        part: Option<u8>,
+        iterations: u32,
+        warmup: u32,
+        record: RecordMode,
+    ) {
         self.part = PartChoice::from_part_hint(part);
+        self.record = record;
         self.iterations_text = iterations.to_string();
         self.warmup_text = warmup.to_string();
         self.editing = None;

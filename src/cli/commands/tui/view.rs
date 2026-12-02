@@ -123,6 +123,7 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
             "Enter  Open details    b  Benchmark workspace\n",
             "Benchmark: s/Enter Start  h History  c Compare  t Trend\n",
             "Benchmark: d Details  r Rerun  e Edit  Tab Switch part/phase\n",
+            "Benchmark: Record row is fixed off in demo (nothing is saved)\n",
             "History: Space Pin baseline  Compare: y Confirm cross-env\n",
             "Esc / Backspace  Back    q / Ctrl+C  Quit"
         )
@@ -142,7 +143,7 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
             "Benchmark workspace:\n",
             "  s / Enter  Start benchmark    r  Rerun previous config\n",
             "  h  History    c  Compare    t  Trend    d  Details\n",
-            "  Tab / p  Switch part/phase    e  Edit iterations/warmup\n",
+            "  Tab / p  Part/phase    e  Edit    Space  Toggle Record row\n",
             "  Space  Pin    y  Confirm cross-env    w  Warnings    m  Load more\n",
             "  Esc / c / x  Cancel running benchmark\n",
             "x  Cancel runner    Esc / Backspace  Back    q / Ctrl+C  Quit"

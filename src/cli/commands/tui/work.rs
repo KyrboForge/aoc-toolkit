@@ -12,7 +12,7 @@ use crate::adapters::browser::SystemBrowser;
 use crate::application::{
     benchmark::{BenchmarkError, BenchmarkPhase, BenchmarkRequest},
     benchmark_history::{
-        BenchmarkHistoryError, RecordMode, RecordedBenchmark, RecordingOutcome, list_history,
+        BenchmarkHistoryError, RecordedBenchmark, RecordingOutcome, list_history,
         load_history_record, record_benchmark,
     },
     fetch::{self, FetchOptions},
@@ -264,13 +264,7 @@ impl Request {
         let mut on_phase = |phase: BenchmarkPhase| {
             let _ = updates.send(Update::BenchmarkPhase(phase));
         };
-        match record_benchmark(
-            project,
-            &request,
-            cancelled,
-            &mut on_phase,
-            RecordMode::Record,
-        ) {
+        match record_benchmark(project, &request, cancelled, &mut on_phase, req.record) {
             Ok(recorded) => {
                 // Load only the new record; the view keeps the rest of its window.
                 let saved = match &recorded.recording {

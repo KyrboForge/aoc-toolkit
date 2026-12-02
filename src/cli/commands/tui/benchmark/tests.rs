@@ -252,6 +252,7 @@ fn config_validation_handles_defaults_bounds_and_non_numeric() {
             part: None,
             iterations: 100,
             warmup: 10,
+            record: RecordMode::Record,
         })
     ));
 
@@ -359,6 +360,7 @@ fn part_selection_request_start_overlap_prevention_and_rerun() {
             part: Some(2),
             iterations: 250,
             warmup: 25,
+            record: RecordMode::Record,
         }
     );
 
@@ -421,6 +423,7 @@ fn part_selection_request_start_overlap_prevention_and_rerun() {
             part: Some(2),
             iterations: 250,
             warmup: 25,
+            record: RecordMode::Record,
         })
     ));
 }
@@ -557,7 +560,7 @@ fn result_renders_medians_details_partial_failures_and_recording_variants() {
     for (variant, expected_fragment) in [
         (
             RecordingStatusView::Skipped(SkipReason::NoHistory),
-            "Recording: Skipped (no history)",
+            "Recording: Not recorded (disabled for this run)",
         ),
         (
             RecordingStatusView::NotRecorded(NotRecordedReason::InvalidExecution),
@@ -1249,4 +1252,142 @@ fn history_loads_lazily_pages_on_demand_and_recording_does_not_reload() {
         )),
     );
     assert_eq!(picker.benchmark.records.len(), 3);
+}
+
+fn open_record_row(picker: &mut Picker) {
+    press(picker, KeyCode::Char('b'));
+    for _ in 0..3 {
+        press(picker, KeyCode::Down);
+    }
+    assert_eq!(picker.benchmark.run_focus, super::config::RunFocus::Record);
+}
+
+#[test]
+fn record_row_defaults_to_yes_and_is_reachable_with_wrapping_navigation() {
+    let mut picker = loaded_picker_with_history(HistoryPage::default());
+    assert_eq!(picker.benchmark.config.record, RecordMode::Record);
+    press(&mut picker, KeyCode::Char('b'));
+    assert!(screen(&mut picker, 80, 24).contains("Record:     [Yes] (Space/←/→ toggle)"));
+
+    open_record_row(&mut picker);
+    // Down at the last row without a result stays put; Up walks back to Part.
+    press(&mut picker, KeyCode::Down);
+    assert_eq!(picker.benchmark.run_focus, super::config::RunFocus::Record);
+    for _ in 0..3 {
+        press(&mut picker, KeyCode::Up);
+    }
+    assert_eq!(picker.benchmark.run_focus, super::config::RunFocus::Part);
+
+    // With a result, Down continues from Record into the result pane and Up returns.
+    picker.benchmark.last_result = Some(BenchmarkResultView::from_execution_for_test(
+        (2025, 12),
+        &BenchmarkExecution {
+            options: BenchmarkOptions::new(100, 10).unwrap(),
+            status: exit_status(0),
+            diagnostics: String::new(),
+            days: Vec::new(),
+        },
+        RecordingStatusView::DemoNotPersisted,
+        None,
+    ));
+    open_record_row(&mut picker);
+    press(&mut picker, KeyCode::Down);
+    assert_eq!(picker.benchmark.run_focus, super::config::RunFocus::Result);
+    press(&mut picker, KeyCode::Up);
+    assert_eq!(picker.benchmark.run_focus, super::config::RunFocus::Record);
+}
+
+#[test]
+fn record_toggle_feeds_request_and_rerun_and_leaves_text_editing_alone() {
+    let mut picker = loaded_picker_with_history(HistoryPage::default());
+    open_record_row(&mut picker);
+    press(&mut picker, KeyCode::Char(' '));
+    assert_eq!(picker.benchmark.config.record, RecordMode::Skip);
+    assert!(screen(&mut picker, 80, 24).contains("Record:     [No]"));
+    press(&mut picker, KeyCode::Right);
+    assert_eq!(picker.benchmark.config.record, RecordMode::Record);
+    press(&mut picker, KeyCode::Left);
+    assert_eq!(picker.benchmark.config.record, RecordMode::Skip);
+    // Tab still cycles the part, not the record setting.
+    press(&mut picker, KeyCode::Tab);
+    assert_eq!(picker.benchmark.config.record, RecordMode::Skip);
+    assert_eq!(picker.benchmark.config.part.as_option_u8(), Some(1));
+
+    let req = press(&mut picker, KeyCode::Enter).unwrap();
+    let Request::Benchmark(task_req) = &req else {
+        panic!("expected Request::Benchmark");
+    };
+    assert_eq!(task_req.record, RecordMode::Skip);
+    picker.started(&req);
+    picker.apply(Ok(Update::BenchmarkCancelled));
+
+    // Rerun keeps the previous run's setting even if the form changed since.
+    press(&mut picker, KeyCode::Char(' '));
+    assert_eq!(picker.benchmark.config.record, RecordMode::Record);
+    let Some(Request::Benchmark(rerun)) = press(&mut picker, KeyCode::Char('r')) else {
+        panic!("expected rerun");
+    };
+    assert_eq!(rerun.record, RecordMode::Skip);
+    assert_eq!(picker.benchmark.config.record, RecordMode::Skip);
+
+    // Text editing is unaffected: Space on Iterations does nothing to the setting.
+    press(&mut picker, KeyCode::Up);
+    press(&mut picker, KeyCode::Char(' '));
+    assert_eq!(picker.benchmark.config.record, RecordMode::Skip);
+}
+
+#[test]
+fn skipped_run_result_shows_disabled_status_and_loads_no_history() {
+    let mut picker = loaded_picker_with_history(HistoryPage::default());
+    open_record_row(&mut picker);
+    picker.benchmark.last_result = Some(BenchmarkResultView::from_execution_for_test(
+        (2025, 12),
+        &BenchmarkExecution {
+            options: BenchmarkOptions::new(100, 10).unwrap(),
+            status: exit_status(0),
+            diagnostics: String::new(),
+            days: Vec::new(),
+        },
+        RecordingStatusView::Skipped(SkipReason::NoHistory),
+        None,
+    ));
+    let out = screen(&mut picker, 80, 24);
+    assert!(out.contains("Recording: Not recorded (disabled for this run)"));
+    // A skipped run carries no saved record, so the history window is untouched.
+    picker
+        .benchmark
+        .apply_completed(picker.benchmark.last_result.clone().unwrap(), None);
+    assert_eq!(picker.benchmark.records, Vec::new());
+}
+
+#[test]
+fn demo_record_row_is_fixed_and_not_toggleable() {
+    let mut picker = Picker::new(true);
+    press(&mut picker, KeyCode::Char('b'));
+    for _ in 0..3 {
+        press(&mut picker, KeyCode::Down);
+    }
+    press(&mut picker, KeyCode::Char(' '));
+    press(&mut picker, KeyCode::Right);
+    assert_eq!(picker.benchmark.config.record, RecordMode::Record);
+    assert!(screen(&mut picker, 80, 24).contains("Record:     [No] (demo: not recorded)"));
+    press(&mut picker, KeyCode::Enter);
+    assert_eq!(
+        picker.benchmark.last_result.as_ref().unwrap().recording,
+        RecordingStatusView::DemoNotPersisted
+    );
+    assert!(screen(&mut picker, 80, 24).contains("Recording: Not recorded (demo mode)"));
+}
+
+#[test]
+fn record_row_fits_at_80x24_and_40x12() {
+    let mut picker = loaded_picker_with_history(HistoryPage::default());
+    press(&mut picker, KeyCode::Char('b'));
+    let wide = screen(&mut picker, 80, 24);
+    let narrow = screen(&mut picker, 40, 12);
+    assert!(wide.contains("Record:     [Yes]"));
+    assert!(narrow.contains("Record:     [Yes]"));
+    for line in narrow.lines() {
+        assert_eq!(line.chars().count(), 40);
+    }
 }

@@ -7,7 +7,7 @@ use ratatui::{
 };
 
 use crate::application::benchmark::BenchmarkSummary;
-use crate::application::benchmark_history::{NotRecordedReason, SkipReason};
+use crate::application::benchmark_history::{NotRecordedReason, RecordMode, SkipReason};
 use crate::benchmark::history::{Comparability, PartBaselineOutcome, PhaseComparison};
 
 const DESCRIPTIVE_NOTE: &str = "Differences are descriptive and not attributable to a code change.";
@@ -268,8 +268,13 @@ fn compact_config_line(workspace: &BenchmarkWorkspace, width: usize) -> Line<'st
     let warm = workspace.config.warmup_text.trim();
     let warm = if warm.is_empty() { "10" } else { warm };
     let text = format!(
-        "Config: {} · {iters} iters · {warm} warmup  (↓ edit)",
-        workspace.config.part.label()
+        "Config: {} · {iters} iters · {warm} warmup{}  (↓ edit)",
+        workspace.config.part.label(),
+        if workspace.config.record == RecordMode::Skip && !workspace.demo {
+            " · no record"
+        } else {
+            ""
+        }
     );
     Line::from(format::truncate_ellipsis(&text, width))
 }
@@ -339,6 +344,31 @@ fn full_config_lines(workspace: &BenchmarkWorkspace, width: usize) -> Vec<Line<'
         warm_line = warm_line.style(selected_style);
     }
 
+    let record_prefix = if focus == RunFocus::Record {
+        "› "
+    } else {
+        "  "
+    };
+    let record_text = if workspace.demo {
+        format!("{record_prefix}Record:     [No] (demo: not recorded)")
+    } else {
+        let value = if workspace.config.record == RecordMode::Record {
+            "Yes"
+        } else {
+            "No"
+        };
+        let hint = if width < 52 {
+            "(Space/←/→)"
+        } else {
+            "(Space/←/→ toggle)"
+        };
+        format!("{record_prefix}Record:     [{value}] {hint}")
+    };
+    let mut record_line = Line::from(format::truncate_ellipsis(&record_text, width));
+    if focus == RunFocus::Record {
+        record_line = record_line.style(selected_style);
+    }
+
     let mut lines = vec![part_line, iter_line];
     if let Some(err) = &workspace.config.iterations_error {
         lines.push(Line::from(format::truncate_ellipsis(
@@ -353,6 +383,7 @@ fn full_config_lines(workspace: &BenchmarkWorkspace, width: usize) -> Vec<Line<'
             width,
         )));
     }
+    lines.push(record_line);
     lines
 }
 
@@ -589,7 +620,7 @@ fn recording_line(recording: &RecordingStatusView) -> String {
     match recording {
         RecordingStatusView::Saved { run_id } => format!("Recording: Saved {run_id}"),
         RecordingStatusView::Skipped(SkipReason::NoHistory) => {
-            "Recording: Skipped (no history)".to_owned()
+            "Recording: Not recorded (disabled for this run)".to_owned()
         }
         RecordingStatusView::NotRecorded(NotRecordedReason::InvalidExecution) => {
             "Recording: Not recorded (invalid execution)".to_owned()
@@ -646,6 +677,13 @@ pub(crate) fn shortcuts(
                     "Enter Start"
                 } else {
                     "s/Enter Start"
+                });
+            }
+            if workspace.run_focus == RunFocus::Record && !workspace.demo {
+                parts.push(if narrow {
+                    "Space Rec"
+                } else {
+                    "Space Toggle record"
                 });
             }
             if workspace.last_result.is_some() {

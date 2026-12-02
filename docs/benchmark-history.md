@@ -87,12 +87,14 @@ In `aoc` / `aoc tui`, press `b` from the Dashboard, Day list, Part list (pre-sel
 
 The workspace has four tabs:
 
-1. **Run (`b`)**: configure part (`Both parts`, `Part 1`, `Part 2`), `Iterations` (`1..=100000`, default `100`), and `Warmup` (`0..=10000`, default `10`), launch benchmarks, inspect per-phase medians and detailed statistics (`min`/`mean`/`max`), recording status, and an inline comparison against the previous comparable run.
+1. **Run (`b`)**: configure part (`Both parts`, `Part 1`, `Part 2`), `Iterations` (`1..=100000`, default `100`), `Warmup` (`0..=10000`, default `10`), and `Record` (`Yes` by default), launch benchmarks, inspect per-phase medians and detailed statistics (`min`/`mean`/`max`), recording status, and an inline comparison against the previous comparable run.
 2. **History (`h`)**: browse saved runs for the selected puzzle (newest-first), filter by part, inspect selected-run details, pin a baseline (`[BASE]`), or open a comparison.
 3. **Compare (`c`)**: inspect side-by-side phase deltas, comparability status, caveats, and details; cycle candidate baselines or confirm cross-environment raw comparisons.
 4. **Trend (`t`)**: view an ASCII/Braille chart (or compact sparkline on smaller viewports) of comparable median timings oldest-to-newest for a selected `(part, phase)` series, anchored to the newest valid measurement (requires at least 2 comparable points).
 
 History is not read at TUI startup. The first page (the newest records) loads when the History, Compare or Trend tab is first opened; `m` appends older pages. A finished recording is added to the loaded window in memory without re-reading the directory. Compare and Trend cover only the loaded window and say so (`N most recent loaded · m load more`). Demo mode keeps its in-memory history and ignores `u`/`m`.
+
+The `Record` row is the third field after `Warmup` (reach it with `↓`/`↑`). `Space`, `←` or `→` toggle it between `Yes` (save the run to history, the default) and `No`. With `No` the run is measured but nothing is written, no baseline comparison is computed and history is not reloaded; the result shows `Recording: Not recorded (disabled for this run)`. The setting is per benchmark run, and `r` reruns with the previous run's setting. In `--demo` the row reads `[No] (demo: not recorded)` and cannot be toggled.
 
 ### Workspace keyboard shortcuts
 
@@ -164,7 +166,7 @@ What is **not** persisted:
 - Cancelled benchmarks (`Ctrl+C` in CLI or `Esc`/`c`/`x` in TUI).
 - Incomplete, missing, oversized, or malformed runner reports, exit-status inconsistencies, or process errors.
 - Older runners that do not support `aoc bench` (`RunnerLacksBenchmarkSupport`).
-- Runs invoked with `aoc bench --no-history`.
+- Runs invoked with `aoc bench --no-history` or with the TUI `Record` row set to `No`.
 - Executions whose summary fails record invariant validation (`NotRecordedReason::InvalidExecution`).
 - Synthetic runs in `aoc tui --demo`.
 
