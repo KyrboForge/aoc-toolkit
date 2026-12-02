@@ -115,7 +115,12 @@ fn renders_project_progress_and_keeps_details_through_resize() {
     assert!(screen(&mut picker, 60, 20).contains("› Part 2   Not run · No star"));
     assert!(screen(&mut picker, 100, 28).contains("› Part 2   Not run · No star"));
     press(&mut picker, KeyCode::Esc);
-    assert!(screen(&mut picker, 48, 15).contains("Quit"));
+    let narrow = screen(&mut picker, 48, 15);
+    assert!(narrow.contains("Quit"));
+    assert!(narrow.contains("t Test"));
+    let short = screen(&mut picker, 28, 10);
+    assert!(short.contains("Quit"));
+    assert!(short.contains("Help"));
     assert!(screen(&mut picker, 20, 8).contains("Resize terminal"));
 }
 
@@ -130,7 +135,7 @@ fn demo_navigation_never_enqueues_project_work() {
     }
     press(&mut picker, KeyCode::Right);
     assert_eq!(picker.puzzle(), Some((2026, 1)));
-    for key in ['r', 'R', 'n', 'u', 'o', 's', 'f', 'F'] {
+    for key in ['r', 'R', 'n', 'u', 'o', 's', 'f', 'F', 't', 'T'] {
         assert!(press(&mut picker, KeyCode::Char(key)).is_none());
     }
     assert!(screen(&mut picker, 60, 20).contains("/  Demo"));
@@ -184,7 +189,7 @@ fn locked_days_and_modified_shortcuts_do_not_start_work() {
             .is_none()
     );
     picker.days.last_mut().unwrap().availability = DayAvailability::Locked;
-    for key in ['r', 'n', 'o', 'f', 'F'] {
+    for key in ['r', 'n', 'o', 'f', 'F', 't', 'T'] {
         assert!(press(&mut picker, KeyCode::Char(key)).is_none());
     }
     assert!(screen(&mut picker, 100, 28).contains("Puzzle has not unlocked"));
@@ -369,4 +374,44 @@ fn legacy_runner_shows_timings_and_upgrade_guidance_without_copy() {
     assert!(output.contains("Update aoc-toolkit in the solver's Cargo.toml"));
     assert!(!output.contains("Copy"));
     assert_eq!(picker.copy_target(KeyCode::Char('c')), None);
+}
+
+#[test]
+fn test_action_matches_day_and_part_and_can_repeat_report() {
+    use crate::application::testing::{DayTestReport, TestCounts, TestReport};
+
+    let mut picker = loaded_picker();
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('t')),
+        Some(Request::Test((2025, 12), None))
+    ));
+    press(&mut picker, KeyCode::Enter);
+    press(&mut picker, KeyCode::Down);
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('t')),
+        Some(Request::Test((2025, 12), Some(2)))
+    ));
+    picker.apply(Ok(Update::Tested {
+        puzzle: (2025, 12),
+        part: Some(2),
+        report: TestReport {
+            days: vec![DayTestReport {
+                year: 2025,
+                day: 12,
+                counts: TestCounts {
+                    passed: 1,
+                    failed: 0,
+                    ignored: 0,
+                },
+                process_success: true,
+                diagnostics: String::new(),
+            }],
+        },
+    }));
+    assert!(screen(&mut picker, 100, 28).contains("1 passed"));
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('R')),
+        Some(Request::Test((2025, 12), Some(2)))
+    ));
+    assert!(Request::Test((2025, 12), Some(2)).can_cancel());
 }

@@ -8,6 +8,7 @@ use crate::application::{
         DayAvailability, ProgressDay, SolverRegistration, current_edition_year, edition_progress,
     },
     run::RunExecution,
+    testing::TestReport,
 };
 
 use super::{
@@ -34,6 +35,7 @@ enum Screen {
 #[derive(Clone, Copy)]
 pub(super) enum ResultView {
     Run(Puzzle),
+    Test(Puzzle, Option<u8>),
     Registry,
 }
 
@@ -56,6 +58,7 @@ pub(super) struct Picker {
     pub data: Option<ProjectData>,
     pub recent: BTreeMap<Puzzle, RunExecution>,
     pub benchmark: BenchmarkWorkspace,
+    pub tests: BTreeMap<(Puzzle, Option<u8>), TestReport>,
 }
 
 impl Picker {
@@ -92,6 +95,7 @@ impl Picker {
             data: None,
             recent: BTreeMap::new(),
             benchmark,
+            tests: BTreeMap::new(),
         };
         if demo {
             picker.refresh_days(None);
@@ -372,7 +376,13 @@ impl Picker {
             KeyCode::Down => self.result_scroll = self.result_scroll.saturating_add(1),
             KeyCode::PageUp => self.result_scroll = self.result_scroll.saturating_sub(8),
             KeyCode::PageDown => self.result_scroll = self.result_scroll.saturating_add(8),
-            KeyCode::Char('R') if !busy => return self.rerun(),
+            KeyCode::Char('R') if !busy => {
+                if let Some(ResultView::Test(puzzle, part)) = self.result_view {
+                    self.result_view = None;
+                    return Some(Request::Test(puzzle, part));
+                }
+                return self.rerun();
+            }
             _ => {}
         }
         None
@@ -455,6 +465,17 @@ impl Picker {
         self.result_scroll = 0;
     }
 
+    pub(super) fn selected_test_part(&self) -> Option<u8> {
+        match self.panel {
+            Panel::Days => None,
+            Panel::Parts => Some(if self.part.selected() == Some(1) {
+                2
+            } else {
+                1
+            }),
+        }
+    }
+
     fn action(&mut self, code: KeyCode) -> Option<Request> {
         match code {
             KeyCode::Char('u') if !self.demo => Some(Request::Load),
@@ -465,6 +486,15 @@ impl Picker {
                 })
             }
             KeyCode::Char('R') => self.rerun(),
+            KeyCode::Char('T') => {
+                if let Some(puzzle) = self.puzzle() {
+                    let part = self.selected_test_part();
+                    if self.tests.contains_key(&(puzzle, part)) {
+                        self.show_result(ResultView::Test(puzzle, part));
+                    }
+                }
+                None
+            }
             KeyCode::Char('d') => {
                 self.open_result(self.puzzle());
                 None
@@ -475,16 +505,15 @@ impl Picker {
                 self.confirm_create = true;
                 None
             }
-            KeyCode::Char('r') | KeyCode::Enter if self.runnable() => {
-                let part = match self.panel {
-                    Panel::Days => None,
-                    Panel::Parts => Some(if self.part.selected() == Some(1) {
-                        2
+            KeyCode::Char('r' | 't') | KeyCode::Enter if self.runnable() => {
+                let part = self.selected_test_part();
+                self.puzzle().map(|puzzle| {
+                    if code == KeyCode::Char('t') {
+                        Request::Test(puzzle, part)
                     } else {
-                        1
-                    }),
-                };
-                self.puzzle().map(|puzzle| Request::Run(puzzle, part))
+                        Request::Run(puzzle, part)
+                    }
+                })
             }
             _ => None,
         }
@@ -643,17 +672,36 @@ impl Picker {
                 | Update::BenchmarkCancelled
                 | Update::BenchmarkFailed(_)),
             ) => self.apply_benchmark_update(update),
-            Ok(Update::Synced(account, notice)) => {
-                if let Some(data) = &mut self.data {
-                    data.account = account;
-                }
-                notice
-            }
+            Ok(Update::Tested {
+                puzzle,
+                part,
+                report,
+            }) => self.apply_test_result(puzzle, part, report),
+            Ok(Update::Synced(account, notice)) => self.apply_synced(account, notice),
             Ok(Update::Notice(notice)) => notice.into(),
             Ok(Update::Cancelled) => "Cancelled".into(),
             Err(error) => error,
         };
         self.refresh_days(previous);
+    }
+
+    fn apply_test_result(
+        &mut self,
+        puzzle: Puzzle,
+        part: Option<u8>,
+        report: TestReport,
+    ) -> String {
+        let notice = report.summary();
+        self.tests.insert((puzzle, part), report);
+        self.show_result(ResultView::Test(puzzle, part));
+        notice
+    }
+
+    fn apply_synced(&mut self, account: Account, notice: String) -> String {
+        if let Some(data) = &mut self.data {
+            data.account = account;
+        }
+        notice
     }
 
     fn apply_benchmark_update(&mut self, update: Update) -> String {

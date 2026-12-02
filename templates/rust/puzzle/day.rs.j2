@@ -16,3 +16,27 @@ impl Day for Solver {
         todo!()
     }
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Paste the public puzzle examples here (they may differ between parts).
+    const EXAMPLE_PART1: &str = "";
+    const EXAMPLE_PART2: &str = "";
+
+    #[test]
+    #[ignore = "fill in the example and expected answer, then remove ignore"]
+    fn test_part1_example() {
+        let mut solver = Solver::default();
+        solver.parse(EXAMPLE_PART1.to_owned());
+        assert_eq!(solver.task1(), "TODO");
+    }
+
+    #[test]
+    #[ignore = "fill in the example and expected answer, then remove ignore"]
+    fn test_part2_example() {
+        let mut solver = Solver::default();
+        solver.parse(EXAMPLE_PART2.to_owned());
+        assert_eq!(solver.task2(), "TODO");
+    }
+}
