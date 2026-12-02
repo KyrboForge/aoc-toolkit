@@ -3,13 +3,13 @@ use std::path::Path;
 use std::process::{Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use process_wrap::std::CommandWrap;
 
 pub(super) const BENCHMARK_REPORT_FILE: &str = "AOC_TOOLKIT_RUNNER_BENCHMARK_REPORT_FILE";
 
-pub(super) fn scrub_runner_env(command: &mut Command) {
+pub(crate) fn scrub_runner_env(command: &mut Command) {
     for name in [
         "SESSION_ID",
         "AOC_TOOLKIT_RUNNER_REPORT_FILE",
@@ -72,12 +72,28 @@ pub(super) fn wait_with_diagnostics(
     Ok(Some((status, diagnostics)))
 }
 
-fn wait_cancellable(
+fn wait_cancellable(command: Command, cancelled: &AtomicBool) -> io::Result<Option<ExitStatus>> {
+    Ok(match wait_until(command, cancelled, None)? {
+        Wait::Exited(status) => Some(status),
+        Wait::Cancelled | Wait::TimedOut => None,
+    })
+}
+
+enum Wait {
+    Exited(ExitStatus),
+    Cancelled,
+    TimedOut,
+}
+
+/// Runs `command` in its own process group (job object on Windows) and kills
+/// and reaps the whole group on cancellation or when `deadline` passes.
+fn wait_until(
     mut command: Command,
     cancelled: &AtomicBool,
-) -> io::Result<Option<ExitStatus>> {
+    deadline: Option<Instant>,
+) -> io::Result<Wait> {
     if cancelled.load(Ordering::Relaxed) {
-        return Ok(None);
+        return Ok(Wait::Cancelled);
     }
 
     command.stdin(Stdio::null());
@@ -92,16 +108,57 @@ fn wait_cancellable(
 
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok(Some(status));
+            return Ok(Wait::Exited(status));
         }
 
-        if cancelled.load(Ordering::Relaxed) {
-            child.start_kill()?;
-            child.wait()?;
-            return Ok(None);
-        }
+        let outcome = if cancelled.load(Ordering::Relaxed) {
+            Wait::Cancelled
+        } else if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            Wait::TimedOut
+        } else {
+            thread::sleep(Duration::from_millis(25));
+            continue;
+        };
+        child.start_kill()?;
+        child.wait()?;
+        return Ok(outcome);
+    }
+}
 
-        thread::sleep(Duration::from_millis(25));
+pub(super) enum BoundedStdout {
+    Completed {
+        status: ExitStatus,
+        stdout: Vec<u8>,
+        /// More than `max_bytes` were written; `stdout` holds the first `max_bytes`.
+        truncated: bool,
+    },
+    TimedOut,
+    Cancelled,
+}
+
+/// Captures at most `max_bytes` of stdout (stderr discarded) within `timeout`.
+pub(super) fn bounded_stdout(
+    mut command: Command,
+    cancelled: &AtomicBool,
+    timeout: Duration,
+    max_bytes: u64,
+) -> io::Result<BoundedStdout> {
+    let mut stdout = tempfile::tempfile()?;
+    command.stdout(stdout.try_clone()?).stderr(Stdio::null());
+    match wait_until(command, cancelled, Some(Instant::now() + timeout))? {
+        Wait::Cancelled => Ok(BoundedStdout::Cancelled),
+        Wait::TimedOut => Ok(BoundedStdout::TimedOut),
+        Wait::Exited(status) => {
+            let truncated = stdout.metadata()?.len() > max_bytes;
+            stdout.seek(SeekFrom::Start(0))?;
+            let mut bytes = Vec::new();
+            stdout.take(max_bytes).read_to_end(&mut bytes)?;
+            Ok(BoundedStdout::Completed {
+                status,
+                stdout: bytes,
+                truncated,
+            })
+        }
     }
 }
 

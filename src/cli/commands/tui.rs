@@ -1,3 +1,4 @@
+mod benchmark;
 mod dashboard;
 mod picker;
 mod result;
@@ -76,9 +77,17 @@ fn event_loop(
     // Keep ownership of copied text while the TUI is open on X11 and Wayland.
     let mut clipboard = None;
     loop {
+        if let Some(active) = &task {
+            for update in active.drain_updates() {
+                picker.apply(Ok(update));
+            }
+        }
         if task.as_ref().is_some_and(Task::is_finished)
             && let Some(finished) = task.take()
         {
+            for update in finished.drain_updates() {
+                picker.apply(Ok(update));
+            }
             picker.apply(finished.finish());
         }
         terminal.draw(|frame| view::draw(frame, picker, task.as_ref()))?;
@@ -98,17 +107,19 @@ fn event_loop(
                 continue;
             }
             if key.kind == KeyEventKind::Press
-                && key.code == KeyCode::Char('x')
                 && let Some(active) = &task
-                && active.request.can_cancel()
+                && should_cancel_task(&active.request, key)
             {
                 active.cancel();
+                if active.request.is_benchmark() {
+                    picker.benchmark.mark_cancelling();
+                }
             }
             if let Some(request) = picker.handle_key(key, task.is_some())
                 && let Some(project) = project
             {
-                *task = Some(Task::spawn(Arc::clone(project), request)?);
-                picker.started(request);
+                *task = Some(Task::spawn(Arc::clone(project), request.clone())?);
+                picker.started(&request);
             }
         }
     }
@@ -135,6 +146,17 @@ fn copy_answer(
         None => clipboard.insert(arboard::Clipboard::new()?),
     };
     clipboard.set_text(answer)
+}
+
+fn should_cancel_task(request: &Request, key: KeyEvent) -> bool {
+    if key.kind != KeyEventKind::Press || !request.can_cancel() {
+        return false;
+    }
+    if request.is_benchmark() {
+        key.modifiers.is_empty() && matches!(key.code, KeyCode::Esc | KeyCode::Char('c' | 'x'))
+    } else {
+        key.code == KeyCode::Char('x')
+    }
 }
 
 fn should_quit(key: KeyEvent) -> bool {

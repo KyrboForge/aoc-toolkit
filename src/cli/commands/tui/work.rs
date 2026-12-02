@@ -4,11 +4,17 @@ use std::num::NonZeroU64;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
+    mpsc,
 };
 use std::thread::{self, JoinHandle};
 
 use crate::adapters::browser::SystemBrowser;
 use crate::application::{
+    benchmark::{BenchmarkError, BenchmarkPhase, BenchmarkRequest},
+    benchmark_history::{
+        BenchmarkHistoryError, RecordedBenchmark, RecordingOutcome, list_history,
+        load_history_record, record_benchmark,
+    },
     fetch::{self, FetchOptions},
     new::{self, NewOptions},
     progress::{
@@ -18,6 +24,7 @@ use crate::application::{
     run::{self, RunExecution, RunOptions},
     testing::{self, TestReport},
 };
+use crate::benchmark::history::{BenchmarkRecord, HistoryCursor, HistoryFilter, HistoryPage};
 use crate::cli::commands::progress::{update_readme_after_run, update_readme_after_sync};
 use crate::client::{
     cache,
@@ -26,7 +33,13 @@ use crate::client::{
 };
 use crate::project::Project;
 
-use super::picker::Puzzle;
+use super::{
+    benchmark::{
+        BenchmarkTaskRequest,
+        format::{format_benchmark_error_safe, format_store_error_safe},
+    },
+    picker::Puzzle,
+};
 
 #[derive(Default)]
 pub(super) enum Account {
@@ -78,22 +91,30 @@ pub(super) struct ProjectData {
     pub warning: Option<String>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum Request {
     Load,
     Run(Puzzle, Option<u8>),
+    Benchmark(BenchmarkTaskRequest),
+    /// Loads one history page: the first when `None`, otherwise the page after the cursor.
+    LoadBenchmarkHistory(Option<HistoryCursor>),
     Test(Puzzle, Option<u8>),
     Create(Puzzle),
     Open(Puzzle),
     Sync(usize),
-    Fetch { puzzle: Puzzle, force: bool },
+    Fetch {
+        puzzle: Puzzle,
+        force: bool,
+    },
 }
 
 impl Request {
-    pub(super) fn label(self) -> &'static str {
+    pub(super) fn label(&self) -> &'static str {
         match self {
             Self::Load => "Loading project registry…",
             Self::Run(..) => "Running solver…",
+            Self::Benchmark(..) => "Running benchmark…",
+            Self::LoadBenchmarkHistory(_) => "Loading benchmark history…",
             Self::Test(..) => "Running unit tests…",
             Self::Create(_) => "Creating solver files…",
             Self::Open(_) => "Opening puzzle…",
@@ -103,15 +124,37 @@ impl Request {
         }
     }
 
-    pub(super) fn can_cancel(self) -> bool {
-        matches!(self, Self::Load | Self::Run(..) | Self::Test(..))
+    pub(super) fn can_cancel(&self) -> bool {
+        matches!(
+            self,
+            Self::Load | Self::Run(..) | Self::Test(..) | Self::Benchmark(..)
+        )
     }
 
-    fn perform(self, project: &Project, cancelled: &AtomicBool) -> Result<Update, String> {
+    pub(super) fn is_benchmark(&self) -> bool {
+        matches!(self, Self::Benchmark(..))
+    }
+
+    fn perform(
+        self,
+        project: &Project,
+        cancelled: &AtomicBool,
+        updates: &mpsc::Sender<Update>,
+    ) -> Result<Update, String> {
         let store = LocalProgressStore::new(&project.root, project.config.project.language);
         match self {
             Self::Load => Self::load(project, &store, cancelled),
             Self::Run(puzzle, part) => Self::run(project, &store, puzzle, part, cancelled),
+            Self::Benchmark(req) => Self::benchmark(project, req, cancelled, updates),
+            Self::LoadBenchmarkHistory(cursor) => {
+                let append = cursor.is_some();
+                let (page, warning) = load_benchmark_history(project, cursor.as_ref());
+                Ok(Update::BenchmarkHistoryLoaded {
+                    page,
+                    warning,
+                    append,
+                })
+            }
             Self::Test(puzzle, part) => {
                 let (year, day) = puzzle;
                 let options = RunOptions {
@@ -201,6 +244,46 @@ impl Request {
         }))
     }
 
+    fn benchmark(
+        project: &Project,
+        req: BenchmarkTaskRequest,
+        cancelled: &AtomicBool,
+        updates: &mpsc::Sender<Update>,
+    ) -> Result<Update, String> {
+        let (year, day) = req.puzzle;
+        let selection = RunOptions {
+            year: Some(year),
+            day: Some(u8::try_from(day).map_err(message)?),
+            part: req.part,
+            all: false,
+        };
+        let request = match BenchmarkRequest::new(selection, req.iterations, req.warmup) {
+            Ok(request) => request,
+            Err(err) => return Ok(Update::BenchmarkFailed(format_benchmark_error_safe(&err))),
+        };
+        let mut on_phase = |phase: BenchmarkPhase| {
+            let _ = updates.send(Update::BenchmarkPhase(phase));
+        };
+        match record_benchmark(project, &request, cancelled, &mut on_phase, req.record) {
+            Ok(recorded) => {
+                // Load only the new record; the view keeps the rest of its window.
+                let saved = match &recorded.recording {
+                    RecordingOutcome::Saved { run_id, .. } => {
+                        load_history_record(project, run_id).ok().map(Box::new)
+                    }
+                    _ => None,
+                };
+                Ok(Update::Benchmarked {
+                    puzzle: req.puzzle,
+                    recorded,
+                    saved,
+                })
+            }
+            Err(BenchmarkError::Cancelled) => Ok(Update::BenchmarkCancelled),
+            Err(err) => Ok(Update::BenchmarkFailed(format_benchmark_error_safe(&err))),
+        }
+    }
+
     fn run(
         project: &Project,
         store: &LocalProgressStore,
@@ -264,6 +347,19 @@ pub(super) enum Update {
         account: Account,
         warning: Option<String>,
     },
+    BenchmarkHistoryLoaded {
+        page: HistoryPage,
+        warning: Option<String>,
+        append: bool,
+    },
+    BenchmarkPhase(BenchmarkPhase),
+    Benchmarked {
+        puzzle: Puzzle,
+        recorded: RecordedBenchmark,
+        saved: Option<Box<BenchmarkRecord>>,
+    },
+    BenchmarkCancelled,
+    BenchmarkFailed(String),
     Tested {
         puzzle: Puzzle,
         part: Option<u8>,
@@ -278,6 +374,7 @@ pub(super) enum Update {
 pub(super) struct Task {
     pub request: Request,
     cancelled: Arc<AtomicBool>,
+    updates: mpsc::Receiver<Update>,
     handle: JoinHandle<Result<Update, String>>,
 }
 
@@ -285,14 +382,25 @@ impl Task {
     pub fn spawn(project: Arc<Project>, request: Request) -> io::Result<Self> {
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancelled);
+        let (tx, rx) = mpsc::channel();
+        let job = request.clone();
         let handle = thread::Builder::new()
             .name("aoc-tui-work".into())
-            .spawn(move || request.perform(&project, &flag))?;
+            .spawn(move || job.perform(&project, &flag, &tx))?;
         Ok(Self {
             request,
             cancelled,
+            updates: rx,
             handle,
         })
+    }
+
+    pub fn drain_updates(&self) -> Vec<Update> {
+        let mut drained = Vec::new();
+        while let Ok(update) = self.updates.try_recv() {
+            drained.push(update);
+        }
+        drained
     }
 
     pub fn is_finished(&self) -> bool {
@@ -311,6 +419,19 @@ impl Task {
         self.handle
             .join()
             .map_err(|_| "Background task failed".to_owned())?
+    }
+}
+
+fn load_benchmark_history(
+    project: &Project,
+    cursor: Option<&HistoryCursor>,
+) -> (HistoryPage, Option<String>) {
+    match list_history(project, &HistoryFilter::default(), cursor) {
+        Ok(page) => (page, None),
+        Err(BenchmarkHistoryError::Store(err)) => {
+            (HistoryPage::default(), Some(format_store_error_safe(&err)))
+        }
+        Err(err) => (HistoryPage::default(), Some(message(err))),
     }
 }
 

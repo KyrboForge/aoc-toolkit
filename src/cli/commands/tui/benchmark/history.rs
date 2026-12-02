@@ -1,0 +1,390 @@
+use ratatui::{
+    Frame,
+    layout::{Constraint, Layout, Rect},
+    style::{Modifier, Style, Stylize},
+    text::Line,
+    widgets::{List, ListState, Paragraph, Wrap},
+};
+
+use crate::benchmark::history::{
+    BenchmarkRecord, HistoryWarning, PhaseRecord, RecordStatus, RunId,
+};
+use crate::cli::commands::tui::picker::Puzzle;
+
+use super::format;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum HistoryPartFilter {
+    #[default]
+    All,
+    Part1,
+    Part2,
+}
+
+impl HistoryPartFilter {
+    pub(crate) const fn next(self) -> Self {
+        match self {
+            Self::All => Self::Part1,
+            Self::Part1 => Self::Part2,
+            Self::Part2 => Self::All,
+        }
+    }
+
+    pub(crate) const fn prev(self) -> Self {
+        match self {
+            Self::All => Self::Part2,
+            Self::Part1 => Self::All,
+            Self::Part2 => Self::Part1,
+        }
+    }
+
+    pub(crate) const fn as_option_u8(self) -> Option<u8> {
+        match self {
+            Self::All => None,
+            Self::Part1 => Some(1),
+            Self::Part2 => Some(2),
+        }
+    }
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All parts",
+            Self::Part1 => "Part 1",
+            Self::Part2 => "Part 2",
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct HistoryViewState {
+    pub part_filter: HistoryPartFilter,
+    pub list_state: ListState,
+    pub selected_baseline: Option<RunId>,
+}
+
+impl HistoryViewState {
+    pub(crate) fn clamp_selection(&mut self, len: usize) {
+        if len == 0 {
+            self.list_state.select(None);
+            return;
+        }
+        let next = self
+            .list_state
+            .selected()
+            .map_or(0, |index| index.min(len - 1));
+        self.list_state.select(Some(next));
+    }
+
+    pub(crate) fn move_selection(&mut self, delta: isize, len: usize) {
+        if len == 0 {
+            self.list_state.select(None);
+            return;
+        }
+        let current = self.list_state.selected().unwrap_or(0);
+        let next = if delta < 0 {
+            current.saturating_sub(delta.unsigned_abs())
+        } else {
+            current
+                .saturating_add(delta.unsigned_abs())
+                .min(len.saturating_sub(1))
+        };
+        self.list_state.select(Some(next));
+    }
+}
+
+pub(crate) fn puzzle_has_any_records(records: &[BenchmarkRecord], puzzle: Puzzle) -> bool {
+    let Ok(year) = u16::try_from(puzzle.0) else {
+        return false;
+    };
+    let Ok(day) = u8::try_from(puzzle.1) else {
+        return false;
+    };
+    records
+        .iter()
+        .any(|record| record.parts.iter().any(|p| p.year == year && p.day == day))
+}
+
+pub(crate) fn filtered_records_for_puzzle(
+    records: &[BenchmarkRecord],
+    puzzle: Puzzle,
+    part_filter: HistoryPartFilter,
+) -> Vec<&BenchmarkRecord> {
+    let Ok(year) = u16::try_from(puzzle.0) else {
+        return Vec::new();
+    };
+    let Ok(day) = u8::try_from(puzzle.1) else {
+        return Vec::new();
+    };
+    let part = part_filter.as_option_u8();
+    let mut matching: Vec<&BenchmarkRecord> = records
+        .iter()
+        .filter(|record| {
+            record.parts.iter().any(|entry| {
+                entry.year == year && entry.day == day && part.is_none_or(|p| entry.part == p)
+            })
+        })
+        .collect();
+    matching.sort_by(|lhs, rhs| rhs.cmp_chronological(lhs));
+    matching
+}
+
+pub(crate) fn draw(
+    frame: &mut Frame<'_>,
+    workspace: &mut super::BenchmarkWorkspace,
+    puzzle: Puzzle,
+    area: Rect,
+) {
+    if area.is_empty() {
+        return;
+    }
+
+    let has_any = puzzle_has_any_records(&workspace.records, puzzle);
+    let filtered =
+        filtered_records_for_puzzle(&workspace.records, puzzle, workspace.history.part_filter);
+    workspace.history.clamp_selection(filtered.len());
+
+    let header_lines = build_header_lines(
+        workspace.history.part_filter,
+        filtered.len(),
+        &workspace.warnings,
+        workspace.history_error.as_deref(),
+        usize::from(area.width),
+    );
+    let header_height = u16::try_from(header_lines.len()).unwrap_or(2);
+    let detail_height = if !filtered.is_empty() && area.height >= 10 {
+        3
+    } else {
+        0
+    };
+
+    let [header_area, list_area, detail_area] = Layout::vertical([
+        Constraint::Length(header_height),
+        Constraint::Min(1),
+        Constraint::Length(detail_height),
+    ])
+    .areas(area);
+
+    frame.render_widget(
+        Paragraph::new(header_lines).wrap(Wrap { trim: false }),
+        header_area,
+    );
+
+    if filtered.is_empty() {
+        let lines = empty_state_lines(has_any, workspace.history.part_filter);
+        frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), list_area);
+        return;
+    }
+
+    let width = usize::from(list_area.width);
+    let items: Vec<String> = filtered
+        .iter()
+        .map(|record| {
+            format_history_row(
+                record,
+                puzzle,
+                workspace.history.part_filter,
+                workspace.history.selected_baseline.as_ref(),
+                workspace.compare.target_id.as_ref(),
+                width,
+            )
+        })
+        .collect();
+
+    let list = List::new(items)
+        .highlight_symbol("› ")
+        .highlight_style(Style::new().add_modifier(Modifier::REVERSED));
+    frame.render_stateful_widget(list, list_area, &mut workspace.history.list_state);
+
+    if detail_height > 0
+        && let Some(selected) = workspace
+            .history
+            .list_state
+            .selected()
+            .and_then(|idx| filtered.get(idx))
+    {
+        let detail = selected_run_detail(selected, puzzle, usize::from(detail_area.width));
+        frame.render_widget(
+            Paragraph::new(detail).wrap(Wrap { trim: true }),
+            detail_area,
+        );
+    }
+}
+
+fn build_header_lines(
+    part_filter: HistoryPartFilter,
+    count: usize,
+    warnings: &[HistoryWarning],
+    history_error: Option<&str>,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let filter_line = format!(
+        "Filter: {} · {count} run{} (Tab switch part)",
+        part_filter.label(),
+        if count == 1 { "" } else { "s" }
+    );
+    lines.push(Line::from(format::truncate_ellipsis(&filter_line, width)).bold());
+
+    if let Some(error) = history_error {
+        let msg = format!("! Store warning: {error}");
+        lines.push(Line::from(format::truncate_ellipsis(&msg, width)));
+    }
+    if !warnings.is_empty() {
+        let warn_line = format!(
+            "! {} corrupt/unsupported record{} skipped (w to view)",
+            warnings.len(),
+            if warnings.len() == 1 { "" } else { "s" }
+        );
+        lines.push(Line::from(format::truncate_ellipsis(&warn_line, width)));
+    }
+    lines
+}
+
+fn empty_state_lines(has_any: bool, part_filter: HistoryPartFilter) -> Vec<Line<'static>> {
+    if has_any {
+        vec![
+            Line::from(format!(
+                "No {} benchmarks recorded for this puzzle yet.",
+                part_filter.label()
+            )),
+            Line::from("Action: [Tab] Show all parts  ·  [s] Start a benchmark"),
+        ]
+    } else {
+        vec![
+            Line::from("No benchmarks recorded for this puzzle yet."),
+            Line::from(""),
+            Line::from("Action: [s / Enter] Start a benchmark"),
+        ]
+    }
+}
+
+fn format_history_row(
+    record: &BenchmarkRecord,
+    puzzle: Puzzle,
+    filter: HistoryPartFilter,
+    pinned_baseline: Option<&RunId>,
+    pinned_target: Option<&RunId>,
+    width: usize,
+) -> String {
+    let year = u16::try_from(puzzle.0).unwrap_or(0);
+    let day = u8::try_from(puzzle.1).unwrap_or(0);
+
+    let status_tag = match record.summary.status {
+        RecordStatus::Success => "[OK]",
+        RecordStatus::Partial => "[PARTIAL]",
+        RecordStatus::Failed => "[FAIL]",
+    };
+    let pin_tag = if pinned_baseline == Some(&record.run_id) {
+        " [BASE]"
+    } else if pinned_target == Some(&record.run_id) {
+        " [TGT]"
+    } else {
+        ""
+    };
+    let ts = if width < 64 {
+        format::timestamp_tight(&record.recorded_at)
+    } else {
+        format::timestamp_compact(&record.recorded_at)
+    };
+    let timings = puzzle_timing_summary(record, year, day, filter);
+    let env = if width >= 64 {
+        format!(
+            " · {} · {}/{}",
+            format::sanitize_single_line(&record.profile),
+            format::sanitize_single_line(&record.environment.os),
+            format::sanitize_single_line(&record.environment.arch)
+        )
+    } else {
+        format!(" · {}", format::sanitize_single_line(&record.profile))
+    };
+
+    let row = format!("{status_tag}{pin_tag} {ts} · {timings}{env}");
+    // Reserve 2 chars for highlight symbol `"› "`
+    format::truncate_ellipsis(&row, width.saturating_sub(2))
+}
+
+fn puzzle_timing_summary(
+    record: &BenchmarkRecord,
+    year: u16,
+    day: u8,
+    filter: HistoryPartFilter,
+) -> String {
+    let wanted_part = filter.as_option_u8();
+    let mut parts = Vec::new();
+    for entry in &record.parts {
+        if entry.year != year || entry.day != day {
+            continue;
+        }
+        if let Some(p) = wanted_part
+            && entry.part != p
+        {
+            continue;
+        }
+        let label = match (&entry.parse, &entry.execute) {
+            (_, PhaseRecord::Measured(exec)) => {
+                format!("P{}: {}", entry.part, format::duration(exec.median_ns))
+            }
+            (PhaseRecord::Measured(parse), PhaseRecord::Missing) => {
+                format!(
+                    "P{}: {} (parse)",
+                    entry.part,
+                    format::duration(parse.median_ns)
+                )
+            }
+            _ => format!("P{}: FAIL", entry.part),
+        };
+        parts.push(label);
+    }
+    if parts.is_empty() {
+        "—".to_owned()
+    } else {
+        parts.join(" ")
+    }
+}
+
+fn selected_run_detail(
+    record: &BenchmarkRecord,
+    puzzle: Puzzle,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let year = u16::try_from(puzzle.0).unwrap_or(0);
+    let day = u8::try_from(puzzle.1).unwrap_or(0);
+    let vcs = match &record.vcs {
+        crate::benchmark::history::Metadata::Available(v) => {
+            let dirty = if v.dirty { "*" } else { "" };
+            format!("{} {dirty}", &v.revision[..v.revision.len().min(8)])
+        }
+        crate::benchmark::history::Metadata::Unavailable(reason) => reason.as_str().to_owned(),
+    };
+    let line1 = format!(
+        "Run {} · {} iters / {} warmup · vcs {vcs}",
+        format::short_run_id(&record.run_id),
+        record.selection.iterations,
+        record.selection.warmup
+    );
+
+    let mut part_details = Vec::new();
+    for entry in record
+        .parts
+        .iter()
+        .filter(|p| p.year == year && p.day == day)
+    {
+        let parse = match &entry.parse {
+            PhaseRecord::Measured(s) => format!("parse {}", format::duration(s.median_ns)),
+            PhaseRecord::Failed(f) => format!("parse FAIL({})", format::format_failure_record(f)),
+            PhaseRecord::Missing => "parse -".to_owned(),
+        };
+        let exec = match &entry.execute {
+            PhaseRecord::Measured(s) => format!("exec {}", format::duration(s.median_ns)),
+            PhaseRecord::Failed(f) => format!("exec FAIL({})", format::format_failure_record(f)),
+            PhaseRecord::Missing => "exec -".to_owned(),
+        };
+        part_details.push(format!("P{} [{parse}, {exec}]", entry.part));
+    }
+    let line2 = part_details.join("  ");
+
+    vec![
+        Line::from(format::truncate_ellipsis(&line1, width)),
+        Line::from(format::truncate_ellipsis(&line2, width)),
+    ]
+}

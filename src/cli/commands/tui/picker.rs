@@ -11,7 +11,10 @@ use crate::application::{
     testing::TestReport,
 };
 
-use super::work::{Account, ProjectData, Request, Update};
+use super::{
+    benchmark::{BenchmarkResultView, BenchmarkWorkspace, WorkspaceAction},
+    work::{Account, ProjectData, Request, Update},
+};
 
 pub(super) type Puzzle = (usize, usize);
 
@@ -49,10 +52,12 @@ pub(super) struct Picker {
     pub part: ListState,
     pub panel: Panel,
     pub show_help: bool,
+    pub help_scroll: u16,
     pub confirm_create: bool,
     pub notice: String,
     pub data: Option<ProjectData>,
     pub recent: BTreeMap<Puzzle, RunExecution>,
+    pub benchmark: BenchmarkWorkspace,
     pub tests: BTreeMap<(Puzzle, Option<u8>), TestReport>,
 }
 
@@ -63,6 +68,10 @@ impl Picker {
         } else {
             current_edition_year()
         };
+        let mut benchmark = BenchmarkWorkspace::new(demo);
+        if demo {
+            benchmark.init_demo();
+        }
         let mut picker = Self {
             demo,
             screen: if demo {
@@ -80,10 +89,12 @@ impl Picker {
             part: ListState::default().with_selected(Some(0)),
             panel: Panel::Days,
             show_help: false,
+            help_scroll: 0,
             confirm_create: false,
             notice: String::new(),
             data: None,
             recent: BTreeMap::new(),
+            benchmark,
             tests: BTreeMap::new(),
         };
         if demo {
@@ -136,6 +147,40 @@ impl Picker {
                 .is_some_and(|day| day.availability == DayAvailability::Unlocked)
     }
 
+    pub fn is_puzzle_runnable(&self, puzzle: Puzzle) -> bool {
+        if self.demo {
+            return DEMO_DAYS
+                .iter()
+                .any(|&(year, days)| year == puzzle.0 && days.contains(&puzzle.1));
+        }
+        self.data
+            .as_ref()
+            .is_some_and(|data| data.registered.contains(&puzzle))
+            && self
+                .days_for(puzzle.0)
+                .iter()
+                .any(|day| day.day == puzzle.1 && day.availability == DayAvailability::Unlocked)
+    }
+
+    pub fn benchmark_target_puzzle(&self) -> Option<Puzzle> {
+        if self.is_dashboard() {
+            self.puzzle()
+                .or_else(|| self.last_run.map(|(puzzle, _)| puzzle))
+                .or_else(|| self.latest_current_puzzle())
+        } else {
+            self.puzzle()
+        }
+    }
+
+    pub fn can_open_benchmark(&self) -> bool {
+        (self.demo || self.data.is_some()) && self.benchmark_target_puzzle().is_some()
+    }
+
+    fn open_benchmark(&mut self, puzzle: Puzzle, part_hint: Option<u8>) {
+        self.result_view = None;
+        self.benchmark.open_for(puzzle, part_hint);
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent, busy: bool) -> Option<Request> {
         let arrow = matches!(
             key.code,
@@ -145,13 +190,24 @@ impl Picker {
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
             || !(key.kind == KeyEventKind::Press
-                || (key.kind == KeyEventKind::Repeat && arrow && !self.confirm_create))
+                || (key.kind == KeyEventKind::Repeat
+                    && arrow
+                    && !self.confirm_create
+                    && !self.benchmark.is_editing()))
         {
             return None;
         }
         if self.show_help {
-            if matches!(key.code, KeyCode::Esc | KeyCode::Char('?')) {
-                self.show_help = false;
+            match key.code {
+                KeyCode::Esc | KeyCode::Char('?') => {
+                    self.show_help = false;
+                    self.help_scroll = 0;
+                }
+                KeyCode::Up => self.help_scroll = self.help_scroll.saturating_sub(1),
+                KeyCode::Down => self.help_scroll = self.help_scroll.saturating_add(1),
+                KeyCode::PageUp => self.help_scroll = self.help_scroll.saturating_sub(6),
+                KeyCode::PageDown => self.help_scroll = self.help_scroll.saturating_add(6),
+                _ => {}
             }
             return None;
         }
@@ -162,6 +218,10 @@ impl Picker {
             } else {
                 None
             };
+        }
+
+        if self.benchmark.open {
+            return self.handle_benchmark_key(key, busy);
         }
 
         let code = key.code;
@@ -179,7 +239,23 @@ impl Picker {
             return self.handle_dashboard_key(code, busy);
         }
         match (self.panel, code) {
-            (_, KeyCode::Char('?')) => self.show_help = true,
+            (_, KeyCode::Char('?')) => {
+                self.show_help = true;
+                self.help_scroll = 0;
+            }
+            (_, KeyCode::Char('b')) if self.can_open_benchmark() => {
+                if let Some(puzzle) = self.puzzle() {
+                    let hint = match self.panel {
+                        Panel::Days => None,
+                        Panel::Parts => Some(if self.part.selected() == Some(1) {
+                            2
+                        } else {
+                            1
+                        }),
+                    };
+                    self.open_benchmark(puzzle, hint);
+                }
+            }
             (Panel::Days, KeyCode::Enter) if self.selected().is_some() => {
                 self.panel = Panel::Parts;
             }
@@ -199,6 +275,42 @@ impl Picker {
             _ => {}
         }
         None
+    }
+
+    fn handle_benchmark_key(&mut self, key: KeyEvent, busy: bool) -> Option<Request> {
+        let puzzle_runnable = self
+            .benchmark
+            .puzzle
+            .is_some_and(|puzzle| self.is_puzzle_runnable(puzzle));
+        let can_rerun_last = self
+            .benchmark
+            .last_config
+            .is_some_and(|cfg| self.is_puzzle_runnable(cfg.puzzle));
+        match self
+            .benchmark
+            .handle_key(key, busy, puzzle_runnable, can_rerun_last)
+        {
+            WorkspaceAction::None => None,
+            WorkspaceAction::Notice(msg) => {
+                self.notice = msg;
+                None
+            }
+            WorkspaceAction::StartReal(req) => Some(Request::Benchmark(req)),
+            WorkspaceAction::LoadHistory(cursor) => Some(Request::LoadBenchmarkHistory(cursor)),
+            WorkspaceAction::CancelRunning => {
+                self.benchmark.mark_cancelling();
+                None
+            }
+            WorkspaceAction::CloseWorkspace => {
+                self.benchmark.close();
+                None
+            }
+            WorkspaceAction::OpenHelp => {
+                self.show_help = true;
+                self.help_scroll = 0;
+                None
+            }
+        }
     }
 
     pub fn copy_target(&self, code: KeyCode) -> Option<(u8, &str)> {
@@ -251,7 +363,15 @@ impl Picker {
     fn handle_result_key(&mut self, code: KeyCode, busy: bool) -> Option<Request> {
         match code {
             KeyCode::Esc => self.result_view = None,
-            KeyCode::Char('?') => self.show_help = true,
+            KeyCode::Char('?') => {
+                self.show_help = true;
+                self.help_scroll = 0;
+            }
+            KeyCode::Char('b') if self.can_open_benchmark() => {
+                if let Some(ResultView::Run(puzzle)) = self.result_view {
+                    self.open_benchmark(puzzle, None);
+                }
+            }
             KeyCode::Up => self.result_scroll = self.result_scroll.saturating_sub(1),
             KeyCode::Down => self.result_scroll = self.result_scroll.saturating_add(1),
             KeyCode::PageUp => self.result_scroll = self.result_scroll.saturating_sub(8),
@@ -271,6 +391,11 @@ impl Picker {
     fn handle_dashboard_key(&mut self, code: KeyCode, busy: bool) -> Option<Request> {
         match code {
             KeyCode::Enter => self.screen = Screen::Puzzles,
+            KeyCode::Char('b') if self.can_open_benchmark() => {
+                if let Some(puzzle) = self.benchmark_target_puzzle() {
+                    self.open_benchmark(puzzle, None);
+                }
+            }
             KeyCode::Char('t') if !self.demo => {
                 if let Some((year, day)) = self.latest_current_puzzle() {
                     self.year = year;
@@ -280,7 +405,10 @@ impl Picker {
                 }
             }
             KeyCode::Char('d') => self.open_result(self.last_run.map(|(puzzle, _)| puzzle)),
-            KeyCode::Char('?') => self.show_help = true,
+            KeyCode::Char('?') => {
+                self.show_help = true;
+                self.help_scroll = 0;
+            }
             KeyCode::Char('s') if self.data.is_some() && !busy => {
                 return Some(Request::Sync(current_edition_year()));
             }
@@ -291,9 +419,15 @@ impl Picker {
         None
     }
 
-    pub fn started(&mut self, request: Request) {
-        if let Request::Run(puzzle, part) = request {
-            self.last_run = Some((puzzle, part));
+    pub fn started(&mut self, request: &Request) {
+        match *request {
+            Request::Run(puzzle, part) => {
+                self.last_run = Some((puzzle, part));
+            }
+            Request::Benchmark(req) => {
+                self.benchmark.mark_started(req);
+            }
+            _ => {}
         }
     }
 
@@ -451,23 +585,13 @@ impl Picker {
     }
 
     pub fn apply(&mut self, result: Result<Update, String>) {
+        if let Ok(Update::BenchmarkPhase(phase)) = result {
+            self.benchmark.apply_phase(phase);
+            return;
+        }
         let previous = self.selected().map(|day| day.day);
         self.notice = match result {
-            Ok(Update::Loaded(data)) => {
-                self.registry_diagnostics = None;
-                if matches!(self.result_view, Some(ResultView::Registry)) {
-                    self.result_view = None;
-                }
-                let notice = data.warning.clone().unwrap_or_else(|| {
-                    if data.registered.is_empty() {
-                        "No registered solvers yet. Select an unlocked day and press n.".into()
-                    } else {
-                        "Project loaded".into()
-                    }
-                });
-                self.data = Some(data);
-                notice
-            }
+            Ok(Update::Loaded(data)) => self.apply_loaded(data),
             Ok(Update::RegistryFailed(stderr)) => {
                 self.registry_diagnostics = Some(stderr);
                 if self.result_view.is_none() && !self.show_help {
@@ -511,6 +635,7 @@ impl Picker {
                 if self.puzzle() == Some(puzzle)
                     && !self.is_dashboard()
                     && !self.show_help
+                    && !self.benchmark.open
                     && self.result_view.is_none()
                 {
                     self.show_result(ResultView::Run(puzzle));
@@ -523,16 +648,18 @@ impl Picker {
                 }
                 warning.unwrap_or_else(|| format!("{outcome} {} / Day {:02}", puzzle.0, puzzle.1))
             }
+            Ok(
+                update @ (Update::BenchmarkHistoryLoaded { .. }
+                | Update::BenchmarkPhase(_)
+                | Update::Benchmarked { .. }
+                | Update::BenchmarkCancelled
+                | Update::BenchmarkFailed(_)),
+            ) => self.apply_benchmark_update(update),
             Ok(Update::Tested {
                 puzzle,
                 part,
                 report,
-            }) => {
-                let notice = report.summary();
-                self.tests.insert((puzzle, part), report);
-                self.show_result(ResultView::Test(puzzle, part));
-                notice
-            }
+            }) => self.apply_test_report(puzzle, part, report),
             Ok(Update::Synced(account, notice)) => {
                 if let Some(data) = &mut self.data {
                     data.account = account;
@@ -544,6 +671,81 @@ impl Picker {
             Err(error) => error,
         };
         self.refresh_days(previous);
+    }
+
+    fn apply_loaded(&mut self, data: ProjectData) -> String {
+        self.registry_diagnostics = None;
+        if matches!(self.result_view, Some(ResultView::Registry)) {
+            self.result_view = None;
+        }
+        let notice = data.warning.clone().unwrap_or_else(|| {
+            if data.registered.is_empty() {
+                "No registered solvers yet. Select an unlocked day and press n.".into()
+            } else {
+                "Project loaded".into()
+            }
+        });
+        self.data = Some(data);
+        notice
+    }
+
+    fn apply_test_report(
+        &mut self,
+        puzzle: Puzzle,
+        part: Option<u8>,
+        report: TestReport,
+    ) -> String {
+        let notice = report.summary();
+        self.tests.insert((puzzle, part), report);
+        self.show_result(ResultView::Test(puzzle, part));
+        notice
+    }
+
+    fn apply_benchmark_update(&mut self, update: Update) -> String {
+        match update {
+            Update::BenchmarkHistoryLoaded {
+                page,
+                warning,
+                append,
+            } => {
+                let count = page.records.len();
+                self.benchmark
+                    .apply_history_page(page, warning.clone(), append);
+                warning.unwrap_or_else(|| {
+                    format!(
+                        "Loaded {count} benchmark record{}",
+                        if count == 1 { "" } else { "s" }
+                    )
+                })
+            }
+            Update::BenchmarkPhase(_) => String::new(),
+            Update::Benchmarked {
+                puzzle,
+                recorded,
+                saved,
+            } => {
+                let success = recorded.execution.is_success();
+                let view = BenchmarkResultView::from_recorded(puzzle, &recorded);
+                self.benchmark.apply_completed(view, saved.map(|b| *b));
+                if success {
+                    format!("Benchmark finished for {} / Day {:02}", puzzle.0, puzzle.1)
+                } else {
+                    format!(
+                        "Benchmark completed with failures for {} / Day {:02}",
+                        puzzle.0, puzzle.1
+                    )
+                }
+            }
+            Update::BenchmarkCancelled => {
+                self.benchmark.apply_cancelled();
+                "Cancelled".into()
+            }
+            Update::BenchmarkFailed(error) => {
+                self.benchmark.apply_failed(error.clone());
+                error
+            }
+            _ => unreachable!("non-benchmark update"),
+        }
     }
 
     pub fn account(&self) -> Option<&Account> {

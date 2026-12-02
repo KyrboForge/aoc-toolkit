@@ -2,6 +2,8 @@
 
 #[path = "cli_workflow/benchmark.rs"]
 mod benchmark;
+#[path = "cli_workflow/benchmark_history.rs"]
+mod benchmark_history;
 
 use std::fs;
 use std::path::Path;

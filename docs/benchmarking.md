@@ -26,16 +26,30 @@ Selector rules:
 - `--all` benchmarks all registered days (or all registered days in `--year`) and conflicts with `--day` and `--part`.
 - `--day` is required when combining `--year` with `--part`.
 
-Iteration controls:
+Iteration and history controls:
 
 - `--iterations <N>`: measured iterations per part (`1` to `100000`, default `100`).
 - `--warmup <N>`: warmup iterations per part (`0` to `10000`, default `10`).
+- `--no-history`: skip saving the benchmark summary to local history and skip the post-run comparison.
 
 Invalid selector combinations or out-of-range `--iterations` / `--warmup` values
 are rejected before project discovery, session resolution, or cache access.
 
 For missing puzzle inputs, `aoc bench` uses the same account-specific global
 cache and on-demand fetch path as `aoc run`.
+
+## History and comparison (`aoc bench history`, `aoc bench compare`)
+
+Unless `--no-history` is passed, `aoc bench` saves an answer-free summary record under `.aoc-toolkit/benchmarks/<language>/runs/<run-id>.json` and prints a concise per-part comparison against the most recent earlier comparable run of each part. Verdicts are shown only when input identity, runtime and hardware identity are known and equal; otherwise deltas are descriptive with no verdict. You can also inspect and compare saved runs completely offline (or via the TUI Benchmark Workspace):
+
+```sh
+aoc bench history                         # Latest 20 runs for the project language
+aoc bench history -y 2024 -d 7 --limit 5  # Filter saved runs
+aoc bench compare                         # Newest matching run vs previous comparable run
+aoc bench compare --baseline <ID> --target <ID> --allow-incomparable
+```
+
+See [benchmark history, comparison, and TUI workspace](benchmark-history.md) for all subcommand flags, comparability rules, ±5% heuristic noise band, privacy guarantees, storage limits, TUI shortcuts, and `.gitignore`/cleanup instructions.
 
 ## Output, units, and statistics
 
@@ -78,11 +92,21 @@ selected part, the runner executes `--warmup` unrecorded iterations followed by
 - **Day-level input failures**: if a day's input cannot be prepared or read, that day is recorded with `input_failed` (`stage: input`, `kind: input_unavailable`), accounting for all planned parts for that day, and the runner continues benchmarking remaining planned days.
 - **Part-level failures and no partial samples**: panics (`construction`, `parse`, `execute`, or `teardown`), answer mismatches (`verification` / `answer_mismatch`), and internal measurement errors (`internal` in the `measured` phase during `parse` or `execute`, such as a sample exceeding `2^53 - 1` ns) fail only that part. Partial samples of failed parts are discarded and never presented as statistics.
 - **Determinism check**: the runner records the answer from the first iteration (warmup if `--warmup > 0`, otherwise the first measured iteration) and fails the part (`stage: verification`, `kind: answer_mismatch`) if any subsequent iteration returns a different answer.
-- **Exit status and host validation**: the runner exits `0` if and only if no failure occurred anywhere, and `1` if any day or part failed (the report is still written). The host rejects exit `0` with failures, exit `1` with an entirely successful report, and any report whose failure metadata or outcome combination does not match the requested options or plan. `aoc bench` exits nonzero if any requested benchmark fails or the operation errors.
+- **Exit status and host validation**: the runner exits `0` if and only if no failure occurred anywhere, and `1` if any day or part failed (the report is still written). The host rejects exit `0` with failures, exit `1` with an entirely successful report, and any report whose failure metadata or outcome combination does not match the requested options or plan.
+- **CLI exit codes**:
+
+  | Code | Meaning |
+  | --- | --- |
+  | `0` | Measurements succeeded and history was saved (or `--no-history` was passed), or `history`/`compare` succeeded. |
+  | `1` | One or more benchmark days/parts failed, or a CLI/store/comparison error occurred. |
+  | `2` | Argument parsing failure (invalid/conflicting flags or malformed run IDs). |
+  | `3` | All measurements succeeded, **but saving local history failed** (results still print to `stdout`; warning prints to `stderr`). |
+  | `130` | Cancelled via `Ctrl+C` (`128 + 2`, used uniformly across platforms); no history record is written. |
+
 - **Cancellation (`Ctrl+C`)**: pressing `Ctrl+C` (including during compilation) stops the runner process tree, removes temporary report files, and exits with status `130`. Cancellation works on Unix and Windows via the optional `ctrlc` dependency (gated by the `cli` feature); automated tests currently exercise it only on Unix.
 - **Older runners**: if the project's local runner does not implement `bench` (exiting `2` with no report and Clap's exact line `error: unrecognized subcommand 'bench'`), `aoc bench` fails with an actionable upgrade diagnostic and never falls back to repeated `aoc run` invocations.
 
-## Privacy and out-of-scope features
+## Privacy and history scope
 
 - The runner process does not receive `SESSION_ID` or any other credential variables, and the benchmark report schema carries only language-neutral typed failure fields—no free-text messages, puzzle inputs, puzzle answers, or panic payloads.
-- The result model separates day-level input failures from part results so every requested part is accounted for exactly once, and is designed to be reusable by future benchmark history or TUI features, which remain out of scope for the current release.
+- The result model separates day-level input failures from part results so every requested part is accounted for exactly once. Validated executions (including mixed and typed-failure runs) are persisted to local history using the same privacy guarantees; see [the benchmark history guide](benchmark-history.md).

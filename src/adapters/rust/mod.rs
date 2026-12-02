@@ -8,7 +8,7 @@ mod testing;
 
 pub(crate) use testing::test_day;
 
-pub(crate) use benchmark::benchmark;
+pub(crate) use benchmark::{benchmark, runtime_version};
 pub use run::run;
 
 pub(crate) use package::is_valid_package_name;

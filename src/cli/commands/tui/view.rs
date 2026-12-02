@@ -15,8 +15,8 @@ use crate::application::{
 };
 
 use super::{
-    dashboard,
-    picker::{Panel, Picker, Puzzle},
+    benchmark, dashboard,
+    picker::{Panel, Picker, Puzzle, ResultView},
     result,
     work::{Account, Task},
 };
@@ -31,15 +31,17 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         return;
     }
 
-    let keys = shortcut_lines(&shortcuts(picker, task), area.width);
-    let footer_height = u16::try_from(keys.len())
-        .unwrap_or(u16::MAX)
-        .min(4)
-        .min(area.height - 7);
+    let keys = shortcut_lines(&shortcuts(picker, task, area.width), area.width);
+    let footer_rows = keys.len();
+    let max_footer = area.height.saturating_sub(7).clamp(1, 5);
+    let footer_height = u16::try_from(footer_rows)
+        .unwrap_or(max_footer)
+        .clamp(1, max_footer);
+    let notice_height = if area.height <= 14 { 1 } else { 2 };
     let [header, body, notice, footer] = Layout::vertical([
         Constraint::Length(2),
         Constraint::Min(3),
-        Constraint::Length(2),
+        Constraint::Length(notice_height),
         Constraint::Length(footer_height),
     ])
     .areas(area);
@@ -56,24 +58,10 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
     );
 
     if picker.show_help {
-        let help = if picker.demo {
-            "←/→  Change year\n↑/↓  Select day or part\nEnter  Open details\nEsc  Back\nq / Ctrl+C  Quit"
-        } else {
-            concat!(
-                "←/→  Change year    ↑/↓  Select day or part\n",
-                "Enter  Details / run selected part\n",
-                "r  Run both parts on the day list, or the selected part in details\n",
-                "t  Test selected day / part    T  Last test result\n",
-                "n  Create solver    o  Open puzzle\n",
-                "f  Fetch input    F  Force refresh input\n",
-                "Tab  Dashboard / puzzles    t  Latest puzzle (dashboard)\n",
-                "R  Rerun last selection    d  Result or diagnostics\n",
-                "c  Copy answer    1 / 2  Copy a specific part\n",
-                "u  Reload project    s  Sync verified stars\n",
-                "x  Cancel runner    Esc  Back    q / Ctrl+C  Quit"
-            )
-        };
-        frame.render_widget(wrapped(help).block(panel(" Keyboard shortcuts ")), body);
+        draw_help(frame, picker, body);
+    } else if picker.benchmark.open {
+        let task_cancelling = task.is_some_and(Task::is_cancelled);
+        benchmark::view::draw(frame, &mut picker.benchmark, task_cancelling, body);
     } else if let Some(result_view) = picker.result_view {
         result::draw(frame, picker, result_view, body);
     } else if picker.confirm_create {
@@ -105,43 +93,128 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         }
     }
 
-    let status = task.map_or(picker.notice.as_str(), |task| {
-        if task.is_cancelled() {
+    let benchmark_status = picker.benchmark.in_flight.as_ref().map(|in_flight| {
+        benchmark::format::format_phase(
+            in_flight.phase,
+            task.is_some_and(Task::is_cancelled) || in_flight.cancelling,
+        )
+    });
+    let status = if let Some(task) = task {
+        if task.request.is_benchmark() {
+            benchmark_status.as_deref().unwrap_or(task.request.label())
+        } else if task.is_cancelled() {
             "Cancelling…"
         } else {
             task.request.label()
         }
-    });
+    } else if let Some(status) = benchmark_status.as_deref() {
+        status
+    } else {
+        picker.notice.as_str()
+    };
     frame.render_widget(wrapped(status), notice);
     frame.render_widget(Paragraph::new(keys), footer);
 }
 
-fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
+fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
+    let help = if picker.demo {
+        concat!(
+            "←/→  Change year    ↑/↓  Select day or part\n",
+            "Enter  Open details    b  Benchmark workspace\n",
+            "Benchmark: s/Enter Start  h History  c Compare  t Trend\n",
+            "Benchmark: d Details  r Rerun  e Edit  Tab Switch part/phase\n",
+            "Benchmark: Record row is fixed off in demo (nothing is saved)\n",
+            "History: Space Pin baseline  Compare: y Confirm cross-env\n",
+            "Esc / Backspace  Back    q / Ctrl+C  Quit"
+        )
+    } else {
+        concat!(
+            "←/→  Change year    ↑/↓  Select day or part\n",
+            "Enter  Details / run selected part\n",
+            "r  Run both parts (day list) or selected part (details)\n",
+            "t  Test selected day / part    T  Last test result\n",
+            "b  Open benchmark workspace for selected puzzle\n",
+            "n  Create solver    o  Open puzzle\n",
+            "f  Fetch input    F  Force refresh input\n",
+            "Tab  Dashboard / puzzles    t  Latest puzzle (dashboard)\n",
+            "R  Rerun last solver    d  Result or diagnostics\n",
+            "c  Copy answer    1 / 2  Copy a specific part\n",
+            "u  Reload project    s  Sync verified stars\n",
+            "Benchmark workspace:\n",
+            "  s / Enter  Start benchmark    r  Rerun previous config\n",
+            "  h  History    c  Compare    t  Trend    d  Details\n",
+            "  Tab / p  Part/phase    e  Edit    Space  Toggle Record row\n",
+            "  Space  Pin    y  Confirm cross-env    w  Warnings    m  Load more\n",
+            "  Esc / c / x  Cancel running benchmark\n",
+            "x  Cancel runner    Esc / Backspace  Back    q / Ctrl+C  Quit"
+        )
+    };
+    let block = panel(" Keyboard shortcuts ");
+    let inner = block.inner(area);
+    let paragraph = wrapped(help);
+    let max_scroll = paragraph
+        .line_count(inner.width)
+        .saturating_sub(usize::from(inner.height));
+    picker.help_scroll = picker
+        .help_scroll
+        .min(u16::try_from(max_scroll).unwrap_or(u16::MAX));
+    frame.render_widget(paragraph.scroll((picker.help_scroll, 0)).block(block), area);
+}
+
+fn shortcuts(picker: &Picker, task: Option<&Task>, width: u16) -> String {
     if picker.show_help {
-        return "? / Esc Close help  ·  q Quit".into();
+        return "↑/↓ Scroll  ·  ? / Esc Close help  ·  q Quit".into();
+    }
+    if picker.benchmark.open {
+        let runnable = picker
+            .benchmark
+            .puzzle
+            .is_some_and(|puzzle| picker.is_puzzle_runnable(puzzle));
+        return benchmark::view::shortcuts(&picker.benchmark, runnable, task.is_some(), width);
     }
     if picker.confirm_create {
         return "y Create  ·  Esc Back".into();
     }
 
-    let navigation = if picker.result_view.is_some() {
-        "↑/↓ Scroll  ·  Esc Back"
-    } else if picker.is_dashboard() {
-        if !picker.demo && picker.latest_current_puzzle().is_some() {
+    let narrow = width < 60;
+    let navigation = navigation_hint(picker, narrow);
+    // Keep global controls first so they stay visible if the footer overflows.
+    let mut actions = vec!["? Help", "q Quit"];
+    append_context_actions(picker, task, narrow, &mut actions);
+    let sep = if narrow { " · " } else { "  ·  " };
+    if navigation.is_empty() {
+        actions.join(sep)
+    } else {
+        format!("{navigation}\n{}", actions.join(sep))
+    }
+}
+
+fn navigation_hint(picker: &Picker, narrow: bool) -> &'static str {
+    if picker.result_view.is_some() {
+        return "↑/↓ Scroll  ·  Esc Back";
+    }
+    if picker.is_dashboard() {
+        return if !picker.demo && picker.latest_current_puzzle().is_some() {
             "Enter Browse  ·  t Latest"
         } else {
             "Enter Browse"
-        }
-    } else {
-        match picker.panel {
-            Panel::Days if picker.days.is_empty() => "Tab Dashboard",
-            Panel::Days => "←/→ Year  ·  ↑/↓ Day  ·  Enter Details  ·  Tab Dashboard",
-            Panel::Parts => "↑/↓ Part  ·  Esc Back  ·  Tab Dashboard",
-        }
-    };
+        };
+    }
+    match picker.panel {
+        Panel::Days if picker.days.is_empty() => "Tab Dashboard",
+        Panel::Days if narrow => "←/→ Year · ↑/↓ Day · Enter Details · Tab Dash",
+        Panel::Days => "←/→ Year  ·  ↑/↓ Day  ·  Enter Details  ·  Tab Dashboard",
+        Panel::Parts if narrow => "↑/↓ Part · Esc Back · Tab Dash",
+        Panel::Parts => "↑/↓ Part  ·  Esc Back  ·  Tab Dashboard",
+    }
+}
 
-    // Keep global controls visible even when the remaining shortcuts overflow.
-    let mut actions = vec!["? Help", "q Quit"];
+fn append_context_actions(
+    picker: &Picker,
+    task: Option<&Task>,
+    narrow: bool,
+    actions: &mut Vec<&'static str>,
+) {
     if let Some(task) = task {
         if task.request.can_cancel() && !task.is_cancelled() {
             actions.push("x Cancel");
@@ -157,7 +230,9 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
                 actions.push("T Test result");
             }
             actions.push(if picker.panel == Panel::Days {
-                "r Run both"
+                if narrow { "r Run" } else { "r Run both" }
+            } else if narrow {
+                "Enter Run"
             } else {
                 "Enter Run part"
             });
@@ -170,21 +245,22 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
         }
         actions.push("u Reload");
         if picker.data.is_some() {
-            actions.push("s Sync stars");
+            actions.push(if narrow { "s Sync" } else { "s Sync stars" });
         }
     }
     if task.is_none() && picker.result_view.is_none() && picker.is_dashboard() && !picker.demo {
         actions.push("u Reload");
         if picker.data.is_some() {
-            actions.push("s Sync stars");
+            actions.push(if narrow { "s Sync" } else { "s Sync stars" });
         }
     }
+    if picker.can_open_benchmark()
+        && (picker.result_view.is_none() || matches!(picker.result_view, Some(ResultView::Run(_))))
+    {
+        actions.push(if narrow { "b Bench" } else { "b Benchmark" });
+    }
     if task.is_none()
-        && (picker.last_run.is_some()
-            || matches!(
-                picker.result_view,
-                Some(super::picker::ResultView::Test(..))
-            ))
+        && (picker.last_run.is_some() || matches!(picker.result_view, Some(ResultView::Test(..))))
     {
         actions.push("R Rerun");
     }
@@ -213,26 +289,29 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
     {
         actions.push("d Result");
     }
-    actions.extend(navigation.split("  ·  "));
-    actions.join("  ·  ")
 }
 
+/// Wraps `·`-separated labels at label boundaries so no shortcut is split across rows.
 fn shortcut_lines(keys: &str, width: u16) -> Vec<Line<'static>> {
-    let separator = "  ·  ";
+    let separator = if width < 60 { " · " } else { "  ·  " };
+    let width = usize::from(width);
     let mut lines = Vec::new();
-    let mut current = String::new();
-    for label in keys.split(separator) {
-        let required = current.chars().count() + separator.chars().count() + label.chars().count();
-        if !current.is_empty() && required > usize::from(width) {
-            lines.push(Line::from(std::mem::take(&mut current)));
+    for segment in keys.split('\n') {
+        let mut current = String::new();
+        for label in segment.split('·').map(str::trim).filter(|l| !l.is_empty()) {
+            let required =
+                current.chars().count() + separator.chars().count() + label.chars().count();
+            if !current.is_empty() && required > width {
+                lines.push(Line::from(std::mem::take(&mut current)));
+            }
+            if !current.is_empty() {
+                current.push_str(separator);
+            }
+            current.push_str(label);
         }
         if !current.is_empty() {
-            current.push_str(separator);
+            lines.push(Line::from(current));
         }
-        current.push_str(label);
-    }
-    if !current.is_empty() {
-        lines.push(Line::from(current));
     }
     lines
 }

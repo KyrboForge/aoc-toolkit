@@ -110,6 +110,8 @@ successful report:
   - `"measured"` failures require `iteration` in `1..=iterations` and `completed_iterations: iteration - 1`.
   - `kind` constraints: `"panic"` requires `stage` in `construction|parse|execute|teardown`; `"answer_mismatch"` requires `stage: "verification"`; `"internal"` requires `stage` in `parse|execute` and `phase: "measured"`.
 
+Benchmark history records (`.aoc-toolkit/benchmarks/<language>/runs/<run-id>.json`) are a separate, host-owned format derived from validated benchmark results. The runner protocol above is unchanged and the runner never reads or writes history; see [benchmark history](benchmark-history.md).
+
 ## Interactive workflow
 
 Run `aoc tui` from an existing Advent of Code project. The dashboard shows

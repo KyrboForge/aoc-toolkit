@@ -167,7 +167,11 @@ fn write_failure(output: &mut String, failure: BenchmarkFailure) {
 
 // Use whole ns below 1 us. Larger values use the largest applicable unit
 // with three fractional digits, truncated so a value never rounds into the next unit.
-fn duration(ns: u64) -> String {
+pub(super) fn duration(ns: u64) -> String {
+    duration_u128(u128::from(ns))
+}
+
+pub(super) fn duration_u128(ns: u128) -> String {
     let (unit, suffix) = match ns {
         0..=999 => return format!("{ns} ns"),
         1_000..=999_999 => (1_000, "us"),

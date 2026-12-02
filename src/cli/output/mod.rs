@@ -1,5 +1,7 @@
 pub mod auth;
 pub(crate) mod benchmark;
+pub(crate) mod benchmark_compare;
+pub(crate) mod benchmark_history;
 pub mod browser;
 pub mod error;
 pub mod fetch;

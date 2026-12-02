@@ -57,6 +57,40 @@ impl Statistics {
             max_ns: sorted[count - 1],
         })
     }
+
+    /// Returns `true` when the fields could have been produced by
+    /// [`Statistics::from_samples`] for `samples` values.
+    ///
+    /// Checks only provable invariants: ordering and bounds, the exact values for
+    /// one, two, three or all-equal samples, and the range of the rounded mean.
+    #[must_use]
+    pub fn is_consistent(&self) -> bool {
+        let (min, med, mean, max) = (self.min_ns, self.median_ns, self.mean_ns, self.max_ns);
+        if self.samples == 0 || max > MAX_SAMPLE_NS || !(min <= med && med <= max) {
+            return false;
+        }
+        if !(min <= mean && mean <= max) {
+            return false;
+        }
+        if self.samples == 1 || min == max {
+            return min == med && med == mean;
+        }
+        let (min, med, max) = (u128::from(min), u128::from(med), u128::from(max));
+        let count = self.samples as u128;
+        let mean = u128::from(mean);
+        if self.samples == 2 {
+            let expected = (min + max).div_ceil(2);
+            return med == expected && mean == expected;
+        }
+        // The sum lies between one extreme repeated and the other, with min and max present.
+        let sum_lo = max + (count - 1) * min;
+        let sum_hi = min + (count - 1) * max;
+        let round = |sum: u128| (sum + count / 2) / count;
+        if self.samples == 3 {
+            return mean == round(min + med + max);
+        }
+        (round(sum_lo)..=round(sum_hi)).contains(&mean)
+    }
 }
 
 fn rounded_average(sum: u128, count: u128) -> u64 {
@@ -128,6 +162,56 @@ mod tests {
                 max_ns: MAX_SAMPLE_NS,
             }
         );
+    }
+
+    #[test]
+    fn consistency_accepts_computed_and_rejects_impossible_statistics() {
+        for input in [
+            &[7][..],
+            &[7, 7, 7][..],
+            &[10, 0, 3][..],
+            &[7, 1, 0, 2][..],
+            &[0, 1][..],
+        ] {
+            assert!(Statistics::from_samples(input).unwrap().is_consistent());
+        }
+        let ok = Statistics::from_samples(&[10, 0, 3, 4, 20]).unwrap();
+        assert!(ok.is_consistent());
+        let bad = [
+            Statistics { samples: 0, ..ok },
+            Statistics {
+                median_ns: 21,
+                ..ok
+            },
+            Statistics { mean_ns: 21, ..ok },
+            Statistics {
+                max_ns: MAX_SAMPLE_NS + 1,
+                ..ok
+            },
+            Statistics { samples: 1, ..ok },
+            Statistics {
+                samples: 2,
+                median_ns: 10,
+                mean_ns: 11,
+                ..ok
+            },
+            Statistics {
+                samples: 3,
+                median_ns: 3,
+                mean_ns: 5,
+                ..ok
+            },
+            Statistics {
+                min_ns: 5,
+                median_ns: 5,
+                mean_ns: 6,
+                max_ns: 5,
+                ..ok
+            },
+        ];
+        for stats in bad {
+            assert!(!stats.is_consistent(), "{stats:?}");
+        }
     }
 
     #[test]
