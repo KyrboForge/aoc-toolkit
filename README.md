@@ -7,6 +7,16 @@ A developer toolkit for [Advent of Code](https://adventofcode.com/), built in Ru
 
 **Alpha.3 documentation:** Rust is currently the only implemented adapter. This version supports project initialization, day scaffolding, solution execution, secure session storage, account-specific global input caching, calendar-aware input fetching, progress tracking, and benchmarking. An interactive terminal UI (present in development builds under the default `tui` feature) and other language adapters remain planned. The alpha.3 release candidate may be ahead of the latest published version; see GitHub Releases.
 
+## Responsible automation
+
+AoC Toolkit is an independent community project, not affiliated with or endorsed by Advent of Code or Eric Wastl.
+
+Advent of Code is maintained by an individual creator. Our goal is to make solving puzzles more enjoyable, not to place unnecessary load on its infrastructure. We aim to follow the [official Advent of Code guidance](https://adventofcode.com/about) and the community's [automation guidelines](https://www.reddit.com/r/adventofcode/wiki/faqs/automation/).
+
+The project is designed around local execution, account-isolated input caching, explicit progress synchronization and no background network polling. Keep personal inputs, session credentials and full puzzle descriptions out of public repositories, logs, demos and AI prompts. Short public examples manually included in solution unit tests are not blocked by our privacy policy; this does not grant permission to redistribute puzzle content. AoC Toolkit itself uses original synthetic fixtures in tests, demos and documentation.
+
+Before the stable 0.1.0 release, we are tracking a [responsible automation audit](https://github.com/KyrboForge/aoc-toolkit/issues/63) and [privacy safeguards](https://github.com/KyrboForge/aoc-toolkit/issues/64) as release blockers. These issues document planned protections, not a claim that every safeguard is already implemented. If you notice excessive requests or a privacy issue, please report it without including private data.
+
 ## Installation
 
 Once alpha.3 is published, install it with Cargo:
@@ -268,7 +278,15 @@ Any I/O inside a solver (file reads, `stdin`/`stdout`/`stderr` printing, network
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [architecture](docs/architecture.md) and [language support](docs/language-support.md). Release history is available in [GitHub Releases](https://github.com/KyrboForge/aoc-toolkit/releases).
 
-This is an independent community project, not affiliated with Advent of Code.
+## ❤️ Acknowledgements
+
+A huge thank you to [Eric Wastl](https://was.tl/) for creating and maintaining [Advent of Code](https://adventofcode.com/). The creativity, care and countless hours behind the puzzles are what make this tradition so special. Thank you for giving developers around the world something to look forward to every December.
+
+A special thank you to [@UncleScientist](https://github.com/UncleScientist) and [aoclib-rs](https://github.com/UncleScientist/aoclib-rs). Discovering that project inspired me to start building my own Advent of Code solutions and tooling. AoC Toolkit was later extracted from that personal project into a standalone toolkit for others to use.
+
+Neither project would have been possible without the inspiration and work of this community.
+
+If you enjoy Advent of Code and are able to do so, please consider [supporting Eric directly](https://adventofcode.com/support). ❤️
 
 ## License
 
