@@ -308,3 +308,72 @@ fn concurrent_stores_download_input_only_once() {
 
     server.join().unwrap();
 }
+
+#[test]
+fn refresh_replaces_existing_input_and_preserves_other_accounts() {
+    let directory = tempdir().unwrap();
+    let (url, server) = serve_once(
+        "200 OK",
+        "Content-Type: text/plain\r\n",
+        b"fresh-input\n",
+    );
+    let mut store = InputStore::new(directory.path(), 123, "test-session".to_owned());
+    let other = InputStore::new(directory.path(), 456, "other-session".to_owned());
+    let path = store.input_path(2025, 1);
+    let other_path = other.input_path(2025, 1);
+    cache::store(&path, "cached-input\n").unwrap();
+    cache::store(&other_path, "other-input\n").unwrap();
+    store.http = Some(AocHttpClient::for_test(&url).unwrap());
+
+    let (input, source) = store.refresh(2025, 1).unwrap();
+
+    assert_eq!(source, InputSource::Downloaded);
+    assert_eq!(input, "fresh-input\n");
+    assert_eq!(fs::read_to_string(path).unwrap(), input);
+    assert_eq!(fs::read_to_string(other_path).unwrap(), "other-input\n");
+    assert!(store.download_lock.exists());
+    server.join().unwrap();
+
+    assert_eq!(
+        store.get_with_source(2025, 1).unwrap(),
+        (input, InputSource::Cached),
+    );
+}
+
+#[test]
+fn failed_refresh_preserves_existing_input() {
+    let directory = tempdir().unwrap();
+    let mut store = InputStore::new(directory.path(), 123, "test-session".to_owned());
+    let path = store.input_path(2025, 1);
+    cache::store(&path, "existing-input\n").unwrap();
+
+    for (status, body) in [
+        ("429 Too Many Requests", "rate-limited"),
+        ("200 OK", "  \n"),
+    ] {
+        let (url, server) = serve_once(
+            status,
+            "Content-Type: text/plain\r\n",
+            body.as_bytes(),
+        );
+        store.http = Some(AocHttpClient::for_test(&url).unwrap());
+
+        assert!(store.refresh(2025, 1).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "existing-input\n");
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn input_stores_with_same_account_use_independent_cache_roots() {
+    let first_root = tempdir().unwrap();
+    let second_root = tempdir().unwrap();
+    let mut first = InputStore::new(first_root.path(), 123, "test-session".to_owned());
+    let mut second = InputStore::new(second_root.path(), 123, "test-session".to_owned());
+
+    cache::store(&first.input_path(2026, 1), "fixture-one\n").unwrap();
+    cache::store(&second.input_path(2026, 1), "fixture-two\n").unwrap();
+
+    assert_eq!(first.get(2026, 1).unwrap(), "fixture-one\n");
+    assert_eq!(second.get(2026, 1).unwrap(), "fixture-two\n");
+}

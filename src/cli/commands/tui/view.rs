@@ -64,7 +64,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
                 "←/→  Change year    ↑/↓  Select day or part\n",
                 "Enter  Details / run selected part\n",
                 "r  Run both parts on the day list, or the selected part in details\n",
-                "n  Create solver    o  Open puzzle    f  Fetch input\n",
+                "n  Create solver    o  Open puzzle\n",
+                "f  Fetch input    F  Force refresh input\n",
                 "Tab  Dashboard / puzzles    t  Latest puzzle (dashboard)\n",
                 "R  Rerun last selection    d  Result or diagnostics\n",
                 "c  Copy answer    1 / 2  Copy a specific part\n",
@@ -156,7 +157,7 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
             actions.push("n New");
         }
         if picker.openable() {
-            actions.extend(["f Fetch", "o Puzzle"]);
+            actions.extend(["f Fetch", "F Refresh input", "o Puzzle"]);
         }
         actions.push("u Reload");
         if picker.data.is_some() {

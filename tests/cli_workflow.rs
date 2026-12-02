@@ -660,6 +660,25 @@ fn fetches_cached_input_without_project() {
 }
 
 #[test]
+fn forced_fetch_does_not_fall_back_to_cached_input_on_download_failure() {
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    let cache = root.join("cache");
+    prepare_cache(&cache);
+    cache_input(&cache, 2025, 1, "existing-input");
+
+    let output = aoc(root, &cache, &["fetch", "-y", "2025", "-d", "1", "--force"]);
+
+    assert!(!output.status.success());
+    assert!(cache.join("download.lock").exists());
+    assert_eq!(
+        fs::read_to_string(cache.join("inputs/123/2025/1.txt")).unwrap(),
+        "existing-input",
+    );
+    assert_success(&aoc(root, &cache, &["fetch", "-y", "2025", "-d", "1"]));
+}
+
+#[test]
 fn fetches_complete_cached_edition() {
     let directory = tempdir().unwrap();
     let root = directory.path().join("empty");
