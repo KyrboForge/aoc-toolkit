@@ -19,6 +19,16 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
             " Registry diagnostics ".to_owned(),
             plain_lines(picker.registry_diagnostics.as_deref().unwrap_or_default()),
         ),
+        ResultView::Test(puzzle, part) => {
+            let Some(report) = picker.tests.get(&(puzzle, part)) else {
+                return;
+            };
+            let (year, day) = puzzle;
+            (
+                format!(" {year} / Day {day:02} · Tests "),
+                plain_lines(&report.render()),
+            )
+        }
         ResultView::Run(puzzle) => {
             let Some(run) = picker.recent.get(&puzzle) else {
                 return;

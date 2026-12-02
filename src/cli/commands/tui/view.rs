@@ -31,8 +31,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         return;
     }
 
-    let keys = shortcuts(picker, task, area.width);
-    let footer_rows = wrapped(keys.as_str()).line_count(area.width);
+    let keys = shortcut_lines(&shortcuts(picker, task, area.width), area.width);
+    let footer_rows = keys.len();
     let max_footer = area.height.saturating_sub(7).clamp(1, 5);
     let footer_height = u16::try_from(footer_rows)
         .unwrap_or(max_footer)
@@ -113,7 +113,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         picker.notice.as_str()
     };
     frame.render_widget(wrapped(status), notice);
-    frame.render_widget(wrapped(keys), footer);
+    frame.render_widget(Paragraph::new(keys), footer);
 }
 
 fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
@@ -131,8 +131,10 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
             "←/→  Change year    ↑/↓  Select day or part\n",
             "Enter  Details / run selected part\n",
             "r  Run both parts (day list) or selected part (details)\n",
+            "t  Test selected day / part    T  Last test result\n",
             "b  Open benchmark workspace for selected puzzle\n",
-            "n  Create solver    o  Open puzzle    f  Fetch input\n",
+            "n  Create solver    o  Open puzzle\n",
+            "f  Fetch input    F  Force refresh input\n",
             "Tab  Dashboard / puzzles    t  Latest puzzle (dashboard)\n",
             "R  Rerun last solver    d  Result or diagnostics\n",
             "c  Copy answer    1 / 2  Copy a specific part\n",
@@ -175,9 +177,9 @@ fn shortcuts(picker: &Picker, task: Option<&Task>, width: u16) -> String {
 
     let narrow = width < 60;
     let navigation = navigation_hint(picker, narrow);
-    let mut actions = Vec::new();
+    // Keep global controls first so they stay visible if the footer overflows.
+    let mut actions = vec!["? Help", "q Quit"];
     append_context_actions(picker, task, narrow, &mut actions);
-    actions.extend(["? Help", "q Quit"]);
     let sep = if narrow { " · " } else { "  ·  " };
     if navigation.is_empty() {
         actions.join(sep)
@@ -218,6 +220,14 @@ fn append_context_actions(
         }
     } else if !picker.demo && picker.result_view.is_none() && !picker.is_dashboard() {
         if picker.runnable() {
+            actions.push("t Test");
+            if picker.puzzle().is_some_and(|puzzle| {
+                picker
+                    .tests
+                    .contains_key(&(puzzle, picker.selected_test_part()))
+            }) {
+                actions.push("T Test result");
+            }
             actions.push(if picker.panel == Panel::Days {
                 if narrow { "r Run" } else { "r Run both" }
             } else if narrow {
@@ -230,7 +240,7 @@ fn append_context_actions(
             actions.push("n New");
         }
         if picker.openable() {
-            actions.extend(["f Fetch", "o Puzzle"]);
+            actions.extend(["f Fetch", "F Refresh input", "o Puzzle"]);
         }
         actions.push("u Reload");
         if picker.data.is_some() {
@@ -248,7 +258,9 @@ fn append_context_actions(
     {
         actions.push(if narrow { "b Bench" } else { "b Benchmark" });
     }
-    if task.is_none() && picker.last_run.is_some() {
+    if task.is_none()
+        && (picker.last_run.is_some() || matches!(picker.result_view, Some(ResultView::Test(..))))
+    {
         actions.push("R Rerun");
     }
     if task.is_none()
@@ -276,6 +288,31 @@ fn append_context_actions(
     {
         actions.push("d Result");
     }
+}
+
+/// Wraps `·`-separated labels at label boundaries so no shortcut is split across rows.
+fn shortcut_lines(keys: &str, width: u16) -> Vec<Line<'static>> {
+    let separator = if width < 60 { " · " } else { "  ·  " };
+    let width = usize::from(width);
+    let mut lines = Vec::new();
+    for segment in keys.split('\n') {
+        let mut current = String::new();
+        for label in segment.split('·').map(str::trim).filter(|l| !l.is_empty()) {
+            let required =
+                current.chars().count() + separator.chars().count() + label.chars().count();
+            if !current.is_empty() && required > width {
+                lines.push(Line::from(std::mem::take(&mut current)));
+            }
+            if !current.is_empty() {
+                current.push_str(separator);
+            }
+            current.push_str(label);
+        }
+        if !current.is_empty() {
+            lines.push(Line::from(current));
+        }
+    }
+    lines
 }
 
 fn account_label(picker: &Picker) -> &'static str {

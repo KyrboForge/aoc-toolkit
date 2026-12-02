@@ -21,6 +21,7 @@ use crate::application::{
         current_edition_year, edition_progress, registered_days_cancellable, sync_stars,
     },
     run::{self, RunExecution, RunOptions},
+    testing::{self, TestReport},
 };
 use crate::benchmark::history::{HistoryFilter, HistoryListing};
 use crate::cli::commands::progress::{update_readme_after_run, update_readme_after_sync};
@@ -97,10 +98,11 @@ pub(super) enum Request {
     Run(Puzzle, Option<u8>),
     Benchmark(BenchmarkTaskRequest),
     LoadBenchmarkHistory,
+    Test(Puzzle, Option<u8>),
     Create(Puzzle),
     Open(Puzzle),
     Sync(usize),
-    Fetch(Puzzle),
+    Fetch { puzzle: Puzzle, force: bool },
 }
 
 impl Request {
@@ -110,15 +112,20 @@ impl Request {
             Self::Run(..) => "Running solver…",
             Self::Benchmark(..) => "Running benchmark…",
             Self::LoadBenchmarkHistory => "Loading benchmark history…",
+            Self::Test(..) => "Running unit tests…",
             Self::Create(_) => "Creating solver files…",
             Self::Open(_) => "Opening puzzle…",
             Self::Sync(_) => "Refreshing verified stars…",
-            Self::Fetch(_) => "Fetching puzzle input…",
+            Self::Fetch { force: true, .. } => "Refreshing puzzle input…",
+            Self::Fetch { force: false, .. } => "Fetching puzzle input…",
         }
     }
 
     pub(super) fn can_cancel(self) -> bool {
-        matches!(self, Self::Load | Self::Run(..) | Self::Benchmark(..))
+        matches!(
+            self,
+            Self::Load | Self::Run(..) | Self::Test(..) | Self::Benchmark(..)
+        )
     }
 
     pub(super) fn is_benchmark(self) -> bool {
@@ -140,6 +147,24 @@ impl Request {
                 let (history, warning) = load_benchmark_history(project);
                 Ok(Update::BenchmarkHistoryLoaded { history, warning })
             }
+            Self::Test(puzzle, part) => {
+                let (year, day) = puzzle;
+                let options = RunOptions {
+                    year: Some(year),
+                    day: Some(u8::try_from(day).map_err(message)?),
+                    part,
+                    all: false,
+                };
+                match testing::execute(project, &options, cancelled) {
+                    Ok(report) => Ok(Update::Tested {
+                        puzzle,
+                        part,
+                        report,
+                    }),
+                    Err(testing::TestError::Cancelled) => Ok(Update::Cancelled),
+                    Err(error) => Err(message(error)),
+                }
+            }
             Self::Create((year, day)) => {
                 new::execute(project, &NewOptions { year, day }).map_err(message)?;
                 Ok(Update::Created((year, day)))
@@ -149,11 +174,15 @@ impl Request {
                     .map_err(message)?;
                 Ok(Update::Notice("Puzzle opened in browser"))
             }
-            Self::Fetch((year, day)) => {
+            Self::Fetch {
+                puzzle: (year, day),
+                force,
+            } => {
                 let mut reports = fetch::execute(&FetchOptions {
                     year: Some(year),
                     day: Some(day),
                     all: false,
+                    force,
                 })
                 .map_err(message)?;
                 let report = reports
@@ -327,6 +356,11 @@ pub(super) enum Update {
     },
     BenchmarkCancelled,
     BenchmarkFailed(String),
+    Tested {
+        puzzle: Puzzle,
+        part: Option<u8>,
+        report: TestReport,
+    },
     Created(Puzzle),
     Synced(Account, String),
     Notice(&'static str),

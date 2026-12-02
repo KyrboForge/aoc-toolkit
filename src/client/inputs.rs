@@ -84,9 +84,30 @@ impl InputStore {
         year: usize,
         day: usize,
     ) -> Result<(String, InputSource), ClientError> {
+        self.acquire(year, day, false)
+    }
+
+    /// Downloads a fresh puzzle input even when a cached copy exists.
+    /// The previous copy is preserved if downloading or storing fails.
+    /// # Errors
+    /// Returns an error if the input cannot be downloaded or stored.
+    pub fn refresh(
+        &mut self,
+        year: usize,
+        day: usize,
+    ) -> Result<(String, InputSource), ClientError> {
+        self.acquire(year, day, true)
+    }
+
+    fn acquire(
+        &mut self,
+        year: usize,
+        day: usize,
+        force: bool,
+    ) -> Result<(String, InputSource), ClientError> {
         let path = self.input_path(year, day);
 
-        if let Some(cached) = Self::read_cached(&path)? {
+        if !force && let Some(cached) = Self::read_cached(&path)? {
             return Ok((cached, InputSource::Cached));
         }
 
@@ -94,7 +115,7 @@ impl InputStore {
 
         // Another process may have downloaded the input
         // while we were waiting for the lock.
-        if let Some(cached) = Self::read_cached(&path)? {
+        if !force && let Some(cached) = Self::read_cached(&path)? {
             return Ok((cached, InputSource::Cached));
         }
 

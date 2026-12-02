@@ -17,6 +17,10 @@ pub struct FetchArgs {
     /// Fetch all unlocked puzzles for the selected year
     #[arg(long, conflicts_with = "day")]
     all: bool,
+
+    /// Download again even if an input is already cached
+    #[arg(long)]
+    force: bool,
 }
 
 pub(crate) fn execute(args: &FetchArgs) -> Result<bool, CliError> {
@@ -24,6 +28,7 @@ pub(crate) fn execute(args: &FetchArgs) -> Result<bool, CliError> {
         year: args.year,
         day: args.day,
         all: args.all,
+        force: args.force,
     })?;
 
     print_fetch_report(&reports, args.all);

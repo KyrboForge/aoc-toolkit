@@ -44,3 +44,15 @@ pub(crate) fn runtime_version(project: &Project) -> Metadata<String> {
         Language::Rust => rust::runtime_version(project),
     }
 }
+
+pub(crate) fn test_day(
+    project: &Project,
+    year: usize,
+    day: usize,
+    part: Option<u8>,
+    cancelled: &AtomicBool,
+) -> io::Result<Option<crate::application::testing::DayTestReport>> {
+    match project.config.project.language {
+        Language::Rust => rust::test_day(project, year, day, part, cancelled),
+    }
+}
