@@ -192,7 +192,10 @@ fn locked_days_and_modified_shortcuts_do_not_start_work() {
 fn force_refresh_targets_selected_unlocked_puzzle() {
     let mut picker = loaded_picker();
     assert!(matches!(
-        picker.handle_key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT), false),
+        picker.handle_key(
+            KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT),
+            false
+        ),
         Some(Request::Fetch {
             puzzle: (2025, 12),
             force: true,
@@ -212,6 +215,12 @@ fn force_refresh_targets_selected_unlocked_puzzle() {
         })
     ));
     assert!(screen(&mut picker, 100, 28).contains("F Refresh input"));
+    let compact = screen(&mut picker, 48, 15);
+    assert!(compact.contains("F Refresh input"));
+    assert!(compact.contains("q Quit"));
+    let minimum = screen(&mut picker, 28, 10);
+    assert!(minimum.contains("? Help"));
+    assert!(minimum.contains("q Quit"));
 }
 
 #[test]

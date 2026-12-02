@@ -312,11 +312,7 @@ fn concurrent_stores_download_input_only_once() {
 #[test]
 fn refresh_replaces_existing_input_and_preserves_other_accounts() {
     let directory = tempdir().unwrap();
-    let (url, server) = serve_once(
-        "200 OK",
-        "Content-Type: text/plain\r\n",
-        b"fresh-input\n",
-    );
+    let (url, server) = serve_once("200 OK", "Content-Type: text/plain\r\n", b"fresh-input\n");
     let mut store = InputStore::new(directory.path(), 123, "test-session".to_owned());
     let other = InputStore::new(directory.path(), 456, "other-session".to_owned());
     let path = store.input_path(2025, 1);
@@ -351,11 +347,7 @@ fn failed_refresh_preserves_existing_input() {
         ("429 Too Many Requests", "rate-limited"),
         ("200 OK", "  \n"),
     ] {
-        let (url, server) = serve_once(
-            status,
-            "Content-Type: text/plain\r\n",
-            body.as_bytes(),
-        );
+        let (url, server) = serve_once(status, "Content-Type: text/plain\r\n", body.as_bytes());
         store.http = Some(AocHttpClient::for_test(&url).unwrap());
 
         assert!(store.refresh(2025, 1).is_err());

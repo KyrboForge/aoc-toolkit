@@ -31,12 +31,11 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         return;
     }
 
-    let keys = shortcuts(picker, task);
-    let footer_rows = keys
-        .split('\n')
-        .map(|line| line.chars().count().div_ceil(usize::from(area.width)))
-        .sum::<usize>();
-    let footer_height = u16::try_from(footer_rows).unwrap_or(3).clamp(1, 4);
+    let keys = shortcut_lines(&shortcuts(picker, task), area.width);
+    let footer_height = u16::try_from(keys.len())
+        .unwrap_or(u16::MAX)
+        .min(4)
+        .min(area.height - 7);
     let [header, body, notice, footer] = Layout::vertical([
         Constraint::Length(2),
         Constraint::Min(3),
@@ -113,7 +112,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         }
     });
     frame.render_widget(wrapped(status), notice);
-    frame.render_widget(wrapped(keys), footer);
+    frame.render_widget(Paragraph::new(keys), footer);
 }
 
 fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
@@ -140,7 +139,9 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
         }
     };
 
-    let mut actions = Vec::new();
+    // Keep global controls visible even when the remaining shortcuts overflow.
+    let mut actions = vec!["? Help", "q Quit"];
+    actions.extend(navigation.split("  ·  "));
     if let Some(task) = task {
         if task.request.can_cancel() && !task.is_cancelled() {
             actions.push("x Cancel");
@@ -198,12 +199,27 @@ fn shortcuts(picker: &Picker, task: Option<&Task>) -> String {
     {
         actions.push("d Result");
     }
-    actions.extend(["? Help", "q Quit"]);
-    if navigation.is_empty() {
-        actions.join("  ·  ")
-    } else {
-        format!("{navigation}\n{}", actions.join("  ·  "))
+    actions.join("  ·  ")
+}
+
+fn shortcut_lines(keys: &str, width: u16) -> Vec<Line<'static>> {
+    let separator = "  ·  ";
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for label in keys.split(separator) {
+        let required = current.chars().count() + separator.chars().count() + label.chars().count();
+        if !current.is_empty() && required > usize::from(width) {
+            lines.push(Line::from(std::mem::take(&mut current)));
+        }
+        if !current.is_empty() {
+            current.push_str(separator);
+        }
+        current.push_str(label);
     }
+    if !current.is_empty() {
+        lines.push(Line::from(current));
+    }
+    lines
 }
 
 fn account_label(picker: &Picker) -> &'static str {
