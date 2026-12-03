@@ -84,7 +84,7 @@ pub(crate) fn test_day(
                 process_success: true,
                 diagnostics: format!(
                     "No tests found for part {part} in {module}.\n\
-                     Use task_{part}, test_part{part}_example, or run the entire day.\n"
+                     Use task{part}, task{part}_extra, or run the entire day.\n"
                 ),
             }));
         }
@@ -197,7 +197,7 @@ mod registry {
         mod day1 {
             mod tests {
                 #[test]
-                fn test_part1_example() {}
+                fn task1() {}
 
                 #[test]
                 fn task_1() {}
@@ -207,10 +207,10 @@ mod registry {
 
                 #[test]
                 #[ignore]
-                fn test_part1_pending() {}
+                fn task1_pending() {}
 
                 #[test]
-                fn task_2() {
+                fn task2() {
                     panic!("synthetic failure");
                 }
             }
