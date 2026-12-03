@@ -25,7 +25,10 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
             };
             let (year, day) = puzzle;
             (
-                format!(" {year} / Day {day:02} · Tests "),
+                part.map_or_else(
+                    || format!(" {year} / Day {day:02} · Tests "),
+                    |part| format!(" {year} / Day {day:02} · Part {part} tests "),
+                ),
                 plain_lines(&report.render()),
             )
         }

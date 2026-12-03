@@ -59,8 +59,11 @@ See [AGENTS.md](AGENTS.md) for detailed guidelines.
 - [AOC Toolkit](https://github.com/KyrboForge/aoc-toolkit)
 ## Example tests
 
-New Rust solvers include ignored example tests. Fill in the public example
-and expected answer, remove the corresponding `#[ignore]`, and use
-`aoc test` (or `aoc test --year 2026 --day 1 --part 1`). The TUI puzzle
-picker supports `t` to test the selected day or part. Use the
-`test_part1_*` / `test_part2_*` naming convention for part-specific tests.
+New Rust solvers include `task1` and `task2` in the same `mod tests`
+with a shared `INPUT`. Fill in the public example and expected answers,
+remove the corresponding `#[ignore]` attributes, and run `aoc test`
+(or `aoc test --year 2026 --day 1 --part 1`). Add more cases such as
+`task1_edge_case` and separate inputs as needed. The TUI puzzle picker
+supports `t` to test the selected day or part. Legacy test names remain
+supported. Reinstall the CLI to pick up scaffold changes; existing solver
+files are not regenerated.
