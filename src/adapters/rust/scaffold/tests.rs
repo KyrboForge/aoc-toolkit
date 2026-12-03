@@ -100,8 +100,11 @@ fn new_solver_has_ignored_examples_for_both_parts() {
     let source = super::render_day(2026, 1).unwrap();
 
     assert!(source.contains("#[cfg(test)]"));
-    assert!(source.contains("fn test_part1_example()"));
-    assert!(source.contains("fn test_part2_example()"));
+    assert!(source.contains("fn task1()"));
+    assert!(source.contains("fn task2()"));
+    assert!(source.contains("const INPUT: &str = \"\";"));
+    assert_eq!(source.matches("solver.parse(INPUT.to_owned());").count(), 2);
+    assert_eq!(source.matches("const INPUT").count(), 1);
     assert_eq!(source.matches("#[ignore").count(), 2);
     assert!(source.contains("assert_eq!(solver.task1(),"));
     assert!(source.contains("assert_eq!(solver.task2(),"));

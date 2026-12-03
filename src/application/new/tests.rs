@@ -57,6 +57,13 @@ fn adds_day_to_existing_year() {
 
     assert!(source.contains("1 => day1"));
     assert!(source.contains("2 => day2"));
+
+    let solver = fs::read_to_string(project.year_dir(2026).join("day2.rs")).unwrap();
+    assert!(solver.contains("fn task1()"));
+    assert!(solver.contains("fn task2()"));
+    assert!(solver.contains("const INPUT: &str = \"\";"));
+    assert_eq!(solver.matches("solver.parse(INPUT.to_owned());").count(), 2);
+    assert_eq!(solver.matches("#[ignore").count(), 2);
 }
 
 #[test]
