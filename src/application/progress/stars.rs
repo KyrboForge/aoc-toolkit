@@ -77,6 +77,12 @@ impl StarSnapshot {
         }
     }
 
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.stars_by_day.len() == CalendarDate::edition_days(self.year)
+            && self.stars_by_day.iter().all(|&count| count == 2)
+    }
+
     fn validate(&self, year: usize) -> Result<(), StarStoreError> {
         if self.schema_version != SCHEMA_VERSION {
             return Err(StarStoreError::UnsupportedVersion(self.schema_version));

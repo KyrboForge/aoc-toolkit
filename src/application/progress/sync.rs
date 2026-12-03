@@ -67,14 +67,7 @@ pub fn sync_stars(year: usize) -> Result<StarSyncOutcome, StarSyncError> {
 
     let (session, _) = resolve_session()?.ok_or(ClientError::MissingSession)?;
     let root = cache::root()?;
-    let contact = match std::env::var("AOC_TOOLKIT_CONTACT") {
-        Ok(value) => Some(value),
-        Err(std::env::VarError::NotPresent) => None,
-        Err(std::env::VarError::NotUnicode(_)) => {
-            return Err(ClientError::InvalidSyncContact.into());
-        }
-    };
-    let client = AocHttpClient::for_star_sync(contact.as_deref())?;
+    let client = AocHttpClient::new()?;
     let account_id = if let Some(account_id) = SessionStore::known_account(&root, &session)? {
         account_id
     } else {
@@ -164,8 +157,14 @@ fn sync_snapshot(
     let path = store.snapshot_path(account_id, year);
     let attempt_path = path.with_extension("attempt");
     let failure_path = path.with_extension("attempt.failure");
+
     let _guard = cache::lock(&path.with_extension("sync.lock"))?;
 
+    if let Some(snapshot) = store.load(account_id, year)?
+        && snapshot.is_complete()
+    {
+        return Ok(StarSyncOutcome::Cached(snapshot));
+    }
     match fs::read_to_string(&attempt_path) {
         Ok(value) => {
             let last_attempt = value
@@ -196,8 +195,18 @@ fn sync_snapshot(
         }
     }
 
+    let result = fetch();
+
+    if matches!(
+        &result,
+        Err(StarSyncError::Client(ClientError::RequestDeferred { .. }))
+    ) {
+        return result.map(StarSyncOutcome::Refreshed);
+    }
+
     cache::store(&attempt_path, &now.to_string())?;
-    let result = fetch().and_then(|snapshot| {
+
+    let result = result.and_then(|snapshot| {
         store.save(account_id, &snapshot)?;
         Ok(snapshot)
     });

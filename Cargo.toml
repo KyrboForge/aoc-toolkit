@@ -32,7 +32,10 @@ client = [
     "dep:dirs",
     "dep:sha2",
     "dep:hex",
-    "dep:scraper"
+    "dep:scraper",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:httpdate"
 ]
 
 runner = [
@@ -58,6 +61,7 @@ cli = [
 ]
 
 [dependencies]
+httpdate = { version = "1", optional = true }
 reqwest = { version = "0.13", features = ["blocking"], optional = true }
 dotenvy = { version = "0.15", optional = true }
 clap = { version = "4", features = ["derive"], optional = true }

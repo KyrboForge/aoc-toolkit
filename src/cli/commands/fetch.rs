@@ -19,7 +19,7 @@ pub struct FetchArgs {
     all: bool,
 
     /// Download again even if an input is already cached
-    #[arg(long)]
+    #[arg(long, conflicts_with = "all")]
     force: bool,
 }
 

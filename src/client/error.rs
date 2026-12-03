@@ -59,4 +59,19 @@ pub enum ClientError {
 
     #[error("AOC_TOOLKIT_CONTACT must contain a valid HTTP header value")]
     InvalidSyncContact,
+
+    #[error(
+        "Advent of Code request deferred. \
+     Retry in {retry_after_seconds}s"
+    )]
+    RequestDeferred { retry_after_seconds: u64 },
+
+    #[error("Advent of Code request policy state is invalid")]
+    InvalidRequestState,
+
+    #[error("Cannot determine the current Unix timestamp")]
+    InvalidClock,
+
+    #[error("Advent of Code refused the request")]
+    Forbidden,
 }

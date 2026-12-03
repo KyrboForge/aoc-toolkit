@@ -119,13 +119,11 @@ impl InputStore {
             return Ok((cached, InputSource::Cached));
         }
 
-        cache::with_request_cooldown(|| {
-            let input = self.download(year, day)?;
+        let input = self.download(year, day)?;
 
-            cache::store(&path, &input)?;
+        cache::store(&path, &input)?;
 
-            Ok((input, InputSource::Downloaded))
-        })
+        Ok((input, InputSource::Downloaded))
     }
 
     /// Returns the platform-specific global input cache directory.
