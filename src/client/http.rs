@@ -1,6 +1,11 @@
 use std::path::Path;
 use std::time::Duration;
 
+use super::request::{RequestCoordinator, RequestKind, unix_timestamp};
+
+use reqwest::blocking::Response;
+use reqwest::header::RETRY_AFTER;
+
 use super::error::ClientError;
 use crate::client::cache;
 use reqwest::{
@@ -10,6 +15,7 @@ use reqwest::{
     redirect::Policy,
 };
 use scraper::{Html, Selector};
+use std::time::UNIX_EPOCH;
 
 const BASE_URL: &str = "https://adventofcode.com";
 
@@ -22,6 +28,10 @@ const USER_AGENT: &str = concat!(
 pub(crate) struct AocHttpClient {
     client: Client,
     base_url: String,
+    coordinator: RequestCoordinator,
+
+    #[cfg(test)]
+    _test_directory: Option<tempfile::TempDir>,
 }
 
 impl AocHttpClient {
@@ -29,40 +39,53 @@ impl AocHttpClient {
         Self::build(
             BASE_URL,
             Client::builder(),
-            HeaderValue::from_static(USER_AGENT),
+            user_agent(option_env!("AOC_TOOLKIT_MAINTAINER_CONTACT"))?,
+            RequestCoordinator::global()?,
         )
-    }
-
-    #[cfg(feature = "cli")]
-    pub(crate) fn for_star_sync(contact: Option<&str>) -> Result<Self, ClientError> {
-        Self::build(BASE_URL, Client::builder(), star_sync_user_agent(contact)?)
     }
 
     fn build(
         base_url: &str,
         builder: ClientBuilder,
         user_agent: HeaderValue,
+        coordinator: RequestCoordinator,
     ) -> Result<Self, ClientError> {
         let client = builder
             .user_agent(user_agent)
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
             .redirect(Policy::none())
+            .retry(reqwest::retry::never())
             .build()?;
 
         Ok(Self {
             client,
             base_url: base_url.to_owned(),
+            coordinator,
+
+            #[cfg(test)]
+            _test_directory: None,
         })
     }
 
     #[cfg(test)]
     pub(super) fn for_test(base_url: &str) -> Result<Self, ClientError> {
-        Self::build(
+        let directory = tempfile::tempdir()
+            .map_err(|source| cache::io_error(Path::new("test-network"), source))?;
+
+        let coordinator = RequestCoordinator::at_root(directory.path().join("network"));
+
+        let client = Self::build(
             base_url,
             Client::builder().no_proxy(),
             HeaderValue::from_static(USER_AGENT),
-        )
+            coordinator,
+        )?;
+
+        Ok(Self {
+            _test_directory: Some(directory),
+            ..client
+        })
     }
 
     pub(super) fn fetch_input(
@@ -71,66 +94,72 @@ impl AocHttpClient {
         day: usize,
         session: &str,
     ) -> Result<String, ClientError> {
-        let cookie = session_cookie(session)?;
+        let path = format!("/{year}/day/{day}/input");
 
-        let url = format!("{}/{year}/day/{day}/input", self.base_url);
+        self.request(RequestKind::Input, &path, session, |response| {
+            validate_status(response.status())?;
 
-        let response = self.client.get(url).header(COOKIE, cookie).send()?;
+            let content_type = response
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok());
 
-        validate_status(response.status())?;
+            validate_content_type(content_type)?;
 
-        let content_type = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok());
+            let bytes = response.bytes()?;
 
-        validate_content_type(content_type)?;
+            let input =
+                String::from_utf8(bytes.to_vec()).map_err(|_| ClientError::InvalidResponse)?;
 
-        let bytes = response.bytes()?;
+            if input.trim().is_empty() {
+                return Err(ClientError::InvalidResponse);
+            }
 
-        let input = String::from_utf8(bytes.to_vec()).map_err(|_| ClientError::InvalidResponse)?;
-
-        if input.trim().is_empty() {
-            return Err(ClientError::InvalidResponse);
-        }
-
-        Ok(input)
+            Ok(input)
+        })
     }
 
     fn verify_session_response(&self, session: &str) -> Result<u64, ClientError> {
-        let document = self.authenticated_html("/settings", session)?;
+        let document =
+            self.authenticated_html(RequestKind::Authentication, "/settings", session)?;
+
         parse_account_id(&document).ok_or(ClientError::AccountIdentityUnavailable)
     }
 
-    fn authenticated_html(&self, path: &str, session: &str) -> Result<Html, ClientError> {
-        let cookie = session_cookie(session)?;
-        let url = format!("{}{path}", self.base_url);
+    fn authenticated_html(
+        &self,
+        kind: RequestKind,
+        path: &str,
+        session: &str,
+    ) -> Result<Html, ClientError> {
+        self.request(kind, path, session, |response| {
+            let status = response.status();
 
-        let response = self.client.get(url).header(COOKIE, cookie).send()?;
-        let status = response.status();
+            if status.is_redirection() {
+                return Err(ClientError::Unauthorized);
+            }
 
-        if status.is_redirection() {
-            return Err(ClientError::Unauthorized);
-        }
+            validate_status(status)?;
 
-        validate_status(status)?;
+            let content_type = response
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok());
 
-        let content_type = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok());
+            validate_mime_type(content_type, "text/html")?;
 
-        validate_mime_type(content_type, "text/html")?;
+            let bytes = response.bytes()?;
 
-        let bytes = response.bytes()?;
-        let body = std::str::from_utf8(&bytes).map_err(|_| ClientError::InvalidResponse)?;
-        let document = Html::parse_document(body);
+            let body = std::str::from_utf8(&bytes).map_err(|_| ClientError::InvalidResponse)?;
 
-        if !has_logout_link(&document) {
-            return Err(ClientError::InvalidResponse);
-        }
+            let document = Html::parse_document(body);
 
-        Ok(document)
+            if !has_logout_link(&document) {
+                return Err(ClientError::InvalidResponse);
+            }
+
+            Ok(document)
+        })
     }
 
     #[cfg(feature = "cli")]
@@ -141,30 +170,77 @@ impl AocHttpClient {
         session: &str,
     ) -> Result<Html, ClientError> {
         let path = format!("/{year}");
+
         let _guard = cache::lock(&root.join("download.lock"))?;
 
-        cache::with_request_cooldown(|| self.authenticated_html(&path, session))
+        self.authenticated_html(RequestKind::Progress, &path, session)
     }
 
     pub(crate) fn verify_session_at(&self, root: &Path, session: &str) -> Result<u64, ClientError> {
         let _guard = cache::lock(&root.join("download.lock"))?;
 
-        cache::with_request_cooldown(|| self.verify_session_response(session))
+        self.verify_session_response(session)
     }
 
     #[cfg(feature = "cli")]
     pub(crate) fn verify_session(&self, session: &str) -> Result<u64, ClientError> {
         self.verify_session_at(&cache::root()?, session)
     }
+
+    fn request<T>(
+        &self,
+        kind: RequestKind,
+        path: &str,
+        session: &str,
+        consume: impl FnOnce(Response) -> Result<T, ClientError>,
+    ) -> Result<T, ClientError> {
+        let cookie = session_cookie(session)?;
+        let url = format!("{}{path}", self.base_url);
+
+        self.coordinator.execute(kind, |retry_after| {
+            let response = self.client.get(url).header(COOKIE, cookie).send()?;
+
+            if matches!(
+                response.status(),
+                StatusCode::TOO_MANY_REQUESTS | StatusCode::FORBIDDEN
+            ) {
+                *retry_after = response
+                    .headers()
+                    .get(RETRY_AFTER)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(parse_retry_after);
+            }
+
+            consume(response)
+        })
+    }
 }
 
-#[cfg(feature = "cli")]
-fn star_sync_user_agent(contact: Option<&str>) -> Result<HeaderValue, ClientError> {
+fn parse_retry_after(value: &str) -> Option<u64> {
+    let value = value.trim();
+
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(seconds);
+    }
+
+    let timestamp = httpdate::parse_http_date(value)
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+
+    let now = unix_timestamp().ok()?;
+
+    Some(timestamp.saturating_sub(now))
+}
+
+fn user_agent(contact: Option<&str>) -> Result<HeaderValue, ClientError> {
     let Some(contact) = contact else {
         return Ok(HeaderValue::from_static(USER_AGENT));
     };
 
     let contact = contact.trim();
+
     if contact.is_empty() || !contact.is_ascii() {
         return Err(ClientError::InvalidSyncContact);
     }
@@ -266,9 +342,9 @@ fn validate_status(status: StatusCode) -> Result<(), ClientError> {
     match status {
         StatusCode::OK => Ok(()),
 
-        StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-            Err(ClientError::Unauthorized)
-        }
+        StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED => Err(ClientError::Unauthorized),
+
+        StatusCode::FORBIDDEN => Err(ClientError::Forbidden),
 
         StatusCode::NOT_FOUND => Err(ClientError::InputUnavailable),
 

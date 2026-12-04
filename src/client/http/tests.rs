@@ -247,7 +247,7 @@ fn downloads_input_with_expected_headers() {
 #[test]
 fn rejects_http_error_responses() {
     for (status, expected) in [
-        ("403 Forbidden", ClientError::Unauthorized),
+        ("403 Forbidden", ClientError::Forbidden),
         ("404 Not Found", ClientError::InputUnavailable),
         ("429 Too Many Requests", ClientError::RateLimited),
     ] {
@@ -536,29 +536,75 @@ fn rejects_a_logged_out_calendar_even_with_http_200() {
     server.join().unwrap();
 }
 
-#[cfg(feature = "cli")]
 #[test]
 fn star_sync_user_agent_includes_the_configured_contact() {
     let contact = "maintainer@example.invalid";
-    let header = star_sync_user_agent(Some(contact)).unwrap();
+    let header = user_agent(Some(contact)).unwrap();
 
     assert_eq!(
         header.to_str().unwrap(),
         format!("{USER_AGENT} contact: {contact}"),
     );
     assert_eq!(
-        star_sync_user_agent(None).unwrap(),
+        user_agent(None).unwrap(),
         HeaderValue::from_static(USER_AGENT),
     );
 }
 
-#[cfg(feature = "cli")]
 #[test]
 fn star_sync_user_agent_rejects_invalid_contact_values() {
     for contact in [" ", "user@example.invalid\r\nX-Injected: yes", "żółć"] {
         assert!(matches!(
-            star_sync_user_agent(Some(contact)),
+            user_agent(Some(contact)),
             Err(ClientError::InvalidSyncContact),
         ));
     }
+}
+
+#[test]
+fn retry_after_is_applied_to_subsequent_requests() {
+    let (url, server) = serve_once(
+        "429 Too Many Requests",
+        "Content-Type: text/plain\r\n\
+         Retry-After: 3600\r\n",
+        b"rate-limited",
+    );
+
+    let client = AocHttpClient::for_test(&url).unwrap();
+
+    let result = client.fetch_input(2025, 1, "test-session");
+
+    assert!(matches!(result, Err(ClientError::RateLimited)));
+
+    server.join().unwrap();
+
+    let result = client.fetch_input(2025, 2, "test-session");
+
+    let Err(ClientError::RequestDeferred {
+        retry_after_seconds,
+    }) = result
+    else {
+        panic!("Expected persisted server cooldown");
+    };
+
+    assert!((3_590..=3_600).contains(&retry_after_seconds,));
+}
+
+#[test]
+fn parses_retry_after_seconds() {
+    assert_eq!(parse_retry_after("3600"), Some(3600));
+    assert_eq!(parse_retry_after(" 60 "), Some(60));
+    assert_eq!(parse_retry_after("invalid"), None);
+    assert_eq!(parse_retry_after("-1"), None);
+}
+
+#[test]
+fn parses_retry_after_http_date() {
+    let future = std::time::SystemTime::now() + Duration::from_secs(3_600);
+
+    let value = httpdate::fmt_http_date(future);
+
+    let seconds = parse_retry_after(&value).unwrap();
+
+    assert!((3_590..=3_600).contains(&seconds));
 }

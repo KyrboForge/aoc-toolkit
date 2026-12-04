@@ -1,13 +1,16 @@
+use std::fs;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
-use std::{fs, thread};
 use tempfile::NamedTempFile;
 
 use super::error::ClientError;
 
-const REQUEST_COOLDOWN: Duration = Duration::from_secs(2);
+pub(crate) fn platform_root() -> Result<PathBuf, ClientError> {
+    dirs::cache_dir()
+        .map(|root| root.join("kyrboforge").join("aoc-toolkit"))
+        .ok_or(ClientError::CacheDirectoryUnavailable)
+}
 
 pub(crate) fn root() -> Result<PathBuf, ClientError> {
     if let Some(value) = std::env::var_os("AOC_TOOLKIT_CACHE_DIR") {
@@ -20,9 +23,7 @@ pub(crate) fn root() -> Result<PathBuf, ClientError> {
         return Ok(path);
     }
 
-    dirs::cache_dir()
-        .map(|root| root.join("kyrboforge").join("aoc-toolkit"))
-        .ok_or(ClientError::CacheDirectoryUnavailable)
+    platform_root()
 }
 
 pub(crate) fn store(path: &Path, content: &str) -> Result<(), ClientError> {
@@ -77,14 +78,6 @@ pub(crate) fn lock(path: &Path) -> Result<File, ClientError> {
     file.lock().map_err(|source| io_error(path, source))?;
 
     Ok(file)
-}
-
-pub(super) fn with_request_cooldown<T>(operation: impl FnOnce() -> T) -> T {
-    let result = operation();
-
-    thread::sleep(REQUEST_COOLDOWN);
-
-    result
 }
 
 #[cfg(test)]
