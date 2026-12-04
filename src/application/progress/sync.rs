@@ -18,6 +18,10 @@ const SYNC_INTERVAL_SECONDS: u64 = 15 * 60;
 pub enum StarSyncOutcome {
     Refreshed(StarSnapshot),
     Cached(StarSnapshot),
+    Deferred {
+        snapshot: StarSnapshot,
+        retry_after_seconds: u64,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -197,10 +201,17 @@ fn sync_snapshot(
 
     let result = fetch();
 
-    if matches!(
-        &result,
-        Err(StarSyncError::Client(ClientError::RequestDeferred { .. }))
-    ) {
+    if let Err(StarSyncError::Client(ClientError::RequestDeferred {
+        retry_after_seconds,
+    })) = &result
+    {
+        if let Some(snapshot) = store.load(account_id, year)? {
+            return Ok(StarSyncOutcome::Deferred {
+                snapshot,
+                retry_after_seconds: *retry_after_seconds,
+            });
+        }
+
         return result.map(StarSyncOutcome::Refreshed);
     }
 
@@ -395,5 +406,83 @@ mod tests {
             panic!("A failed request must still throttle retries");
         });
         assert!(matches!(result, Ok(StarSyncOutcome::Cached(_))));
+    }
+
+    #[test]
+    fn deferred_refresh_returns_cached_snapshot() {
+        let root = tempdir().unwrap();
+        let store = StarStore::at_cache_root(root.path());
+        let account = NonZeroU64::new(123).unwrap();
+        let previous = StarSnapshot::new(2025, 1_000, vec![2]).unwrap();
+        store.save(account, &previous).unwrap();
+
+        let outcome = sync_snapshot(&store, account, 2025, 2_000, || {
+            Err(ClientError::RequestDeferred {
+                retry_after_seconds: 45,
+            }
+            .into())
+        })
+        .unwrap();
+
+        let StarSyncOutcome::Deferred {
+            snapshot,
+            retry_after_seconds,
+        } = outcome
+        else {
+            panic!("Expected deferred refresh");
+        };
+
+        assert_eq!(snapshot, previous);
+        assert_eq!(retry_after_seconds, 45);
+
+        let path = store.snapshot_path(account, 2025);
+        assert!(!path.with_extension("attempt").exists());
+        assert!(!path.with_extension("attempt.failure").exists());
+    }
+
+    #[test]
+    fn deferred_refresh_without_snapshot_returns_error() {
+        let root = tempdir().unwrap();
+        let store = StarStore::at_cache_root(root.path());
+        let account = NonZeroU64::new(123).unwrap();
+
+        let result = sync_snapshot(&store, account, 2025, 1_000, || {
+            Err(ClientError::RequestDeferred {
+                retry_after_seconds: 30,
+            }
+            .into())
+        });
+
+        assert!(matches!(
+            result,
+            Err(StarSyncError::Client(ClientError::RequestDeferred {
+                retry_after_seconds: 30,
+            })),
+        ));
+
+        let path = store.snapshot_path(account, 2025);
+        assert!(!path.exists());
+        assert!(!path.with_extension("attempt").exists());
+        assert!(!path.with_extension("attempt.failure").exists());
+    }
+
+    #[test]
+    fn completed_edition_reuses_snapshot_indefinitely() {
+        let root = tempdir().unwrap();
+        let store = StarStore::at_cache_root(root.path());
+        let account = NonZeroU64::new(123).unwrap();
+        let previous = StarSnapshot::new(2025, 1_000, vec![2; 12]).unwrap();
+        store.save(account, &previous).unwrap();
+
+        let result = sync_snapshot(&store, account, 2025, 1_000_000, || {
+            panic!("Completed edition must not be refreshed")
+        })
+        .unwrap();
+
+        let StarSyncOutcome::Cached(snapshot) = result else {
+            panic!("Expected cached completed edition");
+        };
+
+        assert_eq!(snapshot, previous);
     }
 }

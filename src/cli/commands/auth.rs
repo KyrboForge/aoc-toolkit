@@ -4,8 +4,8 @@ use crate::adapters::browser::SystemBrowser;
 use crate::application::auth;
 use crate::cli::error::CliError;
 use crate::cli::output::auth::{
-    MANUAL_LOGIN_HELP, print_auth_status, print_login_instructions, print_login_success,
-    print_logout_success,
+    MANUAL_LOGIN_HELP, print_auth_status, print_local_auth_status, print_login_instructions,
+    print_login_success, print_logout_success,
 };
 
 #[derive(Debug, Args)]
@@ -24,8 +24,12 @@ enum AuthCommand {
         manual: bool,
     },
 
-    /// Check whether a session is stored
-    Status,
+    /// Check the locally configured session
+    Status {
+        /// Verify the session against Advent of Code
+        #[arg(long)]
+        verify: bool,
+    },
 
     /// Remove the stored session
     Logout,
@@ -37,8 +41,12 @@ pub(crate) fn execute(args: &AuthArgs) -> Result<(), CliError> {
             login(manual)?;
         }
 
-        AuthCommand::Status => {
-            print_auth_status(auth::status()?);
+        AuthCommand::Status { verify } => {
+            if verify {
+                print_auth_status(auth::status()?);
+            } else {
+                print_local_auth_status(auth::local_status()?);
+            }
         }
 
         AuthCommand::Logout => {
