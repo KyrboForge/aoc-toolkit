@@ -1,4 +1,4 @@
-use crate::application::auth::{AuthStatus, SessionSource};
+use crate::application::auth::{AuthStatus, LocalAuthStatus, SessionSource};
 
 pub(crate) const MANUAL_LOGIN_HELP: &str = "\
 Manual authentication:
@@ -19,6 +19,9 @@ pub(crate) fn print_login_instructions() {
 
 pub(crate) fn print_login_success() {
     println!("✓ Session stored securely.");
+    println!();
+    println!("New network requests may be temporarily deferred after authentication.");
+    println!("Cached puzzle inputs remain available.");
 }
 
 pub(crate) fn print_auth_status(status: AuthStatus) {
@@ -53,6 +56,24 @@ pub(crate) fn print_auth_status(status: AuthStatus) {
             println!("No session configured.");
             println!("Run `aoc auth login`.");
         }
+    }
+}
+
+pub(crate) fn print_local_auth_status(status: LocalAuthStatus) {
+    match status {
+        LocalAuthStatus::Recognized(source) => {
+            println!("✓ Session recognized from local cache.");
+            println!("  Source: {}", session_source_label(source));
+            println!("  Run `aoc auth status --verify` to verify online.");
+        }
+
+        LocalAuthStatus::Unverified(source) => {
+            println!("! Session configured but not verified.");
+            println!("  Source: {}", session_source_label(source));
+            println!("  Run `aoc auth status --verify` to verify online.");
+        }
+
+        LocalAuthStatus::Missing => print_auth_status(AuthStatus::Missing),
     }
 }
 

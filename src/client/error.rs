@@ -57,12 +57,12 @@ pub enum ClientError {
     #[error("Cannot read session configuration from .env")]
     InvalidSessionConfiguration,
 
-    #[error("AOC_TOOLKIT_CONTACT must contain a valid HTTP header value")]
+    #[error("AOC_TOOLKIT_MAINTAINER_CONTACT must contain a valid HTTP header value")]
     InvalidSyncContact,
 
     #[error(
-        "Advent of Code request deferred. \
-     Retry in {retry_after_seconds}s"
+        "Advent of Code request deferred. No HTTP request was sent. \
+         Retry manually in {retry_after_seconds}s"
     )]
     RequestDeferred { retry_after_seconds: u64 },
 
