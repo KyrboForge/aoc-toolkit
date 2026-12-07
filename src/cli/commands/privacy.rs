@@ -28,7 +28,7 @@ enum PrivacyCommand {
     },
     /// Install local pre-commit and pre-push privacy hooks
     InstallHooks {
-        /// Run the privacy audit before existing shell hooks
+        /// Audit before existing shell hooks and after chained pre-commit hooks
         #[arg(long)]
         chain: bool,
     },
@@ -41,14 +41,11 @@ pub(crate) fn execute(args: PrivacyArgs) -> Result<ExitCode, CliError> {
     let clean = match args.command {
         PrivacyCommand::Audit { staged, pre_push } => {
             let mut updates = Vec::new();
-            let scope = if let Some(remote) = &pre_push {
+            let scope = if pre_push.is_some() {
                 io::stdin()
                     .read_to_end(&mut updates)
                     .map_err(CliError::PrivacyStdin)?;
-                AuditScope::PrePush {
-                    remote,
-                    updates: &updates,
-                }
+                AuditScope::PrePush { updates: &updates }
             } else if staged {
                 AuditScope::Staged
             } else {
@@ -87,6 +84,7 @@ pub(crate) fn install(directory: &Path, chain: bool) -> Result<(), PrivacyError>
                 PrivacyError::SharedHooks
                     | PrivacyError::ExistingHook(_)
                     | PrivacyError::UnsupportedHook(_)
+                    | PrivacyError::InactiveHook(_)
             ) {
                 print_hook_help();
             }

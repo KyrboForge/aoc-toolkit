@@ -3,6 +3,8 @@
 [![CI](https://github.com/KyrboForge/aoc-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/KyrboForge/aoc-toolkit/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+See [privacy safeguards](docs/privacy.md) for local audits, hooks and diagnostic redaction.
+
 A developer toolkit for [Advent of Code](https://adventofcode.com/), built in Rust and designed to support multiple solution languages through a unified CLI.
 
 **Alpha.3 documentation:** Rust is currently the only implemented adapter. This version supports project initialization, day scaffolding, solution execution, secure session storage, account-specific global input caching, calendar-aware input fetching, progress tracking, and benchmarking. An interactive terminal UI (present in development builds under the default `tui` feature) and other language adapters remain planned. The alpha.3 release candidate may be ahead of the latest published version; see GitHub Releases.

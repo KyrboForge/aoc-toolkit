@@ -69,6 +69,15 @@ impl Repo {
         self.aoc(&["privacy"]).args(args).output().unwrap()
     }
 
+    fn put_hook(&self, name: &str, content: &str) {
+        self.put(name, content);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(self.root.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
     fn put(&self, name: &str, content: &str) {
         let path = self.root.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -272,7 +281,10 @@ fn pre_push_scans_intermediate_and_root_commits() {
     findings(&output, &["nested/.env"]);
     assert!(!diagnostic(&output).contains("inputs/root.txt"));
     repo.git(&["update-ref", "refs/remotes/origin/other", &added]);
-    success(&with_input(audit(), push_input(&tip, &root).as_bytes()));
+    findings(
+        &with_input(audit(), push_input(&tip, &root).as_bytes()),
+        &["nested/.env"],
+    );
     let blob = repo.git(&["rev-parse", &format!("{added}:nested/.env")]);
     assert!(
         !with_input(audit(), push_input(&blob, &root).as_bytes())
@@ -317,7 +329,7 @@ fn refuses_foreign_hook_without_changing_either_and_honors_hooks_path() {
     let hooks = repo.root.join("custom-hooks");
     repo.git(&["config", "core.hooksPath", "custom-hooks"]);
     let existing = "#!/bin/sh\r\nexit 0\r\n";
-    repo.put("custom-hooks/pre-push", existing);
+    repo.put_hook("custom-hooks/pre-push", existing);
     fs::create_dir(repo.root.join("nested")).unwrap();
     let install = |chain: bool| {
         let mut aoc = repo.aoc(&["privacy", "install-hooks"]);
@@ -366,11 +378,14 @@ fn refuses_shared_hooks_and_non_shell_hooks() {
     findings(&repo.privacy(&["install-hooks"]), &["aoc privacy audit"]);
     assert!(!shared.exists());
     repo.git(&["config", "core.hooksPath", "custom-hooks"]);
-    repo.put(
+    repo.put_hook(
         "custom-hooks/pre-push",
         "#!/usr/bin/env python3\nprint(0)\n",
     );
-    findings(&repo.privacy(&["install-hooks", "--chain"]), &["pre-push"]);
+    findings(
+        &repo.privacy(&["install-hooks", "--chain"]),
+        &["pre-push", "expected a UTF-8 sh, bash, dash, or zsh script"],
+    );
     assert!(!repo.root.join("custom-hooks/pre-commit").exists());
     assert_eq!(
         fs::read_to_string(repo.root.join("custom-hooks/pre-push")).unwrap(),
@@ -481,8 +496,8 @@ fn hook_path(repo: &Repo) -> std::ffi::OsString {
 fn chained_hooks_run_audit_first_and_preserve_push_stdin_and_status() {
     let repo = Repo::new();
     let path = hook_path(&repo);
-    repo.put(".git/hooks/pre-commit", "#!/bin/sh\nexit 17\n");
-    repo.put(
+    repo.put_hook(".git/hooks/pre-commit", "#!/bin/sh\nexit 17\n");
+    repo.put_hook(
         ".git/hooks/pre-push",
         "#!/bin/sh\nprintf '%s' \"$0\" > hook-name\ncat > received\nexit 23\n",
     );
@@ -571,7 +586,7 @@ fn chained_pre_push_replays_stdin_through_git() {
     repo.put("solution.rs", "// synthetic");
     repo.git(&["add", "."]);
     repo.git(&["commit", "-qm", "fixture"]);
-    repo.put(".git/hooks/pre-push", "#!/bin/sh\ncat > received\n");
+    repo.put_hook(".git/hooks/pre-push", "#!/bin/sh\ncat > received\n");
     success(&repo.privacy(&["install-hooks", "--chain"]));
     repo.git(&["init", "--bare", "-q", "../remote.git"]);
     repo.git(&["remote", "add", "origin", "../remote.git"]);
@@ -608,4 +623,339 @@ fn refuses_symlink_hooks_and_gitignore() {
         fs::read_to_string(repo.root.join("do-not-write")).unwrap(),
         "unchanged"
     );
+}
+
+fn local_remote(repo: &Repo) {
+    repo.git(&["init", "--bare", "-q", "../remote.git"]);
+    repo.git(&["remote", "add", "origin", "../remote.git"]);
+}
+
+fn push(repo: &Repo, path: &std::ffi::OsStr, args: &[&str]) -> Output {
+    repo.command("git")
+        .env("PATH", path)
+        .arg("push")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn pre_push_new_branch_audits_history_despite_deleted_remote_branch() {
+    let repo = Repo::new();
+    let path = hook_path(&repo);
+    local_remote(&repo);
+    repo.put("private/input.txt", "synthetic");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "private ancestor"]);
+    let private = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["push", "-q", "origin", "HEAD:refs/heads/deleted"]);
+    repo.git(&[
+        "--git-dir=../remote.git",
+        "update-ref",
+        "-d",
+        "refs/heads/deleted",
+    ]);
+    assert_eq!(
+        repo.git(&["rev-parse", "refs/remotes/origin/deleted"]),
+        private
+    );
+    repo.git(&["rm", "-q", "private/input.txt"]);
+    repo.git(&["commit", "-qm", "remove private file"]);
+    success(&repo.privacy(&["install-hooks"]));
+    findings(
+        &push(&repo, &path, &["origin", "HEAD:refs/heads/new"]),
+        &["private/input.txt", &private[..7]],
+    );
+    assert_eq!(repo.git(&["--git-dir=../remote.git", "for-each-ref"]), "");
+}
+
+#[test]
+fn pre_push_checks_force_rewrites_with_known_and_unknown_remote_tips() {
+    for unknown in [false, true] {
+        let repo = Repo::new();
+        let path = hook_path(&repo);
+        local_remote(&repo);
+        repo.git(&["commit", "--allow-empty", "-qm", "remote base"]);
+        repo.git(&["push", "-q", "origin", "main"]);
+        if unknown {
+            let other = Repo::new();
+            other.put("remote-only", "synthetic");
+            other.git(&["add", "."]);
+            other.git(&["commit", "-qm", "unknown remote history"]);
+            other.git(&[
+                "remote",
+                "add",
+                "origin",
+                repo.directory.path().join("remote.git").to_str().unwrap(),
+            ]);
+            other.git(&["push", "-q", "--force", "origin", "main"]);
+        }
+        let remote_tip = repo.git(&["--git-dir=../remote.git", "rev-parse", "refs/heads/main"]);
+        let known = repo
+            .command("git")
+            .args(["cat-file", "-e", &remote_tip])
+            .output()
+            .unwrap();
+        assert_eq!(known.status.success(), !unknown);
+        repo.git(&["checkout", "-q", "--orphan", "rewritten"]);
+        repo.put("rewrite/input.txt", "synthetic");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "rewritten private root"]);
+        repo.git(&["rm", "-q", "rewrite/input.txt"]);
+        repo.git(&["commit", "-qm", "remove private file"]);
+        success(&repo.privacy(&["install-hooks"]));
+        findings(
+            &push(&repo, &path, &["--force", "origin", "HEAD:main"]),
+            &["rewrite/input.txt"],
+        );
+        assert_eq!(
+            repo.git(&["--git-dir=../remote.git", "rev-parse", "refs/heads/main"]),
+            remote_tip
+        );
+        repo.git(&["checkout", "-q", "--orphan", "clean"]);
+        repo.git(&[
+            "-c",
+            "core.hooksPath=disabled-hooks",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "clean rewritten root",
+        ]);
+        success(&push(&repo, &path, &["--force", "origin", "HEAD:main"]));
+        assert_eq!(
+            repo.git(&["--git-dir=../remote.git", "rev-parse", "refs/heads/main"]),
+            repo.git(&["rev-parse", "HEAD"])
+        );
+    }
+}
+
+#[test]
+fn pre_push_checks_side_branch_and_merge_resolution_content() {
+    let repo = Repo::new();
+    let path = hook_path(&repo);
+    local_remote(&repo);
+    repo.git(&["commit", "--allow-empty", "-qm", "root"]);
+    repo.git(&["push", "-q", "origin", "main"]);
+    repo.git(&["branch", "side"]);
+    repo.git(&["commit", "--allow-empty", "-qm", "main"]);
+    repo.git(&["checkout", "-q", "side"]);
+    repo.put("side/input.txt", "synthetic side branch");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "side"]);
+    let side = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["checkout", "-q", "main"]);
+    repo.git(&["merge", "--no-commit", "--no-ff", "side"]);
+    repo.put("resolution/puzzle.html", "synthetic merge resolution");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "merge"]);
+    let merge = repo.git(&["rev-parse", "HEAD"]);
+    success(&repo.privacy(&["install-hooks"]));
+    findings(
+        &push(&repo, &path, &["origin", "main"]),
+        &[
+            "side/input.txt",
+            &side[..7],
+            "resolution/puzzle.html",
+            &merge[..7],
+        ],
+    );
+}
+
+#[test]
+fn example_paths_exempt_only_path_rules_in_staged_and_outgoing_content() {
+    let repo = Repo::new();
+    let input = "synthetic cached input with at least thirty-two bytes";
+    let inputs = repo.cache.join("inputs/90123456/2025");
+    fs::create_dir_all(&inputs).unwrap();
+    fs::write(inputs.join("1.txt"), input).unwrap();
+    let session = "abcdef01".repeat(16);
+    let sessions = repo.cache.join("sessions");
+    fs::create_dir(&sessions).unwrap();
+    fs::write(
+        sessions.join(format!("{}.txt", hex::encode(Sha256::digest(&session)))),
+        "90123456",
+    )
+    .unwrap();
+    let names = [
+        "examples/day1/input.txt",
+        "exact.example",
+        "examples/embedded/input.txt",
+        "embedded.example",
+        "examples/session/input.txt",
+        "session.example",
+    ];
+    for name in &names[..2] {
+        repo.put(name, input);
+    }
+    for name in &names[2..4] {
+        repo.put(name, &format!("prefix {input} suffix"));
+    }
+    for name in &names[4..] {
+        repo.put(name, &session);
+    }
+    repo.put("examples/clean/input.txt", "public synthetic example");
+    repo.git(&["add", "."]);
+    let staged = repo.privacy(&["audit", "--staged"]);
+    findings(&staged, &names);
+    repo.git(&["commit", "-qm", "synthetic examples"]);
+    let tip = repo.git(&["rev-parse", "HEAD"]);
+    let outgoing = with_input(
+        repo.aoc(&["privacy", "audit", "--pre-push", "origin"]),
+        push_input(&tip, &"0".repeat(tip.len())).as_bytes(),
+    );
+    findings(&outgoing, &names);
+    for output in [&staged, &outgoing] {
+        let report = diagnostic(output);
+        assert!(!report.contains("examples/clean/input.txt"), "{report}");
+        assert!(!report.contains("prohibited path"), "{report}");
+        assert!(!report.contains(input), "{report}");
+        assert!(!report.contains(&session), "{report}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_inactive_hook_without_modifying_either_hook() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new();
+    let body = "#!/bin/sh\nexit 0\n";
+    // Git ignores a hook its owner cannot execute, even with group or other execute bits.
+    for (inactive, mode) in [
+        ("pre-commit", 0o644),
+        ("pre-push", 0o644),
+        ("pre-commit", 0o654),
+    ] {
+        for name in ["pre-commit", "pre-push"] {
+            repo.put_hook(&format!(".git/hooks/{name}"), body);
+        }
+        fs::set_permissions(
+            repo.root.join(format!(".git/hooks/{inactive}")),
+            fs::Permissions::from_mode(mode),
+        )
+        .unwrap();
+        findings(
+            &repo.privacy(&["install-hooks", "--chain"]),
+            &[
+                "not executable",
+                "aoc privacy audit --staged",
+                "aoc privacy audit --pre-push",
+            ],
+        );
+        for name in ["pre-commit", "pre-push"] {
+            let hook = repo.root.join(format!(".git/hooks/{name}"));
+            assert_eq!(fs::read_to_string(&hook).unwrap(), body);
+            let expected = if name == inactive { mode } else { 0o755 };
+            assert_eq!(
+                fs::metadata(hook).unwrap().permissions().mode() & 0o777,
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn chained_pre_commit_audits_index_changes_after_body_exit_exec_and_environment_changes() {
+    for ending in [
+        "",
+        "exit 0",
+        "exec true",
+        "cd /\nunset PATH\ntrap 'exit 0' 0",
+    ] {
+        let repo = Repo::new();
+        let path = hook_path(&repo);
+        repo.git(&["commit", "--allow-empty", "-qm", "root"]);
+        let head = repo.git(&["rev-parse", "HEAD"]);
+        repo.put("private/input.txt", "synthetic");
+        repo.put_hook(
+            ".git/hooks/pre-commit",
+            &format!("#!/bin/sh\ngit add private/input.txt\n{ending}"),
+        );
+        success(&repo.privacy(&["install-hooks", "--chain"]));
+        let commit = repo
+            .command("git")
+            .env("PATH", &path)
+            .args(["commit", "--allow-empty", "-qm", "blocked"])
+            .output()
+            .unwrap();
+        findings(&commit, &["private/input.txt"]);
+        assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
+    }
+}
+
+#[test]
+fn chained_pre_commit_preserves_failure_status_and_errexit() {
+    for (shebang, body, status) in [
+        ("#!/bin/sh", "git add private/input.txt\nexit 37", 37),
+        (
+            "#!/bin/sh",
+            "git add private/input.txt\nset -e\nfalse\nexit 0",
+            1,
+        ),
+        (
+            "#!/bin/sh -e",
+            "git add private/input.txt\nfalse\nexit 0",
+            1,
+        ),
+    ] {
+        let repo = Repo::new();
+        let path = hook_path(&repo);
+        repo.put("private/input.txt", "synthetic");
+        repo.put_hook(".git/hooks/pre-commit", &format!("{shebang}\n{body}"));
+        success(&repo.privacy(&["install-hooks", "--chain"]));
+        let output = repo
+            .command("git")
+            .env("PATH", &path)
+            .args(["hook", "run", "pre-commit"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(status),
+            "{}",
+            diagnostic(&output)
+        );
+        findings(&output, &["private/input.txt"]);
+    }
+}
+
+#[test]
+fn chained_pre_commit_preserves_empty_bodies_arguments_and_heredocs() {
+    for body in [
+        "",
+        "# comment without newline",
+        "printf '%s\\n' \"$0\" \"$@\" > received",
+        "cat > received <<'FIXTURE'\nsynthetic heredoc\nFIXTURE",
+        "cat > received <<'FIXTURE'\nsynthetic heredoc\n",
+        "sh -c 'echo \"${aoc_privacy_chained-clean}\"' > received",
+    ] {
+        let repo = Repo::new();
+        let path = hook_path(&repo);
+        repo.put_hook(".git/hooks/pre-commit", &format!("#!/bin/sh\n{body}"));
+        success(&repo.privacy(&["install-hooks", "--chain"]));
+        let output = repo
+            .command("git")
+            .env("PATH", &path)
+            .args(["hook", "run", "pre-commit", "--", "first arg", "second"])
+            .output()
+            .unwrap();
+        success(&output);
+        assert_eq!(diagnostic(&output).matches("No cached inputs").count(), 2);
+        if body.starts_with("printf") {
+            let received = fs::read_to_string(repo.root.join("received"))
+                .unwrap()
+                .replace('\\', "/");
+            assert_eq!(received, ".git/hooks/pre-commit\nfirst arg\nsecond\n");
+        } else if body.starts_with("sh -c") {
+            // Hooks of nested repositories must not inherit the recursion guard.
+            assert_eq!(
+                fs::read_to_string(repo.root.join("received")).unwrap(),
+                "clean\n"
+            );
+        } else if body.starts_with("cat") {
+            assert_eq!(
+                fs::read_to_string(repo.root.join("received")).unwrap(),
+                "synthetic heredoc\n"
+            );
+        }
+    }
 }

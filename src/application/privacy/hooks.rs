@@ -15,6 +15,20 @@ fi
 ";
 const PRE_COMMIT: &str = "aoc privacy audit --staged || exit $?\n";
 const PRE_PUSH: &str = "aoc privacy audit --pre-push=\"${1-}\" || exit $?\n";
+// The hook re-runs itself so the original body stays unmodified at the end of the file,
+// where exit, exec, traps and environment changes cannot skip the final audit.
+const CHAINED_COMMIT: &str = r#"if [ "${aoc_privacy_chained-}" != 1 ]; then
+    aoc privacy audit --staged || exit $?
+    aoc_privacy_status=0
+    aoc_privacy_chained=1 "$0" "$@" || aoc_privacy_status=$?
+    aoc privacy audit --staged || {
+        aoc_privacy_audit_status=$?
+        [ "$aoc_privacy_status" -ne 0 ] || aoc_privacy_status=$aoc_privacy_audit_status
+    }
+    exit "$aoc_privacy_status"
+fi
+unset aoc_privacy_chained
+"#;
 const CHAINED_PUSH: &str = r#"aoc_privacy_stdin=$(mktemp "${TMPDIR:-/tmp}/aoc-privacy.XXXXXXXX") || exit 1
 trap 'rm -f -- "$aoc_privacy_stdin"' 0
 trap 'exit 1' HUP INT TERM
@@ -80,6 +94,18 @@ pub fn install_hooks(directory: &Path, chain: bool) -> Result<HookReport, Privac
         {
             continue;
         }
+        #[cfg(unix)]
+        if chain && existing.is_some() {
+            use std::os::unix::fs::PermissionsExt;
+            let metadata = root
+                .join(path)
+                .symlink_metadata()
+                .map_err(PrivacyError::HookPermissions)?;
+            // Owner bit only: Git ignores a hook its owner cannot execute.
+            if metadata.permissions().mode() & 0o100 == 0 {
+                return Err(PrivacyError::InactiveHook(name));
+            }
+        }
         let content = hook_content(name, existing.as_deref(), chain)?;
         plan_file(&mut plan, path, existing, content)?;
     }
@@ -131,7 +157,8 @@ fn hook_content(
     }
 
     let audit = match (name, chained) {
-        ("pre-commit", _) => PRE_COMMIT,
+        ("pre-commit", true) => CHAINED_COMMIT,
+        ("pre-commit", false) => PRE_COMMIT,
         (_, true) => CHAINED_PUSH,
         (_, false) => PRE_PUSH,
     };

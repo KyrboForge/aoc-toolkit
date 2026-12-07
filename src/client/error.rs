@@ -29,7 +29,11 @@ pub enum ClientError {
     #[error("Advent of Code HTTP request failed")]
     Http(#[from] reqwest::Error),
 
-    #[error("Filesystem operation failed for {path:?}: {source}")]
+    #[error(
+        "Filesystem operation failed for {:?}: {}",
+        redact_cache_paths(&.path.to_string_lossy()),
+        redact_cache_paths(&.source.to_string())
+    )]
     Io {
         path: PathBuf,
         #[source]
@@ -74,4 +78,125 @@ pub enum ClientError {
 
     #[error("Advent of Code refused the request")]
     Forbidden,
+}
+
+// Error messages from tempfile can contain both source and destination paths.
+// Match cache layouts as text so diagnostics from either platform are protected.
+pub(crate) fn redact_cache_paths(message: &str) -> String {
+    let mut redacted = String::new();
+    let mut copied = 0;
+    for (offset, _) in message.char_indices() {
+        if offset < copied
+            || (offset != 0 && !matches!(message.as_bytes()[offset - 1], b'/' | b'\\'))
+        {
+            continue;
+        }
+        for (directory, replacement) in [
+            ("inputs", "[account]"),
+            ("stars", "[account]"),
+            ("sessions", "[session]"),
+        ] {
+            let Some(rest) = message[offset..].strip_prefix(directory) else {
+                continue;
+            };
+            let separators = rest
+                .bytes()
+                .take_while(|byte| matches!(byte, b'/' | b'\\'))
+                .count();
+            if separators == 0 {
+                continue;
+            }
+            let identity = &rest[separators..];
+            let session = directory == "sessions";
+            let length = if session {
+                identity.bytes().take_while(u8::is_ascii_hexdigit).count()
+            } else {
+                identity.bytes().take_while(u8::is_ascii_digit).count()
+            };
+            let valid = if session {
+                length == 64 && identity[length..].starts_with(".txt")
+            } else {
+                length != 0
+                    && identity
+                        .as_bytes()
+                        .get(length)
+                        .is_none_or(|byte| !byte.is_ascii_alphanumeric())
+            };
+            if valid {
+                let start = offset + directory.len() + separators;
+                redacted.push_str(&message[copied..start]);
+                redacted.push_str(replacement);
+                copied = start + length;
+                break;
+            }
+        }
+    }
+    redacted.push_str(&message[copied..]);
+    redacted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn io_display_redacts_cache_identities_in_paths_and_source_messages() {
+        let account = "90123456";
+        let fingerprint = "abcdef01".repeat(8);
+        for separator in ["/", "\\"] {
+            for private in [
+                format!("inputs/{account}/2025/1.txt"),
+                format!("sessions/{fingerprint}.txt"),
+                format!("stars/{account}/2025.json"),
+            ] {
+                let private = private.replace('/', separator);
+                let path = format!("{separator}synthetic-cache{separator}{private}");
+                let source = io::Error::other(format!("persist failed from {path}.tmp to {path}"));
+                let error = ClientError::Io {
+                    path: PathBuf::from(&path),
+                    source,
+                };
+                let rendered = error.to_string();
+                assert!(!rendered.contains(account), "{rendered}");
+                assert!(!rendered.contains(&fingerprint), "{rendered}");
+                assert!(rendered.contains("synthetic-cache"), "{rendered}");
+                assert!(rendered.contains("persist failed"), "{rendered}");
+                assert!(
+                    rendered.contains(".txt") || rendered.contains(".json"),
+                    "{rendered}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn io_display_redacts_debug_escaped_paths_in_source_messages() {
+        let account = "90123456";
+        let fingerprint = "abcdef01".repeat(8);
+        let input = format!(r"C:\synthetic-cache\inputs\{account}\2025\1.txt");
+        let session = format!(r"C:\synthetic-cache\sessions\{fingerprint}.txt");
+        let error = ClientError::Io {
+            path: PathBuf::from("synthetic-cache"),
+            source: io::Error::other(format!("persist failed from {input:?} to {session:?}")),
+        };
+        let rendered = error.to_string();
+        assert!(!rendered.contains(account), "{rendered}");
+        assert!(!rendered.contains(&fingerprint), "{rendered}");
+        assert!(rendered.contains("persist failed"));
+        assert!(rendered.contains("2025"));
+    }
+
+    #[test]
+    fn io_display_keeps_non_cache_paths_and_os_errors_useful() {
+        let error = ClientError::Io {
+            path: PathBuf::from("project/inputs/example.txt"),
+            source: io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "synthetic permission denied",
+            ),
+        };
+        let rendered = error.to_string();
+        assert!(rendered.contains("project/inputs/example.txt"));
+        assert!(rendered.contains("synthetic permission denied"));
+    }
 }

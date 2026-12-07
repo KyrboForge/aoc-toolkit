@@ -114,7 +114,6 @@ impl<'a> Git<'a> {
 
     pub fn outgoing(
         &self,
-        remote: &str,
         updates: &[u8],
         mut scan: impl FnMut(Entry<'_>, Option<&str>) -> Result<(), PrivacyError>,
     ) -> Result<(), PrivacyError> {
@@ -152,20 +151,10 @@ impl<'a> Git<'a> {
             return Ok(());
         }
 
-        // A push destination can be a URL or path. Only literal ref prefixes can name tracking refs.
-        let remote_prefix = format!("refs/remotes/{remote}/HEAD");
-        let remote_refs = format!("--remotes={remote}");
         let mut args = vec!["rev-list"];
         args.extend(tips.iter().map(String::as_str));
         args.push("--not");
         args.extend(excluded.iter().map(String::as_str));
-        if self
-            .run(&["check-ref-format", &remote_prefix])?
-            .status
-            .success()
-        {
-            args.push(&remote_refs);
-        }
         args.push("--");
 
         let output = self.read("rev-list", &args)?;
@@ -173,6 +162,7 @@ impl<'a> Git<'a> {
             if !is_oid(oid) {
                 return Err(PrivacyError::GitData);
             }
+            // shortcut: One diff-tree process per commit; batch if history audits become slow.
             // Combined diffs include changes against all merge parents, including conflict resolutions.
             self.diff(
                 "diff-tree",

@@ -84,6 +84,9 @@ pub enum PrivacyError {
     #[error("Cannot chain {0}: expected a UTF-8 sh, bash, dash, or zsh script with a shebang")]
     UnsupportedHook(&'static str),
 
+    #[error("Cannot chain {0}: existing hook is not executable")]
+    InactiveHook(&'static str),
+
     #[error("Cannot set Git hook permissions: {0}")]
     HookPermissions(#[source] io::Error),
 
@@ -120,7 +123,7 @@ pub struct AuditReport {
 pub enum AuditScope<'a> {
     Index,
     Staged,
-    PrePush { remote: &'a str, updates: &'a [u8] },
+    PrePush { updates: &'a [u8] },
 }
 
 /// Audits Git blobs using local data and returns path and rule metadata.
@@ -167,7 +170,7 @@ pub fn audit(directory: &Path, scope: AuditScope<'_>) -> Result<AuditReport, Pri
     match scope {
         AuditScope::Index => git.index(|entry| scan(entry, None))?,
         AuditScope::Staged => git.staged(|entry| scan(entry, None))?,
-        AuditScope::PrePush { remote, updates } => git.outgoing(remote, updates, scan)?,
+        AuditScope::PrePush { updates } => git.outgoing(updates, scan)?,
     }
     Ok(report)
 }
