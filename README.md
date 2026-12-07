@@ -234,6 +234,7 @@ and the selected puzzle's input cache status.
 | o | Open the selected puzzle in the browser |
 | u / s | Reload local project data / refresh verified stars for the year |
 | b | Open the benchmark workspace for the selected puzzle (dashboard, day list, parts, result) |
+| l | Open the live Console for solver and test output |
 | x | Cancel registry loading, solver execution or tests |
 | ? / q | Show help / quit |
 

@@ -34,32 +34,40 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         frame.render_widget(wrapped(theme.chrome("Resize terminal · q Quit")), area);
         return;
     }
+    let console_visible = picker.console.is_some() && !picker.show_help;
+    let header_height = if console_visible && area.height <= 11 {
+        1
+    } else {
+        2
+    };
     let dashboard_visible = picker.is_dashboard()
         && !picker.show_help
+        && !console_visible
         && !picker.benchmark.open
         && picker.result_view.is_none();
-    let notice_height = if area.height <= 14 { 1 } else { 2 };
-    let reserved_rows = if dashboard_visible {
+    let notice_height = if console_visible {
+        0
+    } else if area.height <= 14 {
+        1
+    } else {
+        2
+    };
+    let reserved_rows = if console_visible {
+        header_height + 6 // Console border, metadata, marker and one output row.
+    } else if dashboard_visible {
         2 + notice_height + 6
     } else {
         7
     };
     let max_footer = area.height.saturating_sub(reserved_rows).clamp(1, 5);
-    let hints = if dashboard_visible && max_footer == 1 {
-        if picker.watch.is_some() {
-            "W Stop · ? Help · q Quit".into()
-        } else {
-            "Enter Days · ? Help · q Quit".into()
-        }
-    } else {
-        shortcuts(picker, task, area.width)
-    };
+    let compact_dashboard = dashboard_visible && max_footer == 1;
+    let hints = shortcuts(picker, task, area.width, compact_dashboard);
     let keys = shortcut_lines(&hints, area.width, theme);
     let footer_height = u16::try_from(keys.len())
         .unwrap_or(max_footer)
         .clamp(1, max_footer);
     let [header, body, notice, footer] = Layout::vertical([
-        Constraint::Length(2),
+        Constraint::Length(header_height),
         Constraint::Min(3),
         Constraint::Length(notice_height),
         Constraint::Length(footer_height),
@@ -68,6 +76,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
     draw_header(frame, picker, task, header);
     if picker.show_help {
         draw_help(frame, picker, body);
+    } else if let Some(console) = &mut picker.console {
+        console.draw(theme, frame, body);
     } else if picker.benchmark.open {
         let task_cancelling = task.is_some_and(Task::is_cancelled);
         benchmark::view::draw(theme, frame, &mut picker.benchmark, task_cancelling, body);
@@ -97,7 +107,9 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         }
     }
 
-    draw_status(frame, picker, task, notice);
+    if notice_height > 0 {
+        draw_status(frame, picker, task, notice);
+    }
     frame.render_widget(Paragraph::new(keys), footer);
     if picker.confirm_create
         && let Some((year, day)) = picker.puzzle()
@@ -217,7 +229,12 @@ fn draw_header(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area
             }
         }
     }
-    frame.render_widget(Paragraph::new(vec![identity, session]), area);
+    let lines = if area.height == 1 && picker.watch.is_some() {
+        vec![session]
+    } else {
+        vec![identity, session]
+    };
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
 fn append_right(line: &mut Line<'static>, mut tail: Line<'static>, width: usize) {
@@ -235,6 +252,8 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
             "Benchmark: d Details  r Rerun  e Edit  Tab Switch part/phase\n",
             "Benchmark: Record row is fixed off in demo (nothing is saved)\n",
             "History: Space Pin baseline  Compare: y Confirm cross-env\n",
+            "l Console  ↑/↓ or PgUp/PgDn Scroll  Home Top  End/f Follow\n",
+            "Console: Esc Back  ? Help\n",
             "Esc / Backspace  Back    q / Ctrl+C  Quit"
         )
     } else {
@@ -256,6 +275,8 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
             "  Tab / p  Part/phase    e  Edit    Space  Toggle Record row\n",
             "  Space  Pin    y  Confirm cross-env    w  Warnings    m  Load more\n",
             "  Esc / c / x  Cancel running benchmark\n",
+            "l Console  ↑/↓ or PgUp/PgDn Scroll  Home Top  End/f Follow\n",
+            "Console: R Rerun shown target  Esc Back  ? Help\n",
             "x  Cancel runner    Esc / Backspace  Back    q / Ctrl+C  Quit\n",
             "W Watch selected run or displayed test / stop watch\n",
             "D Open watched result or diagnostics"
@@ -273,7 +294,15 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
     frame.render_widget(paragraph.scroll((picker.help_scroll, 0)).block(block), area);
 }
 
-fn shortcuts(picker: &Picker, task: Option<&Task>, width: u16) -> String {
+fn shortcuts(picker: &Picker, task: Option<&Task>, width: u16, compact_dashboard: bool) -> String {
+    if compact_dashboard {
+        let primary = if picker.watch.is_some() {
+            "W Stop"
+        } else {
+            "Enter"
+        };
+        return format!("{primary} · l Console · ? · q");
+    }
     if picker.show_help {
         return if picker.watch.is_some() {
             "W Stop watch · ↑/↓ Scroll · ? / Esc Close help · q Quit".into()
@@ -298,10 +327,40 @@ fn shortcuts(picker: &Picker, task: Option<&Task>, width: u16) -> String {
         return "y Create  ·  Esc Back".into();
     }
 
+    if let Some(console) = &picker.console {
+        let mut actions = Vec::new();
+        if task.is_some_and(|task| task.request.can_cancel() && !task.is_cancelled()) {
+            actions.push("x Cancel");
+        }
+        if task.is_none() && console.target().is_some() {
+            actions.push("R Rerun");
+        }
+        if picker.watch.is_some() {
+            actions.push("W Stop");
+        } else if task.is_none() && picker.watch_target().is_some() {
+            actions.push("W Watch");
+        }
+        if width < 60 {
+            return format!(
+                "↑/↓ PgUp/PgDn · Home End/f\nEsc Back · ? Help · q Quit\n{}",
+                actions.join(" · ")
+            );
+        }
+        actions.extend([
+            "↑/↓ Scroll",
+            "PgUp/PgDn Page",
+            "Home Top",
+            "End/f Follow",
+            "Esc Back",
+            "? Help",
+            "q Quit",
+        ]);
+        return actions.join(" · ");
+    }
     let narrow = width < 60;
     let navigation = navigation_hint(picker, narrow);
     // Keep global controls first so they stay visible if the footer overflows.
-    let mut actions = vec!["? Help", "q Quit"];
+    let mut actions = vec!["l Console", "? Help", "q Quit"];
     if picker.watch.is_some() {
         actions.push("W Stop");
         if picker.watched_result().is_some() {

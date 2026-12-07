@@ -42,6 +42,41 @@ compares files larger than 64 MiB by size and modification time.
 
 [README](../README.md#watch-mode) lists ignored paths and platform limits.
 
+## Live console
+
+Press `l` on the dashboard, puzzle picker, result, or diagnostics screen to
+open the Console during or after a run or test. It opens the displayed result's
+attempt when available, or the latest attempt otherwise. The demo shows the
+empty state. The header shows the target, attempt number, status, elapsed time,
+and whether the view is following new output. Each row is labelled `out`
+(stdout) or `err` (stderr).
+
+| Key | Action |
+| --- | --- |
+| ↑ / ↓, PgUp / PgDn | Scroll by row or page and pause following |
+| Home | Go to the earliest retained output and pause following |
+| End / f | Follow the latest output |
+| R | Rerun the displayed target when idle |
+| x | Cancel the active execution |
+| W | Watch the displayed target or stop the current watch |
+| Esc | Return to the previous screen |
+| ? | Show keyboard shortcuts |
+| q / Ctrl+C | Quit the TUI |
+
+Manual reruns and watched executions start fresh attempts. A cancelled watch
+attempt stays visible until its replacement starts. The TUI keeps the
+latest attempt for up to eight targets, identified by operation, year, day, and
+part selection. Each attempt retains up to 2,000 lines and 256 KiB of text.
+Long output lines are split at about 4 KiB before display wrapping. An omission
+marker reports when older lines have been dropped. Console output stays in
+memory for the TUI session and is never persisted by the Console.
+
+Rust stdout is line-buffered. Output from `print!` may wait for a newline or
+an explicit flush. Stdout and stderr are read separately, so their relative
+order is approximate. TUI tests run with `--nocapture`, and parallel tests may
+interleave their output. CLI `aoc test` keeps its existing behavior. Benchmarks
+do not stream output to the Console.
+
 ## Calendar legend
 
 Each calendar cell shows the day number, one local status marker, and two

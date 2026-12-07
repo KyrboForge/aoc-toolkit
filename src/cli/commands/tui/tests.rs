@@ -22,6 +22,18 @@ pub(super) fn press(picker: &mut Picker, code: KeyCode) -> Option<Request> {
     picker.handle_key(KeyEvent::new(code, KeyModifiers::NONE), false)
 }
 
+#[test]
+fn console_opens_while_busy_and_returns_to_the_result() {
+    let mut picker = loaded_picker();
+    show_solver_result(&mut picker, 2, [Some("synthetic answer"), None]);
+    picker.handle_key(KeyCode::Char('l').into(), true);
+    let console = screen(&mut picker, 28, 10);
+    assert!(console.contains("Console"), "{console}");
+    assert!(console.contains("No execution output"), "{console}");
+    press(&mut picker, KeyCode::Esc);
+    assert!(screen(&mut picker, 80, 20).contains("synthetic answer"));
+}
+
 pub(super) fn screen(picker: &mut Picker, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal
@@ -712,4 +724,5 @@ fn test_action_matches_day_and_part_and_can_repeat_report() {
     assert!(Request::Test((2025, 12), Some(2)).can_cancel());
 }
 
+mod console;
 mod lifecycle;

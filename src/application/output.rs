@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+#[cfg(any(feature = "tui", test))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -8,6 +9,7 @@ const MAX_BYTES: usize = 256 * 1024;
 const MAX_LINE_BYTES: usize = 4 * 1024;
 const MAX_ESCAPE_CHARS: usize = 4096;
 
+#[cfg(any(feature = "tui", test))]
 static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,23 +29,16 @@ pub(crate) enum OutputStatus {
 #[derive(Clone)]
 pub(crate) struct OutputLog(Arc<Mutex<Buffer>>);
 
+#[derive(Clone)]
 pub(crate) struct OutputLine {
     pub(crate) sequence: u64,
-    #[allow(
-        dead_code,
-        reason = "The live console view labels streams in the next slice"
-    )]
     pub(crate) stream: OutputStream,
     pub(crate) text: String,
 }
 
-#[allow(
-    dead_code,
-    reason = "The live console view consumes this read API in the next slice"
-)]
+#[cfg(any(feature = "tui", test))]
 pub(crate) struct OutputView<'a> {
     pub(crate) attempt: u64,
-    pub(crate) started: Instant,
     pub(crate) elapsed: Duration,
     pub(crate) status: OutputStatus,
     pub(crate) lines: &'a VecDeque<OutputLine>,
@@ -51,11 +46,8 @@ pub(crate) struct OutputView<'a> {
     pub(crate) revision: u64,
 }
 
+#[cfg(any(feature = "tui", test))]
 impl OutputView<'_> {
-    #[allow(
-        dead_code,
-        reason = "The live console view renders this marker in the next slice"
-    )]
     pub(crate) fn omission_marker(&self) -> Option<String> {
         (self.omitted_lines > 0)
             .then(|| format!("[earlier output omitted: {} lines]", self.omitted_lines))
@@ -63,6 +55,7 @@ impl OutputView<'_> {
 }
 
 struct Buffer {
+    #[cfg(any(feature = "tui", test))]
     attempt: u64,
     started: Instant,
     ended: Option<Duration>,
@@ -77,10 +70,7 @@ struct Buffer {
 }
 
 impl OutputLog {
-    #[allow(
-        dead_code,
-        reason = "The live console worker creates attempts in the next slice"
-    )]
+    #[cfg(any(feature = "tui", test))]
     pub(crate) fn new() -> Self {
         Self(Arc::new(Mutex::new(Buffer {
             attempt: NEXT_ATTEMPT.fetch_add(1, Ordering::Relaxed),
@@ -142,16 +132,19 @@ impl OutputLog {
         }
     }
 
+    /// Reconcile the outcome when cancellation or a worker failure follows capture.
+    #[cfg(feature = "tui")]
+    pub(crate) fn settle(&self, status: OutputStatus) {
+        self.finish(status);
+        self.0.lock().unwrap().status = status;
+    }
+
     /// Borrows the retained lines without copying. The callback holds the log lock.
-    #[allow(
-        dead_code,
-        reason = "The live console view consumes this read API in the next slice"
-    )]
+    #[cfg(any(feature = "tui", test))]
     pub(crate) fn read<R>(&self, render: impl FnOnce(OutputView<'_>) -> R) -> R {
         let buffer = self.0.lock().unwrap();
         render(OutputView {
             attempt: buffer.attempt,
-            started: buffer.started,
             elapsed: buffer.ended.unwrap_or_else(|| buffer.started.elapsed()),
             status: buffer.status,
             lines: &buffer.lines,
@@ -171,6 +164,7 @@ impl Buffer {
                 .filter(|entry| entry.text.len() + size <= MAX_LINE_BYTES)
         });
         let entry = if let Some(entry) = existing {
+            debug_assert_eq!(entry.stream, stream);
             entry
         } else {
             *line = Some(self.next_line);
@@ -322,6 +316,7 @@ mod tests {
 
     #[test]
     fn partial_lines_keep_first_byte_order_and_stream_identity() {
+        let started = Instant::now();
         let log = OutputLog::new();
         assert!(log.push(Stdout, b"\xe2"));
         assert!(log.push(Stderr, b"err"));
@@ -348,7 +343,7 @@ mod tests {
         let (attempt, revision, elapsed) = log.read(|view| {
             assert_eq!(view.status, Finished);
             assert_eq!(view.lines[3].text, "part�");
-            assert!(view.elapsed <= view.started.elapsed());
+            assert!(view.elapsed <= started.elapsed());
             (view.attempt, view.revision, view.elapsed)
         });
         log.finish(Failed);
