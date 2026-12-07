@@ -23,6 +23,8 @@ Cargo aliases live in .cargo/config.toml and are shared with CI. Use cargo test-
 
 Add unit and integration tests for new behavior. Test generated projects in temporary directories, using synthetic inputs and mocked HTTP; never require a real Advent of Code session for CI. Do not commit inputs, answers or credentials. Keep the CLI and future TUI separate from application logic.
 
+Terminal recordings and screenshots are generated as described in [demos/README.md](demos/README.md).
+
 ## Language adapters
 
 Read [architecture](docs/architecture.md), [language support](docs/language-support.md) and [adding a language](docs/contributing/adding-a-language.md). Agree on the integration contract before implementing an additional language.

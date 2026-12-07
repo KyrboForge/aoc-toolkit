@@ -6,6 +6,7 @@ authors = ["Kacper 'Obryk' Obrycki"]
 description = "A toolkit for solving Advent of Code problems"
 license = "MIT"
 repository = "https://github.com/KyrboForge/aoc-toolkit"
+exclude = ["/demos", "/tests/demo.rs", "/docs/assets"]
 
 [lints]
 rust = { unsafe_code = "forbid" }

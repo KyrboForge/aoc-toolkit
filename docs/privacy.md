@@ -124,6 +124,6 @@ Caveats for CI:
 ## Maintainer verification checklist before release
 
 - Run `cargo fmt-check`, `cargo lint`, `cargo lint-core`, `cargo test-all`, and `cargo check-all` (plus feature-isolated test targets) using synthetic offline fixtures only.
-- Run `cargo package --locked --list` and inspect the file list carefully (`Cargo.toml` does not set `include`/`exclude`, so any untracked or non-ignored files in the working tree must not leak into the tarball when packaging).
+- Run `cargo package --locked --list` and inspect the file list carefully (`Cargo.toml` excludes only the demo sources, `tests/demo.rs` and `docs/assets/`, so any other untracked or non-ignored files in the working tree must not leak into the tarball when packaging).
 - Confirm no real session tokens, `.env` files, personal AoC inputs, answers, or puzzle prose exist in the repository, docs, templates, or demo data.
 - Verify `aoc privacy` unit/integration tests and hook-chaining behavior on temporary repositories without touching global Git config or real caches.

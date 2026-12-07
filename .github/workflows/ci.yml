@@ -123,6 +123,10 @@ jobs:
           for template in templates/shared/AGENTS.md.j2 templates/shared/CLAUDE.md.j2 templates/shared/aoc.toml.j2 templates/rust/project/Cargo.toml.j2 templates/rust/puzzle/day.rs.j2 templates/rust/puzzle/year.rs.j2; do
             grep -Fx "$template" /tmp/aoc-package-files
           done
+          if grep -E '^(demos/|docs/assets/|tests/demo\.rs$)' /tmp/aoc-package-files; then
+            echo "demo assets must not be packaged" >&2
+            exit 1
+          fi
 
   ci-gate:
     name: CI Gate
