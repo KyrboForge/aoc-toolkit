@@ -1,10 +1,26 @@
 # Rust build artifacts
 /target/
 
-# Local AoC Toolkit state
+# Advent of Code privacy
+input.txt
+*.input.txt
+/inputs/**/*.txt
+/input/**/*.txt
+puzzle.md
+puzzle.html
+puzzle.txt
+!**/*example*/**/input.txt
+!**/*example*/**/*.input.txt
+!**/*example*/**/puzzle.md
+!**/*example*/**/puzzle.html
+!**/*example*/**/puzzle.txt
+!*example*.input.txt
+!/inputs/**/*example*.txt
+!/inputs/**/*example*/**/*.txt
+!/input/**/*example*.txt
+!/input/**/*example*/**/*.txt
 /.aoc-toolkit/
-
-# Credentials
+*/**/.aoc-toolkit/
 .env
 .env.*
 !.env.example

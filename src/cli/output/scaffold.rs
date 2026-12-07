@@ -10,6 +10,12 @@ pub(crate) fn print_init_report(report: &InitReport) {
     print_files(&report.root, &report.created_files, "Created files", "+");
 }
 
+pub(crate) fn print_privacy_hint() {
+    println!(
+        "Run `aoc privacy install-hooks` to add Git privacy hooks (`aoc init --privacy-hooks` does it during setup)."
+    );
+}
+
 pub(crate) fn print_new_report(report: &NewReport) {
     println!("✓ Created solver for {} day {}", report.year, report.day);
 

@@ -128,6 +128,7 @@ fn execute(command: Commands) -> Result<ExitCode, CliError> {
                 ExitCode::FAILURE
             })
         }
+        Commands::Privacy(args) => commands::privacy::execute(args),
         Commands::Progress(args) => {
             commands::progress::execute(&args)?;
 

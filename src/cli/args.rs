@@ -3,6 +3,7 @@ use super::commands::{
 };
 use crate::cli::commands::browser::BrowserArgs;
 use crate::cli::commands::new::NewArgs;
+use crate::cli::commands::privacy::PrivacyArgs;
 use crate::cli::commands::progress::ProgressArgs;
 use crate::cli::commands::setup::SetupArgs;
 use clap::{Parser, Subcommand};
@@ -42,6 +43,9 @@ pub enum Commands {
 
     /// Fetch puzzle inputs into the global cache
     Fetch(FetchArgs),
+
+    /// Audit Git content and install local privacy guards
+    Privacy(PrivacyArgs),
 
     /// Read or synchronize verified Advent of Code stars
     Progress(ProgressArgs),
