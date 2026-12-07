@@ -13,6 +13,35 @@ const PUZZLE: (usize, usize) = (2025, 12);
 const RERUN: KeyCode = KeyCode::Char('R');
 
 #[test]
+fn watched_run_records_progress_and_keeps_using_only_the_prepared_cache() {
+    in_isolated_child(
+        "watched_run_records_progress_and_keeps_using_only_the_prepared_cache",
+        |root| {
+            let project = fixture(root);
+            fs::write(root.join("src/main.rs"), RUNNER).unwrap();
+            let mut picker = loaded_picker();
+            press(&mut picker, KeyCode::Enter);
+            press(&mut picker, KeyCode::Down);
+            let request = press(&mut picker, KeyCode::Char('W')).unwrap();
+            picker.started(&request);
+            picker.finish_task(Task::spawn(Arc::clone(&project), request).unwrap());
+
+            let run = picker.watch.as_mut().unwrap().next(None).unwrap();
+            picker.finish_task(Task::spawn(Arc::clone(&project), run.clone()).unwrap());
+            press(&mut picker, KeyCode::Char('D'));
+            assert!(screen(&mut picker, 100, 24).contains("synthetic runner answer"));
+            assert!(root.join(".aoc-toolkit/progress/rust.json").is_file());
+
+            fs::remove_file(root.join("cache/inputs/123/2025/12.txt")).unwrap();
+            picker.finish_task(Task::spawn(project, run).unwrap());
+            assert!(screen(&mut picker, 100, 24).contains("No cached input"));
+            assert!(picker.watch.is_some());
+            assert!(!root.join("cache/download.lock").exists());
+        },
+    );
+}
+
+#[test]
 fn dashboard_retries_the_last_test_after_a_run() {
     let mut picker = loaded_picker();
     picker.started(&Request::Run(PUZZLE, None));
@@ -178,7 +207,7 @@ fn real_run_worker_retries_compile_error_panic_and_report_error() {
                 assert!(output.contains(expected), "{output}");
                 if expected == "progress report" {
                     assert!(output.contains("R Retry"), "{output}");
-                    assert!(!picker.recent.contains_key(&PUZZLE));
+                    assert!(picker.recent_run(PUZZLE).is_none());
                 }
             }
             assert!(!root.join("cache/download.lock").exists());
@@ -236,14 +265,13 @@ fn fixture(root: &Path) -> Arc<Project> {
         "[package]\nname = 'synthetic-tui-fixture'\nversion = '0.1.0'\nedition = '2024'\n",
     )
     .unwrap();
-    Arc::new(Project {
-        root: root.to_path_buf(),
-        config: toml::from_str(
-            "schema_version = 1\n[project]\nlanguage = 'rust'\nsolutions = 'src'\n\
-             [runner]\nmanifest = 'Cargo.toml'\nprofile = 'dev'\n",
-        )
-        .unwrap(),
-    })
+    fs::write(
+        root.join("aoc.toml"),
+        "schema_version = 1\n[project]\nlanguage = 'rust'\nsolutions = 'src'\n\
+         [runner]\nmanifest = 'Cargo.toml'\nprofile = 'dev'\n",
+    )
+    .unwrap();
+    Arc::new(Project::discover(root).unwrap())
 }
 
 fn execute(picker: &mut Picker, project: &Arc<Project>, request: &Request) {

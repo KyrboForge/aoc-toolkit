@@ -10,6 +10,7 @@ pub use progress_report::{
 
 use crate::project::{Language, Project};
 use crate::{ClientError, InputStore, adapters};
+use std::path::Path;
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -115,37 +116,58 @@ fn execute_inner(
     let days = decode_plan(&output.stdout)?;
     let inputs = prepare_inputs(&days, cancelled)?.ok_or(RunError::Cancelled)?;
 
-    let (status, progress_bytes, execution_bytes, stderr) = match project.config.project.language {
-        Language::Rust if request_report => {
-            let reports = adapters::rust::run_with_report(
-                project,
-                options,
-                inputs.account_root(),
-                cancelled,
-                include_answers,
-            )?
-            .ok_or(RunError::Cancelled)?;
+    if request_report {
+        return run_prepared(
+            project,
+            options,
+            &days,
+            inputs.account_root(),
+            cancelled,
+            include_answers,
+            cancelled.is_some(),
+        );
+    }
 
-            (
-                reports.status,
-                reports.progress,
-                reports.execution,
-                reports.stderr,
-            )
-        }
-        Language::Rust => (
-            adapters::rust::run(project, options, inputs.account_root())?,
-            None,
-            None,
-            Vec::new(),
-        ),
+    let status = match project.config.project.language {
+        Language::Rust => adapters::rust::run(project, options, inputs.account_root())?,
     };
 
-    let progress_report = progress_bytes
+    Ok(RunExecution {
+        status,
+        progress_report: None,
+        execution_report: None,
+        diagnostics: String::new(),
+    })
+}
+
+/// Runs the planned `days` with already prepared inputs and loads the reports.
+/// With `capture`, a cancellable runner does not use the terminal streams.
+pub(super) fn run_prepared(
+    project: &Project,
+    options: &RunOptions,
+    days: &[(usize, usize)],
+    input_dir: &Path,
+    cancelled: Option<&AtomicBool>,
+    include_answers: bool,
+    capture: bool,
+) -> Result<RunExecution, RunError> {
+    let reports = adapters::run_with_report(
+        project,
+        options,
+        input_dir,
+        cancelled,
+        include_answers,
+        capture,
+    )?
+    .ok_or(RunError::Cancelled)?;
+
+    let progress_report = reports
+        .progress
         .as_deref()
-        .map(|bytes| ProgressReport::decode(bytes, &days, options.part))
+        .map(|bytes| ProgressReport::decode(bytes, days, options.part))
         .transpose()?;
-    let execution_report = execution_bytes
+    let execution_report = reports
+        .execution
         .as_deref()
         .map(|bytes| {
             RunnerExecutionReport::decode(bytes, progress_report.as_ref(), include_answers)
@@ -153,10 +175,10 @@ fn execute_inner(
         .transpose()?;
 
     Ok(RunExecution {
-        status,
+        status: reports.status,
         progress_report,
         execution_report,
-        diagnostics: String::from_utf8_lossy(&stderr).into_owned(),
+        diagnostics: String::from_utf8_lossy(&reports.stderr).into_owned(),
     })
 }
 

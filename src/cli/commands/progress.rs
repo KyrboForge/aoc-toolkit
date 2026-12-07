@@ -1,10 +1,13 @@
 use std::env;
+use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use clap::Args;
 
 use crate::application::progress::{
-    EditionProgress, LocalProgress, LocalProgressStore, ReadmeWriteError, StarSyncOutcome,
-    cached_stars, current_edition_year, registered_days, sync_stars, update_readme,
+    EditionProgress, LocalProgress, LocalProgressStore, ReadmeWriteError, StarSnapshot, StarStore,
+    StarSyncError, StarSyncOutcome, cached_stars, current_edition_year, registered_days,
+    registered_days_cancellable, sync_stars, update_readme,
 };
 use crate::cli::{error::CliError, output};
 use crate::project::{Project, ProjectError};
@@ -176,6 +179,37 @@ pub(crate) fn update_readme_after_run(
     Ok(())
 }
 
+pub(super) fn update_readme_after_watch_run(
+    project: &Project,
+    store: &LocalProgressStore,
+    account: Option<NonZeroU64>,
+    shutdown: &AtomicBool,
+) -> Result<(), CliError> {
+    let settings = &project.config.progress.readme;
+    if !settings.enabled || !settings.update_on_run {
+        return Ok(());
+    }
+
+    let registered = registered_days_cancellable(project, shutdown)
+        .ok()
+        .flatten();
+    if shutdown.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    let stars = account
+        .map(|id| StarStore::global().map(|stars| (stars, id)))
+        .transpose()
+        .map_err(StarSyncError::from)?;
+    let markdown = render_all(&store.load()?, registered.as_deref(), |year| {
+        let Some((stars, id)) = &stars else {
+            return Ok(None);
+        };
+        Ok(stars.load(*id, year).map_err(StarSyncError::from)?)
+    })?;
+    update_readme(&project.root, settings, &markdown)?;
+    Ok(())
+}
+
 pub(crate) fn update_readme_after_sync(
     project: &Project,
     store: &LocalProgressStore,
@@ -205,9 +239,25 @@ fn render_all_cached(
     local: &LocalProgress,
     registered: Option<&[(usize, usize)]>,
 ) -> Result<String, CliError> {
+    render_all(local, registered, |year| Ok(cached_stars(year)?))
+}
+
+fn render_all(
+    local: &LocalProgress,
+    registered: Option<&[(usize, usize)]>,
+    mut stars: impl FnMut(usize) -> Result<Option<StarSnapshot>, CliError>,
+) -> Result<String, CliError> {
     let reports = (2015..=current_edition_year())
         .rev()
-        .map(|year| load_progress(year, false, registered, local).map(|(_, report)| report))
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|year| {
+            let snapshot = stars(year)?;
+            Ok(EditionProgress::new(
+                year,
+                registered,
+                local,
+                snapshot.as_ref(),
+            ))
+        })
+        .collect::<Result<Vec<_>, CliError>>()?;
     Ok(output::progress::markdown::render(&reports))
 }

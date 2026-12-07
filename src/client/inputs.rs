@@ -13,6 +13,8 @@ pub enum InputSource {
 
 pub struct InputStore {
     root: PathBuf,
+    #[cfg(feature = "cli")]
+    account_id: u64,
     download_lock: PathBuf,
     token: String,
     http: Option<AocHttpClient>,
@@ -22,6 +24,8 @@ impl InputStore {
     fn new(root: &Path, account_id: u64, token: String) -> Self {
         Self {
             root: root.join("inputs").join(account_id.to_string()),
+            #[cfg(feature = "cli")]
+            account_id,
             download_lock: root.join("download.lock"),
             token,
             http: None,
@@ -61,6 +65,11 @@ impl InputStore {
     #[cfg(feature = "cli")]
     pub(crate) fn account_root(&self) -> &Path {
         &self.root
+    }
+
+    #[cfg(feature = "cli")]
+    pub(crate) fn account_id(&self) -> u64 {
+        self.account_id
     }
 
     /// Returns cached puzzle input or downloads it from Advent of Code.
@@ -166,6 +175,23 @@ fn input_path(account_root: &Path, year: usize, day: usize) -> PathBuf {
     account_root
         .join(year.to_string())
         .join(format!("{day}.txt"))
+}
+
+/// Whether a non-blank input is cached. Never contacts the service.
+#[cfg(feature = "cli")]
+pub(crate) fn has_input(account_root: &Path, year: usize, day: usize) -> Result<bool, ClientError> {
+    InputStore::read_cached(&input_path(account_root, year, day)).map(|input| input.is_some())
+}
+
+/// The input directory and ID of an already verified account, without any request.
+#[cfg(feature = "cli")]
+pub(crate) fn known_account() -> Result<Option<(PathBuf, u64)>, ClientError> {
+    let Some((token, _)) = session::resolve_session()? else {
+        return Ok(None);
+    };
+    let root = cache::root()?;
+    Ok(session::SessionStore::known_account(&root, &token)?
+        .map(|id| (root.join("inputs").join(id.to_string()), id)))
 }
 
 #[cfg(feature = "tui")]

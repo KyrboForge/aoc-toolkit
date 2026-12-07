@@ -4,6 +4,8 @@
 mod benchmark;
 #[path = "cli_workflow/benchmark_history.rs"]
 mod benchmark_history;
+#[path = "cli_workflow/watch.rs"]
+mod watch;
 
 use std::fs;
 use std::path::Path;

@@ -84,7 +84,10 @@ pub(super) fn wait_with_diagnostics(
     Ok(Some((status, diagnostics)))
 }
 
-fn wait_cancellable(command: Command, cancelled: &AtomicBool) -> io::Result<Option<ExitStatus>> {
+pub(super) fn wait_cancellable(
+    command: Command,
+    cancelled: &AtomicBool,
+) -> io::Result<Option<ExitStatus>> {
     Ok(match wait_until(command, cancelled, None)? {
         Wait::Exited(status) => Some(status),
         Wait::Cancelled | Wait::TimedOut => None,

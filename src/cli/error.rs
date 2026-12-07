@@ -42,6 +42,9 @@ pub enum CliError {
     Test(#[from] crate::application::testing::TestError),
 
     #[error(transparent)]
+    Watch(#[from] crate::application::watch::WatchError),
+
+    #[error(transparent)]
     Benchmark(#[from] BenchmarkError),
 
     #[error(transparent)]

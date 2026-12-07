@@ -23,9 +23,16 @@ use crate::application::{
     },
     run::{self, RunExecution, RunOptions},
     testing::{self, TestReport},
+    watch::{
+        execute::{Outcome, Session, execute},
+        monitor::Monitor,
+    },
 };
 use crate::benchmark::history::{BenchmarkRecord, HistoryCursor, HistoryFilter, HistoryPage};
-use crate::cli::commands::progress::{update_readme_after_run, update_readme_after_sync};
+use crate::cli::commands::progress::{
+    update_readme_after_run, update_readme_after_sync, update_readme_after_watch_run,
+};
+use crate::cli::error::CliError;
 use crate::client::{
     cache,
     inputs::is_cached,
@@ -33,12 +40,15 @@ use crate::client::{
 };
 use crate::project::Project;
 
+pub(super) use crate::application::target::{Operation, Target};
+
 use super::{
     benchmark::{
         BenchmarkTaskRequest,
         format::{format_benchmark_error_safe, format_store_error_safe},
     },
     picker::Puzzle,
+    watch::{Inputs, MonitorTask, Prepared},
 };
 
 #[derive(Default)]
@@ -95,6 +105,8 @@ pub(super) struct ProjectData {
 pub(super) enum Request {
     Load,
     Run(Puzzle, Option<u8>),
+    PrepareWatch(Target),
+    Watched(Target, Inputs),
     Benchmark(BenchmarkTaskRequest),
     /// Loads one history page: the first when `None`, otherwise the page after the cursor.
     LoadBenchmarkHistory(Option<HistoryCursor>),
@@ -106,20 +118,6 @@ pub(super) enum Request {
         puzzle: Puzzle,
         force: bool,
     },
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Operation {
-    Run,
-    Test,
-}
-
-/// A repeatable solver action: what a rerun repeats, independent of its outcome.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Target {
-    pub operation: Operation,
-    pub puzzle: Puzzle,
-    pub part: Option<u8>,
 }
 
 impl From<Target> for Request {
@@ -136,6 +134,7 @@ impl Request {
         let (operation, puzzle, part) = match *self {
             Self::Run(puzzle, part) => (Operation::Run, puzzle, part),
             Self::Test(puzzle, part) => (Operation::Test, puzzle, part),
+            Self::Watched(target, _) => return Some(target),
             _ => return None,
         };
         Some(Target {
@@ -149,6 +148,8 @@ impl Request {
         match self {
             Self::Load => "Loading project registry…",
             Self::Run(..) => "Running solver…",
+            Self::PrepareWatch(_) => "Preparing watch…",
+            Self::Watched(..) => "Running watched target…",
             Self::Benchmark(..) => "Running benchmark…",
             Self::LoadBenchmarkHistory(_) => "Loading benchmark history…",
             Self::Test(..) => "Running unit tests…",
@@ -163,12 +164,25 @@ impl Request {
     pub(super) fn can_cancel(&self) -> bool {
         matches!(
             self,
-            Self::Load | Self::Run(..) | Self::Test(..) | Self::Benchmark(..)
+            Self::Load
+                | Self::Run(..)
+                | Self::Test(..)
+                | Self::Benchmark(..)
+                | Self::PrepareWatch(_)
+                | Self::Watched(..)
         )
     }
 
     pub(super) fn is_benchmark(&self) -> bool {
         matches!(self, Self::Benchmark(..))
+    }
+
+    pub(super) fn is_watched(&self) -> bool {
+        matches!(self, Self::Watched(..))
+    }
+
+    pub(super) fn is_watch(&self) -> bool {
+        self.is_watched() || matches!(self, Self::PrepareWatch(_))
     }
 
     fn perform(
@@ -181,6 +195,10 @@ impl Request {
         match self {
             Self::Load => Self::load(project, &store, cancelled),
             Self::Run(puzzle, part) => Self::run(project, &store, puzzle, part, cancelled),
+            Self::PrepareWatch(target) => prepare_watch(project, target, cancelled),
+            Self::Watched(target, inputs) => {
+                Ok(run_watched(project, &store, target, &inputs, cancelled))
+            }
             Self::Benchmark(req) => Self::benchmark(project, req, cancelled, updates),
             Self::LoadBenchmarkHistory(cursor) => {
                 let append = cursor.is_some();
@@ -348,37 +366,103 @@ impl Request {
             Err(error) => return Err(error.to_string()),
         };
 
-        let warning = execution.progress_report.as_ref().and_then(|report| {
-            store.record(report).err().map(message).or_else(|| {
-                if report.days.iter().any(|day| !day.parts.is_empty()) {
-                    update_readme_after_run(project, store).err().map(message)
-                } else {
-                    None
-                }
-            })
+        let (local, warning) = record_execution(&execution, store, || {
+            update_readme_after_run(project, store)
         });
-        let (local, warning) = match store.load() {
-            Ok(mut local) => {
-                if let Some(report) = &execution.progress_report {
-                    local.record(report);
-                }
-                (Some(local), warning)
-            }
-            Err(error) => (None, warning.or_else(|| Some(message(error)))),
-        };
         Ok(Update::Ran {
             puzzle,
             part,
             execution,
             local,
-            account: Account::load(),
+            account: Some(Account::load()),
             warning,
         })
     }
 }
 
+fn prepare_watch(
+    project: &Project,
+    target: Target,
+    cancelled: &AtomicBool,
+) -> Result<Update, String> {
+    let monitor = Monitor::new(project).map_err(message)?;
+    let Some(session) = Session::prepare(project, target.operation, target.options(), cancelled)
+        .map_err(message)?
+    else {
+        return Ok(Update::Cancelled);
+    };
+    let inputs = Inputs {
+        dir: session.input_dir().map(std::path::Path::to_path_buf),
+        account: session.account_id(),
+    };
+    let monitor = MonitorTask::spawn(monitor).map_err(message)?;
+    Ok(Update::WatchReady(Prepared { inputs, monitor }))
+}
+
+fn run_watched(
+    project: &Project,
+    store: &LocalProgressStore,
+    target: Target,
+    inputs: &Inputs,
+    cancelled: &AtomicBool,
+) -> Update {
+    let Target { puzzle, part, .. } = target;
+    let outcome = execute(project, target, inputs.dir.as_deref(), true, cancelled);
+    if cancelled.load(Ordering::Relaxed) {
+        return Update::Cancelled;
+    }
+    match outcome {
+        Outcome::Ran(execution) => {
+            let (local, warning) = record_execution(&execution, store, || {
+                update_readme_after_watch_run(project, store, inputs.account, cancelled)
+            });
+            Update::Ran {
+                puzzle,
+                part,
+                execution,
+                local,
+                account: None,
+                warning,
+            }
+        }
+        Outcome::Tested(report) => Update::Tested {
+            puzzle,
+            part,
+            report,
+        },
+        Outcome::Cancelled => Update::Cancelled,
+        Outcome::Failed(error) => Update::Failed { target, error },
+    }
+}
+
+fn record_execution(
+    execution: &RunExecution,
+    store: &LocalProgressStore,
+    update_readme: impl FnOnce() -> Result<(), CliError>,
+) -> (Option<LocalProgress>, Option<String>) {
+    let warning = execution.progress_report.as_ref().and_then(|report| {
+        store.record(report).err().map(message).or_else(|| {
+            if report.days.iter().any(|day| !day.parts.is_empty()) {
+                update_readme().err().map(message)
+            } else {
+                None
+            }
+        })
+    });
+    match store.load() {
+        Ok(mut local) => {
+            if let Some(report) = &execution.progress_report {
+                local.record(report);
+            }
+            (Some(local), warning)
+        }
+        Err(error) => (None, warning.or_else(|| Some(message(error)))),
+    }
+}
+
 pub(super) enum Update {
     Loaded(ProjectData),
+    WatchReady(Prepared),
     RegistryFailed(String),
     Fetched {
         puzzle: Puzzle,
@@ -390,7 +474,7 @@ pub(super) enum Update {
         part: Option<u8>,
         execution: RunExecution,
         local: Option<LocalProgress>,
-        account: Account,
+        account: Option<Account>,
         warning: Option<String>,
     },
     BenchmarkHistoryLoaded {
@@ -504,22 +588,24 @@ fn message(error: impl std::fmt::Display) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::application::benchmark_history::RecordMode;
     use crate::cli::commands::tui::picker::Picker;
     use crossterm::event::{KeyCode, KeyEvent};
 
-    fn task(
+    pub(in super::super) fn task(
         request: Request,
-        job: impl FnOnce() -> Result<Update, String> + Send + 'static,
+        job: impl FnOnce(&AtomicBool) -> Result<Update, String> + Send + 'static,
     ) -> Task {
         let (_, updates) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancelled);
         Task {
             request,
-            cancelled: Arc::new(AtomicBool::new(false)),
+            cancelled,
             updates,
-            handle: thread::spawn(job),
+            handle: thread::spawn(move || job(&flag)),
         }
     }
 
@@ -528,7 +614,7 @@ mod tests {
         let mut picker = Picker::new(false);
         let request = Request::Run((2025, 12), Some(2));
         picker.started(&request);
-        picker.apply(task(request, || panic!("synthetic worker panic")).finish());
+        picker.apply(task(request, |_| panic!("synthetic worker panic")).finish());
         assert!(picker.result_view.is_some());
         assert!(matches!(
             picker.handle_key(KeyEvent::from(KeyCode::Char('R')), false),
@@ -549,7 +635,7 @@ mod tests {
         let request = Request::Benchmark(config);
         picker.started(&request);
         assert!(picker.benchmark.in_flight.is_some());
-        picker.apply(task(request, || panic!("synthetic worker panic")).finish());
+        picker.apply(task(request, |_| panic!("synthetic worker panic")).finish());
         assert!(picker.benchmark.in_flight.is_none());
         assert_eq!(picker.benchmark.last_config, Some(config));
     }

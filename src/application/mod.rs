@@ -9,4 +9,6 @@ pub mod privacy;
 pub mod progress;
 pub mod run;
 pub mod submission;
+pub(crate) mod target;
 pub(crate) mod testing;
+pub(crate) mod watch;

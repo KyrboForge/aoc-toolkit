@@ -36,7 +36,6 @@ pub fn registered_days(project: &Project) -> Result<Vec<(usize, usize)>, Registr
     decode_output(&output)
 }
 
-#[cfg(feature = "tui")]
 pub(crate) fn registered_days_cancellable(
     project: &Project,
     cancelled: &std::sync::atomic::AtomicBool,
@@ -44,6 +43,7 @@ pub(crate) fn registered_days_cancellable(
     let output = match project.config.project.language {
         Language::Rust => adapters::rust::registry_cancellable(project, cancelled)?,
     };
+    #[cfg(feature = "tui")]
     if let Some(output) = &output
         && !output.status.success()
         && !output.stderr.is_empty()

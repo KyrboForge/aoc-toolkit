@@ -76,6 +76,14 @@ commands supply a bounded stderr tail for the diagnostics view. Cancellable Carg
 on Unix or a Job Object on Windows. The terminal is restored before shutdown
 waits for the worker.
 
+## Watch mode
+
+`application/watch` is shared by `aoc watch` and the TUI and keeps four concerns apart. The monitor turns native filesystem notifications into wake-ups; the debouncer waits for a 300 ms quiet period; a content snapshot of the non-ignored files decides whether anything changed, so atomic saves and the toolkit's own writes do not loop; execution runs one pinned target (operation, year, day, part) through the existing runner and test services. Presentation stays in the frontends.
+
+Only one execution runs at a time. A change during a run cancels it, with a per-run flag separate from shutdown, so a hanging solver cannot block its own fix. Only session preparation may acquire input; every later execution reads the cache directory captured then and never touches credentials or HTTP. Ignore rules and platform limits are listed in the README.
+
+Before each watched execution, the toolkit checks that the project root and validated `aoc.toml` settings still match the loaded project. Restart `aoc` to apply settings changes. Snapshots compare files larger than 64 MiB by size and modification time.
+
 ## Rust managed registries
 
 Both frontends use the same Rust scaffold plan. When adding a solver, the

@@ -11,7 +11,6 @@ pub use super::calendar::DayAvailability;
 pub use calendar_html::CalendarHtmlError;
 pub use edition::{ProgressDay, SolverRegistration, current_edition_year, edition_progress};
 pub use readme::{ReadmeSectionError, ReadmeWriteError, replace_progress_section, update_readme};
-#[cfg(feature = "tui")]
 pub(crate) use registry::registered_days_cancellable;
 pub use registry::{RegistryError, registered_days};
 pub use report::{EditionProgress, ProgressDayReport};

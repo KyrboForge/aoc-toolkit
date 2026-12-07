@@ -1,5 +1,6 @@
 use super::commands::{
     auth::AuthArgs, bench::BenchArgs, fetch::FetchArgs, init::InitArgs, run::RunArgs,
+    watch::WatchArgs,
 };
 use crate::cli::commands::browser::BrowserArgs;
 use crate::cli::commands::new::NewArgs;
@@ -25,6 +26,9 @@ pub enum Commands {
 
     /// Run unit tests for selected puzzle solvers
     Test(RunArgs),
+
+    /// Rerun a solver, or its tests, whenever the project changes
+    Watch(WatchArgs),
 
     /// Benchmark Advent of Code solutions, or inspect and compare saved history
     Bench(BenchArgs),
@@ -70,6 +74,17 @@ mod tests {
         let cli = Cli::try_parse_from(["aoc", "test", "-y", "2026", "-d", "1", "-p", "2"]).unwrap();
         assert!(matches!(cli.command, Some(Commands::Test(_))));
         assert!(Cli::try_parse_from(["aoc", "test", "--all", "--day", "1"]).is_err());
+    }
+
+    #[test]
+    fn watch_uses_run_selectors_without_all() {
+        let cli =
+            Cli::try_parse_from(["aoc", "watch", "-y", "2026", "-d", "1", "-p", "2", "--test"])
+                .unwrap();
+        assert!(matches!(cli.command, Some(Commands::Watch(_))));
+        for flags in [["--all", "--test"], ["--day", "26"], ["--part", "3"]] {
+            assert!(Cli::try_parse_from(["aoc", "watch"].into_iter().chain(flags)).is_err());
+        }
     }
 
     #[test]
