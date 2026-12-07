@@ -37,7 +37,11 @@ pub(crate) fn execute(demo: bool) -> Result<(), CliError> {
                 let Some(privacy_hooks) = welcome::choose_init(&cwd)? else {
                     return Ok(());
                 };
-                super::init::execute_current(privacy_hooks)?;
+                if let Some(error) = super::init::execute_current(privacy_hooks)?
+                    && !welcome::continue_without_hooks(&error)?
+                {
+                    return Ok(());
+                }
                 Project::discover(&cwd)?
             }
             Err(error) => return Err(error.into()),

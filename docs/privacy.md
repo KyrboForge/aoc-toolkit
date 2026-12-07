@@ -31,7 +31,7 @@ Small manually included public examples in test code are not flagged.
   aoc init my-aoc --privacy-hooks
   ```
 
-  The TUI welcome screen offers the same choice: press `i`, then `h` to add the hooks (off by default), then `y`. Hooks need an existing Git repository whose `pre-commit` and `pre-push` hooks are not already in use. Otherwise the project is still created and the command exits with an error explaining what to do: run `git init` and `aoc privacy install-hooks`, or chain existing hooks with `aoc privacy install-hooks --chain`.
+  The TUI welcome screen offers the same choice: press `i`, then `h` to add the hooks (off by default), then `y`. Cancelling the confirmation clears the choice. Hooks need an existing Git repository whose `pre-commit` and `pre-push` hooks are not already in use. If they cannot be installed, the project is still created and the TUI says why before you continue (`Enter`) or quit (`q`); Git is not initialized and existing hooks are not changed. `aoc init --privacy-hooks` instead exits with an error. To finish later, run `git init` and `aoc privacy install-hooks`, or chain existing hooks with `aoc privacy install-hooks --chain`.
 
 - **Existing projects (`.gitignore`)**: append missing privacy ignore patterns without overwriting existing rules:
 
@@ -153,7 +153,7 @@ Confirm CI is green on the release commit. Tests use synthetic data and temporar
 | --- | --- |
 | Findings do not print secrets or input contents | `detects_full_cached_inputs_credentials_and_prose_without_printing_them` |
 | Staged versus unstaged, and outgoing history | `audits_index_and_only_staged_changes_when_requested`, `pre_push_*` |
-| Hooks are opt-in and existing hooks are preserved | `init_installs_hooks_only_when_explicitly_requested`, `privacy_hooks_stay_off_unless_toggled_on_the_confirmation_screen`, `refuses_foreign_hook_without_changing_either_and_honors_hooks_path`, `refuses_shared_hooks_and_non_shell_hooks`, `refuses_symlink_hooks_and_gitignore`, `refuses_inactive_hook_without_modifying_either_hook`, `chained_*` |
+| Hooks are opt-in and existing hooks are preserved | `init_installs_hooks_only_when_explicitly_requested`, `privacy_hooks_stay_off_unless_toggled_on_the_confirmation_screen`, `cancelling_the_confirmation_forgets_the_hook_selection`, `failed_hooks_keep_the_project_without_touching_git`, `hook_failure_notice_explains_and_waits_for_a_choice`, `refuses_foreign_hook_without_changing_either_and_honors_hooks_path`, `refuses_shared_hooks_and_non_shell_hooks`, `refuses_symlink_hooks_and_gitignore`, `refuses_inactive_hook_without_modifying_either_hook`, `chained_*` |
 | Real commits and local pushes are blocked | `hooks_block_real_commit_and_local_push` |
 | No files are deleted or unstaged; example paths are kept | `gitignore_appends_missing_defaults_and_leaves_index_and_files_in_place`, `example_paths_exempt_only_path_rules_in_staged_and_outgoing_content` |
 | Scaffold and migration ignore the same paths | `scaffold_and_migration_use_the_same_privacy_patterns` |

@@ -24,6 +24,28 @@ struct Form {
 
 /// Returns whether to also install privacy hooks, or `None` to leave without initializing.
 pub(super) fn choose_init(cwd: &Path) -> Result<Option<bool>, CliError> {
+    with_terminal(|terminal| event_loop(terminal, cwd, Theme::from_env()))
+}
+
+/// Reports a failed hook install; returns whether to go on into the TUI.
+pub(super) fn continue_without_hooks(error: &CliError) -> Result<bool, CliError> {
+    let theme = Theme::from_env();
+    let reason = error.to_string();
+    with_terminal(|terminal| {
+        loop {
+            terminal.draw(|frame| draw_hook_failure(frame, &reason, theme))?;
+            if let Event::Key(key) = event::read()?
+                && let Some(proceed) = hook_failure_key(key)
+            {
+                return Ok(proceed);
+            }
+        }
+    })
+}
+
+fn with_terminal<T>(
+    screen: impl FnOnce(&mut DefaultTerminal) -> io::Result<T>,
+) -> Result<T, CliError> {
     let mut terminal = match ratatui::try_init() {
         Ok(terminal) => terminal,
         Err(error) => {
@@ -31,11 +53,11 @@ pub(super) fn choose_init(cwd: &Path) -> Result<Option<bool>, CliError> {
             return Err(CliError::Tui(error));
         }
     };
-    let result = event_loop(&mut terminal, cwd, Theme::from_env());
+    let result = screen(&mut terminal);
     let restored = ratatui::try_restore();
-    let choice = result.map_err(CliError::Tui)?;
+    let value = result.map_err(CliError::Tui)?;
     restored.map_err(CliError::Tui)?;
-    Ok(choice)
+    Ok(value)
 }
 
 fn event_loop(
@@ -65,7 +87,7 @@ fn handle_key(key: KeyEvent, form: &mut Form) -> Option<bool> {
         (KeyCode::Char('i'), false) => form.confirming = true,
         (KeyCode::Char('h'), true) => form.privacy_hooks = !form.privacy_hooks,
         (KeyCode::Char('y'), true) => return Some(true),
-        (KeyCode::Esc | KeyCode::Char('n'), true) => form.confirming = false,
+        (KeyCode::Esc | KeyCode::Char('n'), true) => *form = Form::default(),
         _ => {}
     }
     None
@@ -107,12 +129,35 @@ fn draw(frame: &mut Frame<'_>, cwd: &Path, form: &Form, theme: Theme) {
     }
 }
 
+fn hook_failure_key(key: KeyEvent) -> Option<bool> {
+    if should_quit(key) {
+        return Some(false);
+    }
+    (key.kind == KeyEventKind::Press && key.code == KeyCode::Enter).then_some(true)
+}
+
+fn draw_hook_failure(frame: &mut Frame<'_>, reason: &str, theme: Theme) {
+    theme.begin_frame(frame);
+    let lines = vec![
+        Line::from("Project created."),
+        Line::from(badge("Privacy hooks were not installed.", theme.error)),
+        Line::from(""),
+        Line::from(reason),
+        Line::from("Options: aoc privacy install-hooks --help"),
+        Line::from(""),
+        Line::from(theme.chrome("Enter Continue  ·  q Quit")),
+    ];
+    dialog(frame, frame.area(), theme, " Privacy hooks ", lines);
+}
+
 #[cfg(test)]
 mod tests {
     use crossterm::event::KeyModifiers;
     use ratatui::{Terminal, backend::TestBackend};
 
-    use super::{Form, KeyCode, KeyEvent, Path, Theme, draw, handle_key};
+    use super::{
+        Form, KeyCode, KeyEvent, Path, Theme, draw, draw_hook_failure, handle_key, hook_failure_key,
+    };
 
     fn press(code: KeyCode, form: &mut Form) -> Option<bool> {
         handle_key(KeyEvent::new(code, KeyModifiers::NONE), form)
@@ -145,6 +190,47 @@ mod tests {
         assert!(form.privacy_hooks);
         press(KeyCode::Char('h'), &mut form);
         assert!(!form.privacy_hooks);
+    }
+
+    #[test]
+    fn cancelling_the_confirmation_forgets_the_hook_selection() {
+        for cancel in [KeyCode::Esc, KeyCode::Char('n')] {
+            let mut form = Form::default();
+            press(KeyCode::Char('i'), &mut form);
+            press(KeyCode::Char('h'), &mut form);
+            press(cancel, &mut form);
+            press(KeyCode::Char('i'), &mut form);
+            assert!(!form.privacy_hooks);
+        }
+    }
+
+    #[test]
+    fn hook_failure_notice_explains_and_waits_for_a_choice() {
+        let mut terminal = Terminal::new(TestBackend::new(72, 16)).unwrap();
+        terminal
+            .draw(|frame| draw_hook_failure(frame, "synthetic reason", Theme::default()))
+            .unwrap();
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        for text in [
+            "Project created.",
+            "Privacy hooks were not installed.",
+            "synthetic reason",
+            "Enter Continue",
+        ] {
+            assert!(screen.contains(text), "{text}");
+        }
+
+        let key = |code| hook_failure_key(KeyEvent::new(code, KeyModifiers::NONE));
+        assert_eq!(key(KeyCode::Enter), Some(true));
+        assert_eq!(key(KeyCode::Char('q')), Some(false));
+        // The `y` that confirmed initialization must not dismiss the notice if repeated.
+        assert_eq!(key(KeyCode::Char('y')), None);
     }
 
     #[test]
