@@ -120,6 +120,7 @@ fn event_loop(
                 }
             }
             if let Some(request) = picker.handle_key(key, task.is_some())
+                && task.is_none()
                 && let Some(project) = project
             {
                 *task = Some(Task::spawn(Arc::clone(project), request.clone())?);

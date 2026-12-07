@@ -118,7 +118,10 @@ Run `aoc tui` from an existing Advent of Code project. The dashboard shows
 the latest unlocked day, registration progress, cached verified stars, and
 the last run from the current session. Select a day or part, fetch the selected
 input, create a solver, open the puzzle in a browser, or rerun the previous
-selection. The result view shows answers, timings, and available diagnostics.
+run or test with `R`. In a result view, `R` repeats the shown run or test, or
+reloads the project from registry diagnostics. A run or test that cannot
+produce a result opens its diagnostics, where `R` retries it. The result view
+shows answers, timings, and available diagnostics.
 Use `c` to copy the currently available answer, or `1` or `2` to copy a
 specific part. Run `aoc tui --demo` for offline sample data without a project.
 
