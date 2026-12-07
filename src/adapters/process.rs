@@ -217,13 +217,18 @@ pub(super) fn live_output_observing<T: Default + Send + 'static>(
         #[cfg(not(windows))]
         child.try_wait()
     });
-    let deadline = Instant::now() + Duration::from_millis(500);
-    while !(stdout.thread.is_finished() && stderr.thread.is_finished()) && Instant::now() < deadline
-    {
-        thread::sleep(Duration::from_millis(5));
+    let readers_finished = || stdout.thread.is_finished() && stderr.thread.is_finished();
+    let exited = matches!(outcome, Ok(Wait::Exited(_)));
+    drain_pipes_until(|| readers_finished() || (exited && cancelled.load(Ordering::Relaxed)));
+    let mut interrupted = cancelled.load(Ordering::Relaxed);
+    if exited && (interrupted || !readers_finished()) {
+        // The group may already be empty by the time the readers finish.
+        let _ = child.start_kill();
+        drain_pipes_until(readers_finished);
+        interrupted |= cancelled.load(Ordering::Relaxed);
     }
-    // shortcut: A silent lingering descendant can keep one reader per inherited pipe blocked.
-    // Taking the capture revokes access to this phase's log before the next phase starts.
+    // shortcut: Descendants that escaped the group can still hold inherited pipes open.
+    // Taking the captures revokes their readers' access to this phase's log.
     let stdout = stdout.take();
     let stderr = stderr.take();
     if matches!(stdout_mode, LiveStdout::Human) {
@@ -234,6 +239,9 @@ pub(super) fn live_output_observing<T: Default + Send + 'static>(
     let Wait::Exited(status) = outcome? else {
         return Ok(None);
     };
+    if interrupted {
+        return Ok(None);
+    }
     let (stdout, observer) = stdout.into_output()?;
     let stderr = if status.success() {
         Vec::new()
@@ -248,6 +256,13 @@ pub(super) fn live_output_observing<T: Default + Send + 'static>(
         },
         observer,
     )))
+}
+
+fn drain_pipes_until(done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while !done() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 const MACHINE_STDOUT_LIMIT: usize = 4 * 1024 * 1024;
@@ -578,8 +593,9 @@ pub(super) mod tests {
         });
     }
 
-    #[test]
-    fn inherited_pipes_do_not_hold_up_the_completed_attempt() {
+    fn descendant_attempt(
+        during_drain: impl FnOnce(&AtomicBool, &mut TcpStream),
+    ) -> (Option<std::process::Output>, bool) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let mut command = fixture_command();
@@ -588,23 +604,71 @@ pub(super) mod tests {
             .env(LIVE_MODE, "descendant")
             .env(FIXTURE_ADDRESS, listener.local_addr().unwrap().to_string());
         let log = OutputLog::new();
+        let cancelled = AtomicBool::new(false);
         let (send, receive) = mpsc::channel();
         thread::scope(|scope| {
-            scope.spawn(|| {
-                send.send(live_output(
-                    command,
-                    &AtomicBool::new(false),
-                    &log,
-                    LiveStdout::Human,
-                ))
-                .unwrap();
+            let cancelled = &cancelled;
+            scope.spawn(move || {
+                send.send(live_output(command, cancelled, &log, LiveStdout::Machine))
+                    .unwrap();
             });
+            let mut leader = accept_fixture(&listener).unwrap();
             let mut connection = accept_fixture(&listener).unwrap();
+            leader
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            leader.write_all(b"1").unwrap();
+            assert!(closed(&mut leader), "leader still running");
+            during_drain(cancelled, &mut connection);
             let result = receive.recv_timeout(Duration::from_secs(5));
-            // Always release the descendant before asserting, including upon timeout.
+            let disconnected = closed(&mut connection);
+            // Release the descendant if cleanup failed.
             let _ = connection.write_all(b"1");
-            assert!(result.unwrap().unwrap().unwrap().status.success());
+            (result.unwrap().unwrap(), disconnected)
+        })
+    }
+
+    // An exiting or killed process closes its socket; Windows may reset it instead.
+    fn closed(socket: &mut TcpStream) -> bool {
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        match socket.read(&mut [0]) {
+            Ok(read) => read == 0,
+            Err(error) => error.kind() == io::ErrorKind::ConnectionReset,
+        }
+    }
+
+    #[test]
+    fn kills_lingering_descendant_and_preserves_success() {
+        let (output, disconnected) = descendant_attempt(|_, _| {});
+        assert!(output.unwrap().status.success());
+        assert!(disconnected, "descendant still running");
+    }
+
+    #[test]
+    fn cancels_during_post_exit_drain() {
+        let (output, disconnected) = descendant_attempt(|cancelled, _| {
+            thread::sleep(Duration::from_millis(100));
+            cancelled.store(true, Ordering::Relaxed);
         });
+        assert!(output.is_none());
+        assert!(disconnected, "descendant still running");
+    }
+
+    #[test]
+    fn captures_delayed_machine_stdout_after_leader_exit() {
+        let (output, disconnected) = descendant_attempt(|_, connection| {
+            thread::sleep(Duration::from_millis(100));
+            connection.write_all(b"1").unwrap();
+        });
+        let output = output.unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).lines().last(),
+            Some("late descendant output: test")
+        );
+        assert!(disconnected, "descendant still running");
     }
 
     pub(in crate::adapters) fn accept_fixture(listener: &TcpListener) -> io::Result<TcpStream> {
@@ -670,10 +734,6 @@ pub(super) mod tests {
             assert!(child.wait().unwrap().success());
         }
     }
-    #[expect(
-        clippy::zombie_processes,
-        reason = "The fixture must exit with a descendant that still owns both pipes"
-    )]
     fn live_fixture(mode: &str) {
         match mode {
             "volume" => {
@@ -687,6 +747,10 @@ pub(super) mod tests {
                 std::process::exit(1);
             }
             "descendant" => {
+                let mut leader = TcpStream::connect(env::var(FIXTURE_ADDRESS).unwrap()).unwrap();
+                leader
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap();
                 let _ = fixture_command()
                     .arg("--nocapture")
                     .env(LIVE_MODE, "inherited")
@@ -694,6 +758,8 @@ pub(super) mod tests {
                     .stderr(Stdio::inherit())
                     .spawn()
                     .unwrap();
+                leader.read_exact(&mut [0]).unwrap();
+                std::process::exit(0);
             }
             "wait" | "inherited" => {
                 if mode == "wait" {
@@ -711,9 +777,10 @@ pub(super) mod tests {
                 socket
                     .set_read_timeout(Some(Duration::from_secs(10)))
                     .unwrap();
-                let _ = socket.read(&mut [0]);
-                if mode == "inherited" {
-                    println!("late descendant output");
+                let released = socket.read(&mut [0]);
+                if mode == "inherited" && released.is_ok_and(|size| size == 1) {
+                    println!("late descendant output: test");
+                    std::process::exit(0);
                 }
             }
             _ => panic!("unexpected fixture mode"),

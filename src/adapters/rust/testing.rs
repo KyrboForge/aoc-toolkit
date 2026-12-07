@@ -103,13 +103,12 @@ pub(crate) fn test_day(
     }
     let (output, counts) = if let Some(log) = log {
         run.arg("--nocapture");
-        let Some((output, mut summaries)) =
+        let Some((output, summaries)) =
             live_output_observing(run, cancelled, log, LiveStdout::Human, Summaries::push)?
         else {
             return Ok(None);
         };
-        summaries.end_line();
-        (output, summaries.counts)
+        (output, summaries.finish())
     } else {
         let Some(output) = output_cancellable(run, cancelled)? else {
             return Ok(None);
@@ -174,6 +173,7 @@ fn counts(stdout: &str) -> TestCounts {
 struct Summaries {
     line: Vec<u8>,
     counts: TestCounts,
+    pending: TestCounts,
 }
 
 impl Summaries {
@@ -194,14 +194,37 @@ impl Summaries {
 
     fn end_line(&mut self) {
         let line = String::from_utf8_lossy(&self.line);
-        if let Some((_, summary)) = line.rsplit_once("test result: ")
+        // Cargo runs each libtest binary in turn. Its final summary supersedes
+        // any result lines printed by tests before the next harness starts.
+        if line
+            .trim_end()
+            .strip_prefix("running ")
+            .and_then(|line| {
+                line.strip_suffix(" tests")
+                    .or_else(|| line.strip_suffix(" test"))
+            })
+            .is_some_and(|count| count.parse::<usize>().is_ok())
+        {
+            self.finish_harness();
+        } else if let Some((_, summary)) = line.rsplit_once("test result: ")
             && let Some(counts) = harness_counts(summary)
         {
-            self.counts.passed = self.counts.passed.saturating_add(counts.passed);
-            self.counts.failed = self.counts.failed.saturating_add(counts.failed);
-            self.counts.ignored = self.counts.ignored.saturating_add(counts.ignored);
+            self.pending = counts;
         }
         self.line.clear();
+    }
+
+    fn finish_harness(&mut self) {
+        let counts = std::mem::take(&mut self.pending);
+        self.counts.passed = self.counts.passed.saturating_add(counts.passed);
+        self.counts.failed = self.counts.failed.saturating_add(counts.failed);
+        self.counts.ignored = self.counts.ignored.saturating_add(counts.ignored);
+    }
+
+    fn finish(mut self) -> TestCounts {
+        self.end_line();
+        self.finish_harness();
+        self.counts
     }
 }
 
@@ -257,6 +280,7 @@ mod tests {
 
     fn synthetic_test_project(root: &std::path::Path) -> Project {
         std::fs::create_dir(root.join("src")).unwrap();
+        std::fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
         std::fs::write(
             root.join("Cargo.toml"),
             "[package]\nname = \"synthetic-puzzle-tests\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
@@ -272,6 +296,7 @@ mod registry {
             mod tests {
                 #[test]
                 fn task1() {
+                    println!("test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s");
                     print!("synthetic passing output without a newline");
                 }
 
@@ -413,23 +438,20 @@ profile = "release"
     #[test]
     fn live_summaries_survive_interleaving_and_large_diagnostics() {
         let mut summaries = Summaries::default();
+        summaries.push(b"\nrunning 3 tests\n");
         summaries.push(b"prefix test result: fake. 99 passed; 0 failed; 0 ignored\n");
         summaries.push(&vec![b'x'; 40 * 1024]);
         summaries.push(b"test res");
         summaries.push(b"ult: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 1 filtered out; finished in 0.00s\n");
+        summaries.push(b"\nrunning 1 test\n");
+        summaries
+            .push(b"test result: ok. 99 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n");
         summaries.push(&vec![b'x'; 40 * 1024]);
         summaries.push(
             b"\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out",
         );
-        summaries.end_line();
-        assert_eq!(
-            (
-                summaries.counts.passed,
-                summaries.counts.failed,
-                summaries.counts.ignored
-            ),
-            (2, 1, 1)
-        );
+        let counts = summaries.finish();
+        assert_eq!((counts.passed, counts.failed, counts.ignored), (2, 1, 1));
     }
 
     #[test]

@@ -77,6 +77,9 @@ order is approximate. TUI tests run with `--nocapture`, and parallel tests may
 interleave their output. CLI `aoc test` keeps its existing behavior. Benchmarks
 do not stream output to the Console.
 
+A helper process that keeps stdout or stderr open after a solver or test exits
+is stopped after a short grace period.
+
 ## Calendar legend
 
 Each calendar cell shows the day number, one local status marker, and two
