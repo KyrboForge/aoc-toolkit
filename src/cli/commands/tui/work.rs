@@ -212,9 +212,9 @@ impl Request {
                     StarSyncOutcome::Deferred {
                         retry_after_seconds,
                         ..
-                    } => format!(
-                        "Refresh deferred · Cached stars · Retry in {retry_after_seconds}s"
-                    ),
+                    } => {
+                        format!("Refresh deferred · Cached stars · Retry in {retry_after_seconds}s")
+                    }
                 };
                 let notice = match update_readme_after_sync(project, &store) {
                     Ok(Some(true)) => format!("{notice} · README updated"),

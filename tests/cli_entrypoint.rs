@@ -49,10 +49,7 @@ fn explicit_tui_requires_an_interactive_terminal() {
 
 #[test]
 fn auth_status_supports_explicit_verification() {
-    let output = aoc()
-        .args(["auth", "status", "--help"])
-        .output()
-        .unwrap();
+    let output = aoc().args(["auth", "status", "--help"]).output().unwrap();
 
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stdout).contains("--verify"));
@@ -106,6 +103,8 @@ fn auth_status_recognizes_cached_account_without_http() {
         .unwrap();
 
     assert!(output.status.success());
-    assert!(String::from_utf8_lossy(&output.stdout).contains("Session recognized from local cache"));
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("Session recognized from local cache")
+    );
     assert!(!directory.path().join("download.lock").exists());
 }
