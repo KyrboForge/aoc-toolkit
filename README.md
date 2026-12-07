@@ -140,6 +140,31 @@ aoc run --year 2023 --all        # All registered days in a year
 aoc run --all                   # All registered solutions
 ```
 
+### Watch mode
+
+```sh
+aoc watch                                  # Latest registered solution, then every change
+aoc watch --year 2023 --day 1
+aoc watch --year 2023 --day 1 --part 2
+aoc watch --year 2023 --day 1 --test       # Run the solver's tests instead
+```
+
+`aoc watch` runs the selected puzzle once and again after source, fixture or configuration changes in the project. The year and day are resolved once and stay fixed. Changes are debounced (300 ms), unchanged content does not rerun, and a change during a run cancels that run and starts a fresh one. Compile errors, panics and failing tests keep watching. `Ctrl+C` stops the runner process tree and exits with status `130`.
+
+Only startup may fetch a missing input. Later runs use the cache and never contact Advent of Code; if the input is missing, run `aoc fetch` for that day. Local progress is recorded, stars are not synced.
+
+Ignored: `target/` and directories containing `CACHEDIR.TAG`, `.git`, `.aoc-toolkit`, `.env*`, `Cargo.lock`, the managed progress README, an `AOC_TOOLKIT_CACHE_DIR` inside the project, `puzzle.md`/`puzzle.html`/`puzzle.txt` and editor temporary files.
+
+Limitations:
+
+- Support is verified by automated tests with synthetic projects, not by hand on each platform. `Ctrl+C` shutdown is tested on Unix only, not on Windows.
+- A solver or test that writes changing content into the project retriggers itself. Write generated files under `target/`.
+- A change to `Cargo.lock` alone does not rerun.
+- A file saved and restored within the debounce window does not rerun, even if the active build read the intermediate version. Save again to rerun.
+- A background process that a solver leaves running after it returns is not stopped.
+- Path dependencies outside the project root are not watched, and symlinked directories are not followed.
+- Large trees can exceed Linux inotify limits, and network or virtual filesystems may not deliver notifications.
+
 ### Puzzle inputs
 
 The global CLI downloads inputs on demand and stores them outside the project. Inputs are shared across projects and isolated by Advent of Code account identity.

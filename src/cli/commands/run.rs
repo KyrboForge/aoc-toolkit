@@ -1,6 +1,29 @@
 use clap::Args;
 
-use crate::application::run::RunOptions;
+use crate::application::progress::LocalProgressStore;
+use crate::application::run::{ProgressReport, RunOptions};
+use crate::cli::error::CliError;
+use crate::cli::output;
+use crate::project::Project;
+
+/// Saves local outcomes and refreshes the managed README after a run.
+pub(in crate::cli) fn record_progress(
+    project: &Project,
+    report: &ProgressReport,
+    update_readme: impl FnOnce(&Project, &LocalProgressStore) -> Result<(), CliError>,
+) {
+    let store = LocalProgressStore::new(&project.root, project.config.project.language);
+
+    match store.record(report) {
+        Err(error) => output::error::print_progress_warning(&error),
+        Ok(()) if report.days.iter().any(|day| !day.parts.is_empty()) => {
+            if let Err(error) = update_readme(project, &store) {
+                output::error::print_readme_warning(&error);
+            }
+        }
+        Ok(()) => {}
+    }
+}
 
 #[derive(Debug, Args)]
 pub struct RunArgs {

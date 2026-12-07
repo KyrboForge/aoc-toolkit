@@ -1,6 +1,6 @@
 use std::io;
 use std::path::Path;
-use std::process::Output;
+use std::process::{ExitStatus, Output};
 use std::sync::atomic::AtomicBool;
 
 use crate::application::run::RunOptions;
@@ -21,6 +21,33 @@ pub(crate) fn plan_cancellable(
 ) -> io::Result<Option<Output>> {
     match project.config.project.language {
         Language::Rust => rust::plan_cancellable(project, options, cancelled),
+    }
+}
+
+pub(crate) struct RunnerReports {
+    pub status: ExitStatus,
+    pub progress: Option<Vec<u8>>,
+    pub execution: Option<Vec<u8>>,
+    pub stderr: Vec<u8>,
+}
+
+pub(crate) fn run_with_report(
+    project: &Project,
+    options: &RunOptions,
+    input_dir: &Path,
+    cancelled: Option<&AtomicBool>,
+    include_answers: bool,
+    capture: bool,
+) -> io::Result<Option<RunnerReports>> {
+    match project.config.project.language {
+        Language::Rust => rust::run_with_report(
+            project,
+            options,
+            input_dir,
+            cancelled,
+            include_answers,
+            capture,
+        ),
     }
 }
 

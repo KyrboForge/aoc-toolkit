@@ -46,7 +46,11 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
     };
     let max_footer = area.height.saturating_sub(reserved_rows).clamp(1, 5);
     let hints = if dashboard_visible && max_footer == 1 {
-        "Enter Days · ? Help · q Quit".into()
+        if picker.watch.is_some() {
+            "W Stop · ? Help · q Quit".into()
+        } else {
+            "Enter Days · ? Help · q Quit".into()
+        }
     } else {
         shortcuts(picker, task, area.width)
     };
@@ -61,7 +65,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         Constraint::Length(footer_height),
     ])
     .areas(area);
-    draw_header(frame, picker, header);
+    draw_header(frame, picker, task, header);
     if picker.show_help {
         draw_help(frame, picker, body);
     } else if picker.benchmark.open {
@@ -139,10 +143,29 @@ fn draw_status(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area
         Cow::Borrowed(picker.notice.as_str())
     };
     let busy = task.is_some() || picker.benchmark.in_flight.is_some();
-    frame.render_widget(wrapped(status_indicator(theme, &status, busy)), area);
+    let status = status_indicator(theme, &status, busy);
+    let warning = picker
+        .watch
+        .as_ref()
+        .and_then(|watch| watch.warning.as_ref())
+        .map(|warning| {
+            let warning: String = warning
+                .chars()
+                .map(|ch| if ch.is_control() { ' ' } else { ch })
+                .collect();
+            format!("{} {warning}", theme.chrome("Watch warning ·"))
+        });
+    let lines = match warning.as_deref() {
+        Some(warning) if area.height > 1 => {
+            vec![status, status_indicator(theme, warning, false)]
+        }
+        Some(warning) if !busy => vec![status_indicator(theme, warning, false)],
+        _ => vec![status],
+    };
+    frame.render_widget(wrapped(lines), area);
 }
 
-fn draw_header(frame: &mut Frame<'_>, picker: &Picker, area: Rect) {
+fn draw_header(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area: Rect) {
     let theme = picker.theme;
     let active = if picker.benchmark.open {
         2
@@ -185,6 +208,15 @@ fn draw_header(frame: &mut Frame<'_>, picker: &Picker, area: Rect) {
             append_right(&mut session, tab, width);
         }
     }
+    if let Some(watch) = &picker.watch {
+        session = Line::styled(watch.status(task), theme.info);
+        if let Some(last) = watch.last {
+            let last = Line::styled(format!("Last: {last}"), theme.muted);
+            if session.width() + last.width() + 2 <= width {
+                append_right(&mut session, last, width);
+            }
+        }
+    }
     frame.render_widget(Paragraph::new(vec![identity, session]), area);
 }
 
@@ -224,7 +256,9 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
             "  Tab / p  Part/phase    e  Edit    Space  Toggle Record row\n",
             "  Space  Pin    y  Confirm cross-env    w  Warnings    m  Load more\n",
             "  Esc / c / x  Cancel running benchmark\n",
-            "x  Cancel runner    Esc / Backspace  Back    q / Ctrl+C  Quit"
+            "x  Cancel runner    Esc / Backspace  Back    q / Ctrl+C  Quit\n",
+            "W Watch selected run or displayed test / stop watch\n",
+            "D Open watched result or diagnostics"
         )
     };
     let block = components::panel(picker.theme, " Keyboard shortcuts ", true);
@@ -241,14 +275,24 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
 
 fn shortcuts(picker: &Picker, task: Option<&Task>, width: u16) -> String {
     if picker.show_help {
-        return "↑/↓ Scroll  ·  ? / Esc Close help  ·  q Quit".into();
+        return if picker.watch.is_some() {
+            "W Stop watch · ↑/↓ Scroll · ? / Esc Close help · q Quit".into()
+        } else {
+            "↑/↓ Scroll  ·  ? / Esc Close help  ·  q Quit".into()
+        };
     }
     if picker.benchmark.open {
         let runnable = picker
             .benchmark
             .puzzle
             .is_some_and(|puzzle| picker.is_puzzle_runnable(puzzle));
-        return benchmark::view::shortcuts(&picker.benchmark, runnable, task.is_some(), width);
+        let shortcuts =
+            benchmark::view::shortcuts(&picker.benchmark, runnable, task.is_some(), width);
+        return if picker.watch.is_some() {
+            format!("W Stop watch · {shortcuts}")
+        } else {
+            shortcuts
+        };
     }
     if picker.confirm_create {
         return "y Create  ·  Esc Back".into();
@@ -258,6 +302,14 @@ fn shortcuts(picker: &Picker, task: Option<&Task>, width: u16) -> String {
     let navigation = navigation_hint(picker, narrow);
     // Keep global controls first so they stay visible if the footer overflows.
     let mut actions = vec!["? Help", "q Quit"];
+    if picker.watch.is_some() {
+        actions.push("W Stop");
+        if picker.watched_result().is_some() {
+            actions.push("D Watch result");
+        }
+    } else if task.is_none() && picker.watch_target().is_some() {
+        actions.push("W Watch");
+    }
     append_context_actions(picker, task, narrow, &mut actions);
     let sep = if narrow { " · " } else { "  ·  " };
     if navigation.is_empty() {
@@ -333,7 +385,7 @@ fn append_context_actions(
         }
     }
     if picker.can_open_benchmark()
-        && (picker.result_view.is_none() || matches!(picker.result_view, Some(ResultView::Run(_))))
+        && (picker.result_view.is_none() || matches!(picker.result_view, Some(ResultView::Run(..))))
     {
         actions.push(if narrow { "b Bench" } else { "b Benchmark" });
     }
@@ -465,7 +517,7 @@ fn draw_parts(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
         return;
     };
     let puzzle = (picker.year, day.day);
-    let recent_run = picker.recent.get(&puzzle).map(|(_, run)| run);
+    let recent_run = picker.recent_run(puzzle);
     let lines = [
         part_line(picker, puzzle, 1, day.part_one, recent_run),
         part_line(picker, puzzle, 2, day.part_two, recent_run),
@@ -482,12 +534,6 @@ fn draw_parts(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
     let list = List::new(lines)
         .highlight_symbol(theme.icons.highlight)
         .highlight_style(picker.theme.selection);
-    if picker.panel == Panel::Parts {
-        frame.render_stateful_widget(list, parts, &mut picker.part);
-    } else {
-        frame.render_widget(list, parts);
-    }
-
     let cache = match picker.account() {
         Some(Account::Known { inputs, .. }) => match inputs.get(&puzzle) {
             Some(true) => "Input cached",
@@ -507,6 +553,11 @@ fn draw_parts(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
         },
         run_detail,
     );
+    if picker.panel == Panel::Parts {
+        frame.render_stateful_widget(list, parts, &mut picker.part);
+    } else {
+        frame.render_widget(list, parts);
+    }
     frame.render_widget(
         Paragraph::new(vec![Line::from(cache), Line::from(detail)]).wrap(Wrap { trim: true }),
         details,

@@ -53,8 +53,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
                 plain_lines(&report.render()),
             )
         }
-        ResultView::Run(puzzle) => {
-            let Some((_, run)) = picker.recent.get(&puzzle) else {
+        ResultView::Run(puzzle, part) => {
+            let Some(run) = picker.runs.get(&(puzzle, part)) else {
                 return;
             };
             let (year, day) = puzzle;

@@ -320,7 +320,7 @@ fn activity_lines(picker: &Picker, latest: Option<&ProgressDay>, width: u16) -> 
     };
     lines.push(Line::from(badge(last, theme.accent)));
     if operation == Operation::Run
-        && let Some((_, run)) = picker.recent.get(&(year, day))
+        && let Some(run) = picker.recent_run((year, day))
     {
         let times = [1, 2].into_iter().filter_map(|part| {
             let duration = execution_part(run, part)?.duration.as_ref()?;

@@ -11,7 +11,6 @@ use std::process::{ExitCode, ExitStatus};
 
 use clap::{CommandFactory, Parser, error::ErrorKind};
 
-use crate::application::progress::LocalProgressStore;
 use crate::application::run::{self, RunOptions};
 use crate::project::Project;
 
@@ -80,24 +79,17 @@ fn execute(command: Commands) -> Result<ExitCode, CliError> {
             let execution = run::execute_with_report(&project, &options)?;
 
             if let Some(report) = &execution.progress_report {
-                let store = LocalProgressStore::new(&project.root, project.config.project.language);
-
-                match store.record(report) {
-                    Err(error) => output::error::print_progress_warning(&error),
-                    Ok(()) if report.days.iter().any(|day| !day.parts.is_empty()) => {
-                        if let Err(error) =
-                            commands::progress::update_readme_after_run(&project, &store)
-                        {
-                            output::error::print_readme_warning(&error);
-                        }
-                    }
-                    Ok(()) => {}
-                }
+                commands::run::record_progress(
+                    &project,
+                    report,
+                    commands::progress::update_readme_after_run,
+                );
             }
 
             Ok(process_exit_code(execution.status))
         }
         Commands::Test(args) => commands::testing::execute(args),
+        Commands::Watch(args) => commands::watch::execute(&args),
         Commands::Bench(args) => commands::bench::execute(args),
         Commands::New(args) => {
             commands::new::execute(&args)?;

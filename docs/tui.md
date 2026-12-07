@@ -20,6 +20,25 @@ fallback, which selects ASCII for `dumb` and `linux` and Unicode elsewhere.
 Unknown values use automatic detection. Both options are read when the TUI
 starts.
 
+## Watch mode
+
+Press `W` to watch a target and rerun it when project files change. The target
+is the selected day and part in the puzzle picker, the run or test shown in a
+result view, or the last run on the dashboard. Navigating elsewhere does not
+change it. The header shows the target, its state and the last outcome.
+
+| Key | Action |
+| --- | --- |
+| `W` | Start watching, or stop watching |
+| `D` | Open the watched result or its diagnostics |
+| `x` | Cancel the running execution and keep watching |
+
+A file change cancels a stale watched execution and starts a fresh one. It never
+cancels an action you started yourself; the watched execution waits for it to
+finish. Only starting a watch may download a missing input. Watch mode is not
+available in demo mode or from the benchmark screen. The
+[README](../README.md#watch-mode) lists ignored paths and platform limits.
+
 ## Calendar legend
 
 Each calendar cell shows the day number, one local status marker, and two

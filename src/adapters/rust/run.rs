@@ -3,8 +3,9 @@ use std::path::Path;
 use std::process::{Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::AtomicBool;
 
+use crate::adapters::RunnerReports;
 use crate::adapters::process::{
-    output_cancellable, private_tempdir, read_optional_report, scrub_runner_env,
+    output_cancellable, private_tempdir, read_optional_report, scrub_runner_env, wait_cancellable,
     wait_with_diagnostics,
 };
 use crate::application::run::RunOptions;
@@ -76,7 +77,6 @@ pub(crate) fn plan_cancellable(
     output_cancellable(command, cancelled)
 }
 
-#[cfg(feature = "tui")]
 pub(crate) fn registry_cancellable(
     project: &Project,
     cancelled: &AtomicBool,
@@ -101,19 +101,13 @@ fn run_command(project: &Project, options: &RunOptions, input_dir: &Path) -> Com
     command
 }
 
-pub(crate) struct RunnerReports {
-    pub status: ExitStatus,
-    pub progress: Option<Vec<u8>>,
-    pub execution: Option<Vec<u8>>,
-    pub stderr: Vec<u8>,
-}
-
 pub(crate) fn run_with_report(
     project: &Project,
     options: &RunOptions,
     input_dir: &Path,
     cancelled: Option<&AtomicBool>,
     include_answers: bool,
+    capture: bool,
 ) -> io::Result<Option<RunnerReports>> {
     let directory = private_tempdir()?;
     let progress_path = directory.path().join("progress.json");
@@ -128,14 +122,21 @@ pub(crate) fn run_with_report(
         command.env("AOC_TOOLKIT_RUNNER_INCLUDE_ANSWERS", "1");
     }
 
-    let (status, stderr) = if let Some(cancelled) = cancelled {
-        command.stdout(Stdio::null());
-        let Some(result) = wait_with_diagnostics(command, cancelled)? else {
-            return Ok(None);
-        };
-        result
-    } else {
-        (command.status()?, Vec::new())
+    let (status, stderr) = match cancelled {
+        Some(cancelled) if capture => {
+            command.stdout(Stdio::null());
+            let Some(result) = wait_with_diagnostics(command, cancelled)? else {
+                return Ok(None);
+            };
+            result
+        }
+        Some(cancelled) => {
+            let Some(status) = wait_cancellable(command, cancelled)? else {
+                return Ok(None);
+            };
+            (status, Vec::new())
+        }
+        None => (command.status()?, Vec::new()),
     };
 
     Ok(Some(RunnerReports {
@@ -218,7 +219,7 @@ fn main() {
             all: true,
         };
         let run = |cancelled: &AtomicBool| {
-            run_with_report(&project, &options, &input, Some(cancelled), true).unwrap()
+            run_with_report(&project, &options, &input, Some(cancelled), true, true).unwrap()
         };
 
         fs::write(input.join("mode"), "fail").unwrap();

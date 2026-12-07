@@ -6,6 +6,7 @@ mod picker;
 mod result;
 mod theme;
 mod view;
+mod watch;
 mod welcome;
 mod work;
 
@@ -20,7 +21,8 @@ use crate::cli::error::CliError;
 use crate::project::{Project, ProjectError};
 
 use picker::Picker;
-use work::{Request, Task};
+use watch::MonitorTask;
+use work::{Request, Task, Update};
 
 pub(crate) fn execute(demo: bool) -> Result<(), CliError> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
@@ -60,16 +62,30 @@ pub(crate) fn execute(demo: bool) -> Result<(), CliError> {
     picker.theme = theme::Theme::from_env();
     let mut task = None;
     let result = event_loop(&mut terminal, &mut picker, project.as_ref(), &mut task);
-    if let Some(task) = &task {
-        task.cancel();
-    }
+    let monitor = stop_work(&mut picker, task.as_ref());
     let restored = ratatui::try_restore();
-    if let Some(task) = task {
-        // Restore the user's terminal before waiting for a worker to finish.
-        let _ = task.finish();
-    }
+    finish_work(task, monitor);
 
     result.and(restored).map_err(CliError::Tui)
+}
+
+fn stop_work(picker: &mut Picker, task: Option<&Task>) -> Option<MonitorTask> {
+    if let Some(task) = task {
+        task.cancel();
+    }
+    Some(picker.watch.take()?.prepared?.monitor)
+}
+
+fn finish_work(task: Option<Task>, monitor: Option<MonitorTask>) {
+    // Both workers can be joined after restoring the user's terminal.
+    if let Some(monitor) = monitor {
+        monitor.finish();
+    }
+    if let Some(task) = task
+        && let Ok(Update::WatchReady(prepared)) = task.finish()
+    {
+        prepared.monitor.finish();
+    }
 }
 
 fn event_loop(
@@ -85,6 +101,9 @@ fn event_loop(
     // Keep ownership of copied text while the TUI is open on X11 and Wayland.
     let mut clipboard = None;
     loop {
+        if let Some(watch) = &mut picker.watch {
+            watch.poll(task.as_ref());
+        }
         if let Some(active) = &task {
             for update in active.drain_updates() {
                 picker.apply(Ok(update));
@@ -96,12 +115,26 @@ fn event_loop(
             for update in finished.drain_updates() {
                 picker.apply(Ok(update));
             }
-            picker.apply(finished.finish());
+            picker.finish_task(finished);
         }
         terminal.draw(|frame| view::draw(frame, picker, task.as_ref()))?;
 
-        if task.is_some() && !event::poll(Duration::from_millis(100))? {
-            continue;
+        if task.is_some() || picker.watch.is_some() {
+            let timeout =
+                if task.is_none() && picker.watch.as_ref().is_some_and(watch::Watch::is_ready) {
+                    Duration::ZERO
+                } else {
+                    Duration::from_millis(100)
+                };
+            if !event::poll(timeout)? {
+                if let Some(watch) = &mut picker.watch
+                    && let Some(request) = watch.next(task.as_ref())
+                    && let Some(project) = project
+                {
+                    *task = Some(Task::spawn(Arc::clone(project), request)?);
+                }
+                continue;
+            }
         }
         if let Event::Key(key) = event::read()? {
             if should_quit(key) {
@@ -114,16 +147,7 @@ fn event_loop(
             {
                 continue;
             }
-            if key.kind == KeyEventKind::Press
-                && let Some(active) = &task
-                && should_cancel_task(&active.request, key)
-            {
-                active.cancel();
-                if active.request.is_benchmark() {
-                    picker.benchmark.mark_cancelling();
-                }
-            }
-            if let Some(request) = picker.handle_key(key, task.is_some())
+            if let Some(request) = handle_task_key(picker, task.as_ref(), key)
                 && task.is_none()
                 && let Some(project) = project
             {
@@ -132,6 +156,29 @@ fn event_loop(
             }
         }
     }
+}
+
+fn handle_task_key(picker: &mut Picker, task: Option<&Task>, key: KeyEvent) -> Option<Request> {
+    if let Some(active) = task.filter(|task| should_cancel_task(&task.request, key)) {
+        active.cancel();
+        if active.request.is_benchmark() {
+            picker.benchmark.mark_cancelling();
+        }
+        if active.request.is_watched()
+            && let Some(watch) = &mut picker.watch
+        {
+            watch.poll(Some(active));
+            watch.clear_pending();
+        }
+    }
+
+    let request = picker.handle_key(key, task.is_some());
+    if picker.watch.is_none()
+        && let Some(active) = task.filter(|task| task.request.is_watch())
+    {
+        active.cancel();
+    }
+    request
 }
 
 fn handle_copy(picker: &mut Picker, key: KeyEvent, copy: impl FnOnce(&str) -> bool) -> bool {

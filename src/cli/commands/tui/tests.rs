@@ -18,11 +18,11 @@ use crate::application::{
     testing::{DayTestReport, TestCounts, TestReport},
 };
 
-fn press(picker: &mut Picker, code: KeyCode) -> Option<Request> {
+pub(super) fn press(picker: &mut Picker, code: KeyCode) -> Option<Request> {
     picker.handle_key(KeyEvent::new(code, KeyModifiers::NONE), false)
 }
 
-fn screen(picker: &mut Picker, width: u16, height: u16) -> String {
+pub(super) fn screen(picker: &mut Picker, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal
         .draw(|frame| view::draw(frame, picker, None))
@@ -45,7 +45,7 @@ fn screen(picker: &mut Picker, width: u16, height: u16) -> String {
         .join("\n")
 }
 
-fn loaded_picker() -> Picker {
+pub(super) fn loaded_picker() -> Picker {
     let mut picker = Picker::new(false);
     picker.year = 2025;
     picker.apply(Ok(Update::Loaded(ProjectData {
@@ -59,6 +59,21 @@ fn loaded_picker() -> Picker {
     })));
     press(&mut picker, KeyCode::Enter);
     picker
+}
+
+#[test]
+fn watch_shortcut_starts_from_a_runnable_part_selection() {
+    let mut picker = loaded_picker();
+    press(&mut picker, KeyCode::Enter);
+    press(&mut picker, KeyCode::Down);
+    assert!(press(&mut picker, KeyCode::Char('W')).is_some());
+}
+
+#[test]
+fn help_describes_the_watch_shortcut() {
+    let mut picker = loaded_picker();
+    press(&mut picker, KeyCode::Char('?'));
+    assert!(screen(&mut picker, 80, 35).contains("W Watch"));
 }
 
 #[test]
@@ -475,7 +490,7 @@ fn show_solver_result(picker: &mut Picker, version: u8, answers: [Option<&str>; 
             }),
         },
         local: None,
-        account: Account::Missing,
+        account: None,
         warning: None,
     }));
 }
@@ -555,7 +570,7 @@ fn ascii_result_preserves_unicode_panic_diagnostics() {
             }),
         },
         local: None,
-        account: Account::Missing,
+        account: None,
         warning: None,
     }));
 
