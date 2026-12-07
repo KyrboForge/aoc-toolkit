@@ -1,7 +1,10 @@
 mod benchmark;
+mod calendar;
+mod components;
 mod dashboard;
 mod picker;
 mod result;
+mod theme;
 mod view;
 mod welcome;
 mod work;
@@ -50,6 +53,7 @@ pub(crate) fn execute(demo: bool) -> Result<(), CliError> {
     };
 
     let mut picker = Picker::new(demo);
+    picker.theme = theme::Theme::from_env();
     let mut task = None;
     let result = event_loop(&mut terminal, &mut picker, project.as_ref(), &mut task);
     if let Some(task) = &task {

@@ -13,6 +13,7 @@ use crate::application::{
 
 use super::{
     benchmark::{BenchmarkResultView, BenchmarkWorkspace, WorkspaceAction},
+    theme::Theme,
     work::{Account, ProjectData, Request, Update},
 };
 
@@ -41,6 +42,7 @@ pub(super) enum ResultView {
 
 pub(super) struct Picker {
     pub demo: bool,
+    pub theme: Theme,
     screen: Screen,
     pub last_run: Option<(Puzzle, Option<u8>)>,
     pub result_view: Option<ResultView>,
@@ -74,6 +76,7 @@ impl Picker {
         }
         let mut picker = Self {
             demo,
+            theme: Theme::default(),
             screen: if demo {
                 Screen::Puzzles
             } else {
