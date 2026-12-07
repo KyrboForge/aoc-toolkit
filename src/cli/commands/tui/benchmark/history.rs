@@ -1,3 +1,4 @@
+use crate::cli::commands::tui::theme::Theme;
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -129,6 +130,7 @@ pub(crate) fn filtered_records_for_puzzle(
 }
 
 pub(crate) fn draw(
+    theme: Theme,
     frame: &mut Frame<'_>,
     workspace: &mut super::BenchmarkWorkspace,
     puzzle: Puzzle,
@@ -144,6 +146,7 @@ pub(crate) fn draw(
     workspace.history.clamp_selection(filtered.len());
 
     let header_lines = build_header_lines(
+        theme,
         workspace.history.part_filter,
         filtered.len(),
         &workspace.warnings,
@@ -170,7 +173,7 @@ pub(crate) fn draw(
     );
 
     if filtered.is_empty() {
-        let lines = empty_state_lines(has_any, workspace.history.part_filter);
+        let lines = empty_state_lines(theme, has_any, workspace.history.part_filter);
         frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), list_area);
         return;
     }
@@ -180,6 +183,7 @@ pub(crate) fn draw(
         .iter()
         .map(|record| {
             format_history_row(
+                theme,
                 record,
                 puzzle,
                 workspace.history.part_filter,
@@ -191,7 +195,7 @@ pub(crate) fn draw(
         .collect();
 
     let list = List::new(items)
-        .highlight_symbol("› ")
+        .highlight_symbol(theme.icons.highlight)
         .highlight_style(Style::new().add_modifier(Modifier::REVERSED));
     frame.render_stateful_widget(list, list_area, &mut workspace.history.list_state);
 
@@ -202,7 +206,7 @@ pub(crate) fn draw(
             .selected()
             .and_then(|idx| filtered.get(idx))
     {
-        let detail = selected_run_detail(selected, puzzle, usize::from(detail_area.width));
+        let detail = selected_run_detail(theme, selected, puzzle, usize::from(detail_area.width));
         frame.render_widget(
             Paragraph::new(detail).wrap(Wrap { trim: true }),
             detail_area,
@@ -211,6 +215,7 @@ pub(crate) fn draw(
 }
 
 fn build_header_lines(
+    theme: Theme,
     part_filter: HistoryPartFilter,
     count: usize,
     warnings: &[HistoryWarning],
@@ -219,15 +224,16 @@ fn build_header_lines(
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let filter_line = format!(
-        "Filter: {} · {count} run{} (Tab switch part)",
+        "Filter: {}{}{count} run{} (Tab switch part)",
         part_filter.label(),
+        theme.icons.separator,
         if count == 1 { "" } else { "s" }
     );
-    lines.push(Line::from(format::truncate_ellipsis(&filter_line, width)).bold());
+    lines.push(Line::from(format::truncate_ellipsis(theme, &filter_line, width)).bold());
 
     if let Some(error) = history_error {
         let msg = format!("! Store warning: {error}");
-        lines.push(Line::from(format::truncate_ellipsis(&msg, width)));
+        lines.push(Line::from(format::truncate_ellipsis(theme, &msg, width)));
     }
     if !warnings.is_empty() {
         let warn_line = format!(
@@ -235,19 +241,25 @@ fn build_header_lines(
             warnings.len(),
             if warnings.len() == 1 { "" } else { "s" }
         );
-        lines.push(Line::from(format::truncate_ellipsis(&warn_line, width)));
+        lines.push(Line::from(format::truncate_ellipsis(
+            theme, &warn_line, width,
+        )));
     }
     lines
 }
 
-fn empty_state_lines(has_any: bool, part_filter: HistoryPartFilter) -> Vec<Line<'static>> {
+fn empty_state_lines(
+    theme: Theme,
+    has_any: bool,
+    part_filter: HistoryPartFilter,
+) -> Vec<Line<'static>> {
     if has_any {
         vec![
             Line::from(format!(
                 "No {} benchmarks recorded for this puzzle yet.",
                 part_filter.label()
             )),
-            Line::from("Action: [Tab] Show all parts  ·  [s] Start a benchmark"),
+            Line::from(theme.chrome("Action: [Tab] Show all parts  ·  [s] Start a benchmark")),
         ]
     } else {
         vec![
@@ -259,6 +271,7 @@ fn empty_state_lines(has_any: bool, part_filter: HistoryPartFilter) -> Vec<Line<
 }
 
 fn format_history_row(
+    theme: Theme,
     record: &BenchmarkRecord,
     puzzle: Puzzle,
     filter: HistoryPartFilter,
@@ -286,24 +299,26 @@ fn format_history_row(
     } else {
         format::timestamp_compact(&record.recorded_at)
     };
-    let timings = puzzle_timing_summary(record, year, day, filter);
+    let timings = puzzle_timing_summary(theme, record, year, day, filter);
+    let sep = theme.icons.separator;
     let env = if width >= 64 {
         format!(
-            " · {} · {}/{}",
+            "{sep}{}{sep}{}/{}",
             format::sanitize_single_line(&record.profile),
             format::sanitize_single_line(&record.environment.os),
             format::sanitize_single_line(&record.environment.arch)
         )
     } else {
-        format!(" · {}", format::sanitize_single_line(&record.profile))
+        format!("{sep}{}", format::sanitize_single_line(&record.profile))
     };
 
-    let row = format!("{status_tag}{pin_tag} {ts} · {timings}{env}");
+    let row = format!("{status_tag}{pin_tag} {ts}{sep}{timings}{env}");
     // Reserve 2 chars for highlight symbol `"› "`
-    format::truncate_ellipsis(&row, width.saturating_sub(2))
+    format::truncate_ellipsis(theme, &row, width.saturating_sub(2))
 }
 
 fn puzzle_timing_summary(
+    theme: Theme,
     record: &BenchmarkRecord,
     year: u16,
     day: u8,
@@ -336,13 +351,14 @@ fn puzzle_timing_summary(
         parts.push(label);
     }
     if parts.is_empty() {
-        "—".to_owned()
+        theme.chrome("—").into_owned()
     } else {
         parts.join(" ")
     }
 }
 
 fn selected_run_detail(
+    theme: Theme,
     record: &BenchmarkRecord,
     puzzle: Puzzle,
     width: usize,
@@ -357,10 +373,11 @@ fn selected_run_detail(
         crate::benchmark::history::Metadata::Unavailable(reason) => reason.as_str().to_owned(),
     };
     let line1 = format!(
-        "Run {} · {} iters / {} warmup · vcs {vcs}",
+        "Run {}{sep}{} iters / {} warmup{sep}vcs {vcs}",
         format::short_run_id(&record.run_id),
         record.selection.iterations,
-        record.selection.warmup
+        record.selection.warmup,
+        sep = theme.icons.separator
     );
 
     let mut part_details = Vec::new();
@@ -384,7 +401,7 @@ fn selected_run_detail(
     let line2 = part_details.join("  ");
 
     vec![
-        Line::from(format::truncate_ellipsis(&line1, width)),
-        Line::from(format::truncate_ellipsis(&line2, width)),
+        Line::from(format::truncate_ellipsis(theme, &line1, width)),
+        Line::from(format::truncate_ellipsis(theme, &line2, width)),
     ]
 }

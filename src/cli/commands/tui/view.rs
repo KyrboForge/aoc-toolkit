@@ -1,11 +1,12 @@
+use std::{borrow::Cow, time::Duration};
+
 use crossterm::event::KeyCode;
-use std::time::Duration;
 
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
     text::{Line, Span},
-    widgets::{Block, BorderType, List, Paragraph, Wrap},
+    widgets::{Block, List, Paragraph, Wrap},
 };
 
 use crate::application::{
@@ -30,8 +31,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
     let theme = picker.theme;
     theme.begin_frame(frame);
     if area.width < 28 || area.height < 10 {
-        frame.render_widget(wrapped("Resize terminal · q Quit"), area);
-        theme.finish_frame(frame);
+        frame.render_widget(wrapped(theme.chrome("Resize terminal · q Quit")), area);
         return;
     }
     let dashboard_visible = picker.is_dashboard()
@@ -66,7 +66,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         draw_help(frame, picker, body);
     } else if picker.benchmark.open {
         let task_cancelling = task.is_some_and(Task::is_cancelled);
-        benchmark::view::draw(frame, &mut picker.benchmark, task_cancelling, body);
+        benchmark::view::draw(theme, frame, &mut picker.benchmark, task_cancelling, body);
     } else if let Some(result_view) = picker.result_view {
         result::draw(frame, picker, result_view, body);
     } else if picker.is_dashboard() {
@@ -78,7 +78,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
             "The project registry is unavailable. Press u to try again."
         };
         frame.render_widget(
-            wrapped(text).block(components::panel(theme, " Project ", false)),
+            wrapped(theme.chrome(text)).block(components::panel(theme, " Project ", false)),
             body,
         );
     } else if area.width >= SPLIT_WIDTH {
@@ -112,31 +112,34 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
             ),
         );
     }
-    theme.finish_frame(frame);
 }
 
 fn draw_status(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area: Rect) {
+    let theme = picker.theme;
     let benchmark_status = picker.benchmark.in_flight.as_ref().map(|in_flight| {
         benchmark::format::format_phase(
             in_flight.phase,
             task.is_some_and(Task::is_cancelled) || in_flight.cancelling,
+            theme,
         )
     });
     let status = if let Some(task) = task {
         if task.request.is_benchmark() {
-            benchmark_status.as_deref().unwrap_or(task.request.label())
+            benchmark_status
+                .as_deref()
+                .map_or_else(|| theme.chrome(task.request.label()), Cow::Borrowed)
         } else if task.is_cancelled() {
-            "Cancelling…"
+            theme.chrome("Cancelling…")
         } else {
-            task.request.label()
+            theme.chrome(task.request.label())
         }
     } else if let Some(status) = benchmark_status.as_deref() {
-        status
+        Cow::Borrowed(status)
     } else {
-        picker.notice.as_str()
+        Cow::Borrowed(picker.notice.as_str())
     };
     let busy = task.is_some() || picker.benchmark.in_flight.is_some();
-    frame.render_widget(wrapped(status_indicator(picker.theme, status, busy)), area);
+    frame.render_widget(wrapped(status_indicator(theme, &status, busy)), area);
 }
 
 fn draw_header(frame: &mut Frame<'_>, picker: &Picker, area: Rect) {
@@ -162,7 +165,10 @@ fn draw_header(frame: &mut Frame<'_>, picker: &Picker, area: Rect) {
     ]);
     let width = usize::from(area.width);
     let tabs = navigation(theme, labels, active);
-    let mut session = Line::from(Span::styled(account_label(picker, area.width), theme.muted));
+    let mut session = Line::from(Span::styled(
+        theme.chrome(account_label(picker, area.width)),
+        theme.muted,
+    ));
     if identity.width() + tabs.width() <= width {
         append_right(&mut identity, tabs, width);
     } else if compact.width() + tabs.width() <= width {
@@ -223,7 +229,7 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
     };
     let block = components::panel(picker.theme, " Keyboard shortcuts ", true);
     let inner = block.inner(area);
-    let paragraph = wrapped(help);
+    let paragraph = wrapped(picker.theme.chrome(help));
     let max_scroll = paragraph
         .line_count(inner.width)
         .saturating_sub(usize::from(inner.height));
@@ -365,7 +371,7 @@ fn append_context_actions(
 
 /// Wraps `·`-separated labels at label boundaries so no shortcut is split across rows.
 fn shortcut_lines(keys: &str, width: u16, theme: Theme) -> Vec<Line<'static>> {
-    let separator = Span::styled(" · ", theme.muted);
+    let separator = Span::styled(theme.icons.separator, theme.muted);
     let width = usize::from(width);
     let mut lines = Vec::new();
     for segment in keys.split('\n') {
@@ -384,9 +390,12 @@ fn shortcut_lines(keys: &str, width: u16, theme: Theme) -> Vec<Line<'static>> {
             }
             let key_width = label.find(' ').unwrap_or(label.len());
             let (key, action) = label.split_at(key_width);
-            current
-                .spans
-                .push(Span::styled(key.to_owned(), theme.key_hint));
+            let key = match key {
+                "←/→" => theme.chrome("←/→"),
+                "↑/↓" => theme.chrome("↑/↓"),
+                _ => Cow::Owned(key.to_owned()),
+            };
+            current.spans.push(Span::styled(key, theme.key_hint));
             current.spans.push(Span::raw(action.to_owned()));
         }
         if !current.spans.is_empty() {
@@ -433,11 +442,11 @@ fn draw_days(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
     }))
     .block(components::panel(
         theme,
-        format!(" {} · Days ", picker.year),
+        format!(" {}{}Days ", picker.year, theme.icons.separator),
         focused,
     ))
     .highlight_symbol(if picker.panel == Panel::Days {
-        "› "
+        theme.icons.highlight
     } else {
         "  "
     })
@@ -450,6 +459,7 @@ fn draw_days(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
 }
 
 fn draw_parts(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
+    let theme = picker.theme;
     let Some(day) = picker.selected().copied() else {
         return;
     };
@@ -461,7 +471,7 @@ fn draw_parts(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
     ];
     let block = components::panel(
         picker.theme,
-        format!(" Day {:02} · Parts ", day.day),
+        format!(" Day {:02}{}Parts ", day.day, theme.icons.separator),
         picker.panel == Panel::Parts,
     );
     let inner = block.inner(area);
@@ -469,7 +479,7 @@ fn draw_parts(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
     let [parts, details] =
         Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(inner);
     let list = List::new(lines)
-        .highlight_symbol("› ")
+        .highlight_symbol(theme.icons.highlight)
         .highlight_style(picker.theme.selection);
     if picker.panel == Panel::Parts {
         frame.render_stateful_widget(list, parts, &mut picker.part);
@@ -520,8 +530,10 @@ fn part_line(
     }
     let snapshot = calendar::snapshot(picker, year);
     match calendar::verified(snapshot, day, part) {
-        VerifiedStar::Earned => spans.push(Span::styled(" · Star earned", theme.star)),
-        VerifiedStar::Missing => spans.push(Span::styled(" · No star", theme.muted)),
+        VerifiedStar::Earned => {
+            spans.push(Span::styled(theme.chrome(" · Star earned"), theme.star));
+        }
+        VerifiedStar::Missing => spans.push(Span::styled(theme.chrome(" · No star"), theme.muted)),
         VerifiedStar::Unknown => {}
     }
     Line::from(spans)
@@ -543,9 +555,9 @@ fn run_detail(run: &RunExecution) -> &'static str {
     }
 }
 
-pub(super) fn panel<'a>(title: impl Into<Line<'a>>) -> Block<'a> {
+pub(super) fn panel<'a>(theme: Theme, title: impl Into<Line<'a>>) -> Block<'a> {
     Block::bordered()
-        .border_type(BorderType::Rounded)
+        .border_set(theme.panel_border())
         .title(title)
 }
 

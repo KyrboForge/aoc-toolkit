@@ -1,6 +1,10 @@
+use std::{borrow::Cow, time::Duration};
+
 use ratatui::{
     Frame,
+    layout::Rect,
     style::{Color, Modifier, Style},
+    symbols::border,
 };
 
 #[derive(Clone, Copy)]
@@ -16,6 +20,11 @@ pub(super) struct Icons {
     pub unknown: &'static str,
     pub busy: &'static str,
     pub idle: &'static str,
+    pub separator: &'static str,
+    pub highlight: &'static str,
+    pub progress_full: &'static str,
+    pub progress_empty: &'static str,
+    pub ellipsis: &'static str,
 }
 
 const UNICODE: Icons = Icons {
@@ -30,6 +39,11 @@ const UNICODE: Icons = Icons {
     unknown: "?",
     busy: "●",
     idle: "○",
+    separator: " · ",
+    highlight: "› ",
+    progress_full: "━",
+    progress_empty: "─",
+    ellipsis: "…",
 };
 
 const ASCII: Icons = Icons {
@@ -44,6 +58,11 @@ const ASCII: Icons = Icons {
     unknown: "?",
     busy: "*",
     idle: "o",
+    separator: " . ",
+    highlight: "> ",
+    progress_full: "=",
+    progress_empty: "-",
+    ellipsis: ".",
 };
 
 #[derive(Clone, Copy)]
@@ -159,32 +178,68 @@ impl Theme {
         frame.buffer_mut().set_style(area, self.base);
     }
 
-    pub fn finish_frame(self, frame: &mut Frame<'_>) {
+    pub fn panel_border(self) -> border::Set<'static> {
         if self.ascii {
-            for cell in &mut frame.buffer_mut().content {
-                let symbol = cell.symbol();
-                if !symbol.is_ascii() {
-                    let replacement = match symbol.chars().next() {
-                        Some('─' | '┄' | '┈' | '—' | '☆') => '-',
-                        Some('│' | '┃' | '┆' | '┊' | '╎' | '║') => '|',
-                        Some('═' | '━') => '=',
-                        Some('\u{2500}'..='\u{257f}' | '◆') => '+',
-                        Some('\u{2580}'..='\u{259f}' | '■') => '#',
-                        Some('›' | '→') => '>',
-                        Some('←') => '<',
-                        Some('↑' | '▲') => '^',
-                        Some('↓' | '▼' | '✓' | '✔') => 'v',
-                        Some('·' | '…') => '.',
-                        Some('’') => '\'',
-                        Some('µ' | 'μ') => 'u',
-                        Some('★' | '⭐' | '●') => '*',
-                        Some('×' | '✗' | '✘') => 'x',
-                        Some('○') => 'o',
-                        Some(ch) if ch.is_ascii() => ch,
-                        _ => '?',
-                    };
-                    cell.set_char(replacement);
-                }
+            border::Set {
+                top_left: "+",
+                top_right: "+",
+                bottom_left: "+",
+                bottom_right: "+",
+                vertical_left: "|",
+                vertical_right: "|",
+                horizontal_top: "-",
+                horizontal_bottom: "-",
+            }
+        } else {
+            border::ROUNDED
+        }
+    }
+
+    pub fn chrome(self, text: &'static str) -> Cow<'static, str> {
+        if !self.ascii || text.is_ascii() {
+            return Cow::Borrowed(text);
+        }
+        Cow::Owned(
+            text.chars()
+                .map(|ch| match ch {
+                    '—' => '-',
+                    '→' => '>',
+                    '←' => '<',
+                    '↑' | '▲' => '^',
+                    '↓' | '▼' => 'v',
+                    '·' | '…' => '.',
+                    '’' => '\'',
+                    _ => ch,
+                })
+                .collect(),
+        )
+    }
+
+    pub fn elapsed(self, elapsed: Duration) -> String {
+        let text = format!("{elapsed:.2?}");
+        if self.ascii {
+            text.replace('µ', "u")
+        } else {
+            text
+        }
+    }
+
+    pub fn ascii_plot(self, frame: &mut Frame<'_>, area: Rect) {
+        if !self.ascii {
+            return;
+        }
+        let buffer = frame.buffer_mut();
+        for row in area.rows() {
+            for column in row.columns() {
+                let cell = &mut buffer[(column.x, row.y)];
+                let symbol = match cell.symbol().chars().next() {
+                    Some('─') => '-',
+                    Some('│') => '|',
+                    Some('└') => '+',
+                    Some('▀'..='▟' | '\u{2800}'..='\u{28ff}') => '#',
+                    _ => continue,
+                };
+                cell.set_char(symbol);
             }
         }
     }

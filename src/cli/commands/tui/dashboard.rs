@@ -57,11 +57,11 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, loadi
         .iter()
         .rfind(|day| day.availability == DayAvailability::Unlocked);
     if days.is_empty() {
-        let message = if loading {
+        let message = theme.chrome(if loading {
             "Reading configured runner’s registry"
         } else {
             "Project registry unavailable. Press u to try again."
-        };
+        });
         let mut lines = vec![Line::styled(
             message,
             if loading { theme.info } else { theme.warning },
@@ -156,7 +156,9 @@ fn draw_expanded(
     let label = if metrics.stars.is_some() {
         format!(" Verified stars {}", metrics.star_count())
     } else {
-        " Verified stars · No cached snapshot".into()
+        theme
+            .chrome(" Verified stars · No cached snapshot")
+            .into_owned()
     };
     let progress = Paragraph::new(Line::from_iter(
         progress_bar(theme, metrics.stars, metrics.days * 2, 18)
@@ -259,7 +261,7 @@ fn draw_compact(
         ),
         Line::from(vec![
             badge(format!("{} days run", metrics.ran), theme.success),
-            Span::raw(" · "),
+            Span::raw(theme.icons.separator),
             badge(format!("{} solvers", metrics.registered), theme.accent),
         ]),
     ];
@@ -283,27 +285,28 @@ fn activity_lines(picker: &Picker, latest: Option<&ProgressDay>, width: u16) -> 
             } else {
                 " · No solver yet"
             };
-            format!("Latest puzzle Day {:02}{suffix}", day.day)
+            format!("Latest puzzle Day {:02}{}", day.day, theme.chrome(suffix))
         },
     );
     let mut lines = vec![Line::from(badge(latest, theme.info))];
     let Some(((year, day), part)) = picker.last_run else {
         lines.push(Line::styled(
-            if width < 35 {
+            theme.chrome(if width < 35 {
                 "Last run · None"
             } else {
                 "Last run · No solver run in session"
-            },
+            }),
             theme.muted,
         ));
         return lines;
     };
     let selection = part.map_or_else(|| "Both parts".into(), |part| format!("Part {part}"));
+    let sep = theme.icons.separator;
     let last = if width < 38 {
         let part = part.map_or_else(|| "P1+2".into(), |part| format!("P{part}"));
-        format!("Last run · {year}-{day:02} {part}")
+        format!("Last run{sep}{year}-{day:02} {part}")
     } else {
-        format!("Last run · {year} / Day {day:02} · {selection}")
+        format!("Last run{sep}{year} / Day {day:02}{sep}{selection}")
     };
     lines.push(Line::from(badge(last, theme.accent)));
     if let Some(run) = picker.recent.get(&(year, day)) {
@@ -314,9 +317,12 @@ fn activity_lines(picker: &Picker, latest: Option<&ProgressDay>, width: u16) -> 
         let mut spans = Vec::new();
         for (part, elapsed) in times {
             if !spans.is_empty() {
-                spans.push(Span::raw(" · "));
+                spans.push(Span::raw(theme.icons.separator));
             }
-            spans.push(Span::styled(format!("P{part} {elapsed:.2?}"), theme.info));
+            spans.push(Span::styled(
+                format!("P{part} {}", theme.elapsed(elapsed)),
+                theme.info,
+            ));
         }
         if !spans.is_empty() {
             lines.push(Line::from(spans));

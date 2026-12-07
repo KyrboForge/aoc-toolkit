@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitStatus;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::{Terminal, backend::TestBackend};
+use ratatui::{Terminal, backend::TestBackend, text::Span};
 
 use super::{
     handle_copy,
@@ -15,6 +15,7 @@ use super::{
 use crate::application::{
     progress::{DayAvailability, LocalProgress, ProgressDay, SolverRegistration, StarSnapshot},
     run::{DayProgress, PartProgress, PartStatus, ProgressReport, RunExecution},
+    testing::{DayTestReport, TestCounts, TestReport},
 };
 
 fn press(picker: &mut Picker, code: KeyCode) -> Option<Request> {
@@ -31,9 +32,14 @@ fn screen(picker: &mut Picker, width: u16, height: u16) -> String {
         .content
         .chunks(usize::from(width))
         .map(|row| {
-            row.iter()
-                .map(ratatui::buffer::Cell::symbol)
-                .collect::<String>()
+            let mut text = String::new();
+            let mut column = 0;
+            while let Some(cell) = row.get(column) {
+                let symbol = cell.symbol();
+                text.push_str(symbol);
+                column += Span::raw(symbol).width().max(1);
+            }
+            text
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -235,7 +241,6 @@ fn calendar_cells_distinguish_local_and_verified_states_in_both_icon_sets() {
                     )),
                     frame.area(),
                 );
-                theme.finish_frame(frame);
             })
             .unwrap();
         let row: String = terminal
@@ -509,6 +514,99 @@ fn result_renders_multiline_answers_and_registry_errors_as_plain_text() {
 }
 
 #[test]
+fn ascii_result_preserves_unicode_answer() {
+    let mut picker = loaded_picker();
+    picker.theme = ascii_theme();
+    let answer = "Zażółć █▀· … → ★ ✓ 🎄!";
+    show_solver_result(&mut picker, 1, [Some(answer), None]);
+
+    let output = screen(&mut picker, 80, 20);
+    assert!(output.contains(answer), "{output}");
+    assert!(output.replace(answer, "").is_ascii(), "{output}");
+    assert!(output.contains("+ 2025 / Day 12 . Result "), "{output}");
+    assert!(output.contains("Part 1 . Ran OK"), "{output}");
+    assert!(output.contains("c Copy part 1"), "{output}");
+}
+
+#[test]
+fn ascii_result_preserves_unicode_panic_diagnostics() {
+    let mut picker = loaded_picker();
+    picker.theme = ascii_theme();
+    let panic = "thread 'fixture' panicked: źródło · … → ★";
+    picker.apply(Ok(Update::Ran {
+        puzzle: (2025, 12),
+        execution: RunExecution {
+            status: ExitStatus::default(),
+            diagnostics: panic.into(),
+            execution_report: None,
+            progress_report: Some(ProgressReport {
+                schema_version: 1,
+                days: vec![DayProgress {
+                    year: 2025,
+                    day: 12,
+                    parts: vec![PartProgress {
+                        part: 1,
+                        status: PartStatus::Panicked,
+                    }],
+                    day_error: None,
+                }],
+            }),
+        },
+        local: None,
+        account: Account::Missing,
+        warning: None,
+    }));
+
+    let output = screen(&mut picker, 80, 20);
+    assert!(output.contains(panic), "{output}");
+    assert!(output.replace(panic, "").is_ascii(), "{output}");
+    assert!(output.contains("Part 1 . Panicked"), "{output}");
+    assert!(output.contains("^/v Scroll . Esc Back"), "{output}");
+}
+
+#[test]
+fn ascii_test_result_preserves_unicode_test_output() {
+    let mut picker = loaded_picker();
+    picker.theme = ascii_theme();
+    let diagnostic = "fixture assertion failed at ścieżka.rs · → ✓";
+    picker.apply(Ok(Update::Tested {
+        puzzle: (2025, 12),
+        part: Some(1),
+        report: TestReport {
+            days: vec![DayTestReport {
+                year: 2025,
+                day: 12,
+                counts: TestCounts {
+                    failed: 1,
+                    ..TestCounts::default()
+                },
+                process_success: false,
+                diagnostics: diagnostic.into(),
+            }],
+        },
+    }));
+
+    let output = screen(&mut picker, 80, 20);
+    assert!(output.contains(diagnostic), "{output}");
+    assert!(
+        output.contains("2025 / Day 12 · Failed · 0 passed"),
+        "{output}"
+    );
+    assert!(output.contains("^/v Scroll . Esc Back"), "{output}");
+}
+
+#[test]
+fn ascii_status_preserves_unicode_error_notice() {
+    let mut picker = loaded_picker();
+    picker.theme = ascii_theme();
+    let error = "Cannot open ścieżka → β.rs · permission denied";
+    picker.apply(Err(error.into()));
+
+    let output = screen(&mut picker, 80, 20);
+    assert!(output.contains(&format!("o {error}")), "{output}");
+}
+
+#[test]
 fn copies_the_requested_part_with_original_whitespace() {
     let mut picker = loaded_picker();
     picker.theme = ascii_theme();
@@ -526,7 +624,7 @@ fn copies_the_requested_part_with_original_whitespace() {
         Some((2, "fixture two"))
     );
     let ascii_result = screen(&mut picker, 100, 28);
-    assert!(ascii_result.is_ascii());
+    assert!(ascii_result.contains("fixture one 🎄"));
     assert!(ascii_result.contains("c Copy part 2"));
     let copy_key = KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE);
     assert!(handle_copy(&mut picker, copy_key, |answer| {

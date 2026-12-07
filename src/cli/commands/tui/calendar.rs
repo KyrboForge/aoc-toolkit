@@ -124,7 +124,7 @@ pub(super) fn legend(theme: Theme) -> [Line<'static>; 2] {
             Span::raw(" Missing  "),
             star_marker(VerifiedStar::Unknown, theme),
             Span::raw(" Unknown  "),
-            Span::styled("· verified stars by part", theme.muted),
+            Span::styled(theme.chrome("· verified stars by part"), theme.muted),
         ]),
     ]
 }

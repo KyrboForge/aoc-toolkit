@@ -1,3 +1,4 @@
+use crate::cli::commands::tui::theme::Theme;
 use std::fmt::Write as _;
 
 use crate::application::benchmark::{BenchmarkError, BenchmarkPhase};
@@ -39,13 +40,16 @@ pub(crate) fn percent_label(percent: Option<Percent>) -> String {
 }
 
 /// Formats a comparison change verdict using both a directional symbol and word.
-pub(crate) const fn verdict_label(verdict: Option<Change>) -> &'static str {
-    match verdict {
+pub(crate) fn verdict_label(
+    theme: Theme,
+    verdict: Option<Change>,
+) -> std::borrow::Cow<'static, str> {
+    theme.chrome(match verdict {
         Some(Change::Faster) => "▼ faster",
         Some(Change::Slower) => "▲ slower",
         Some(Change::Similar) => "= similar",
         None => "— no verdict",
-    }
+    })
 }
 
 /// Formats an RFC 3339 UTC timestamp into a compact `YYYY-MM-DD HH:MM:SS` form.
@@ -78,8 +82,8 @@ pub(crate) fn short_run_id(run_id: &RunId) -> String {
     }
 }
 
-/// Truncates text to at most `max_chars` Unicode scalar values with a trailing `…`.
-pub(crate) fn truncate_ellipsis(text: &str, max_chars: usize) -> String {
+/// Truncates text to at most `max_chars` Unicode scalar values with a themed truncation marker.
+pub(crate) fn truncate_ellipsis(theme: Theme, text: &str, max_chars: usize) -> String {
     if max_chars == 0 {
         return String::new();
     }
@@ -88,10 +92,10 @@ pub(crate) fn truncate_ellipsis(text: &str, max_chars: usize) -> String {
         return text.to_owned();
     }
     if max_chars == 1 {
-        return "…".to_owned();
+        return theme.icons.ellipsis.to_owned();
     }
     let mut out: String = text.chars().take(max_chars - 1).collect();
-    out.push('…');
+    out.push_str(theme.icons.ellipsis);
     out
 }
 
@@ -258,22 +262,33 @@ fn diagnostic_tail(diagnostics: &str) -> String {
 }
 
 /// Formats a live [`BenchmarkPhase`] into an honest status label with no fabricated percentages.
-pub(crate) fn format_phase(phase: Option<BenchmarkPhase>, cancelling: bool) -> String {
+pub(crate) fn format_phase(
+    phase: Option<BenchmarkPhase>,
+    cancelling: bool,
+    theme: Theme,
+) -> String {
     if cancelling {
-        return "Cancelling benchmark…".to_owned();
+        return theme.chrome("Cancelling benchmark…").into_owned();
     }
     match phase {
-        None => "Starting benchmark…".to_owned(),
-        Some(BenchmarkPhase::Planning) => "Planning (building runner)…".to_owned(),
-        Some(BenchmarkPhase::PreparingInputs) => "Preparing puzzle inputs…".to_owned(),
+        None => theme.chrome("Starting benchmark…").into_owned(),
+        Some(BenchmarkPhase::Planning) => theme.chrome("Planning (building runner)…").into_owned(),
+        Some(BenchmarkPhase::PreparingInputs) => {
+            theme.chrome("Preparing puzzle inputs…").into_owned()
+        }
         Some(BenchmarkPhase::Running {
             parts,
             iterations,
             warmup,
         }) => {
             let unit = if parts == 1 { "part" } else { "parts" };
-            format!("Running {parts} {unit} ({iterations} iters, {warmup} warmup)…")
+            format!(
+                "Running {parts} {unit} ({iterations} iters, {warmup} warmup){}",
+                theme.icons.ellipsis
+            )
         }
-        Some(BenchmarkPhase::Recording) => "Recording benchmark history…".to_owned(),
+        Some(BenchmarkPhase::Recording) => {
+            theme.chrome("Recording benchmark history…").into_owned()
+        }
     }
 }

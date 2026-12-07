@@ -67,7 +67,7 @@ fn draw(frame: &mut Frame<'_>, cwd: &Path, confirming: bool, theme: Theme) {
             Line::from(cwd.display().to_string()),
             Line::from("Existing files will not be overwritten."),
             Line::from(""),
-            Line::from("y Confirm  ·  n / Esc Back  ·  q Quit"),
+            Line::from(theme.chrome("y Confirm  ·  n / Esc Back  ·  q Quit")),
         ];
         dialog(frame, frame.area(), theme, " Initialize project ", lines);
     } else {
@@ -89,7 +89,6 @@ fn draw(frame: &mut Frame<'_>, cwd: &Path, confirming: bool, theme: Theme) {
             frame.area(),
         );
     }
-    theme.finish_frame(frame);
 }
 
 #[cfg(test)]

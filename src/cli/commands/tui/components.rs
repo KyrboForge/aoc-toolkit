@@ -3,7 +3,7 @@ use ratatui::{
     layout::Rect,
     style::Style,
     text::{Line, Span, Text},
-    widgets::{Block, BorderType, Clear, Paragraph, Wrap},
+    widgets::{Block, Clear, Paragraph, Wrap},
 };
 
 use crate::application::run::{ExecutionPart, PartStatus, RunExecution};
@@ -17,7 +17,7 @@ pub(super) fn panel<'a>(theme: Theme, title: impl Into<Line<'a>>, focused: bool)
         (theme.border, theme.muted.bold())
     };
     Block::bordered()
-        .border_type(BorderType::Rounded)
+        .border_set(theme.panel_border())
         .border_style(border)
         .title_style(title_style)
         .title(title)
@@ -85,8 +85,14 @@ pub(super) fn progress_bar(
     let filled = earned.unwrap_or(0) * width / total.max(1);
     [
         Span::styled("[", theme.muted),
-        Span::styled("━".repeat(filled), theme.star),
-        Span::styled("─".repeat(width.saturating_sub(filled)), theme.border),
+        Span::styled(theme.icons.progress_full.repeat(filled), theme.star),
+        Span::styled(
+            theme
+                .icons
+                .progress_empty
+                .repeat(width.saturating_sub(filled)),
+            theme.border,
+        ),
         Span::styled("]", theme.muted),
     ]
 }

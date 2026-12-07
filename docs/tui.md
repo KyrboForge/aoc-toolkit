@@ -10,7 +10,7 @@ in the puzzle picker.
 | Environment setting | Supported values |
 | --- | --- |
 | `AOC_THEME` | `catppuccin` uses a Catppuccin Mocha-inspired dark RGB palette. `terminal` uses named ANSI colors and the terminal's background. `mono` uses text emphasis without colors. |
-| `AOC_ICONS` | `unicode` uses Unicode symbols and a tree emoji in the header when space allows. `ascii` uses ASCII for the rendered frame. |
+| `AOC_ICONS` | `unicode` uses Unicode symbols and a tree emoji in the header when space allows. `ascii` uses ASCII UI symbols and borders. |
 
 A supported `AOC_THEME` value takes precedence. Otherwise a non-empty
 `NO_COLOR` selects `mono`. Then `COLORTERM=truecolor`, `COLORTERM=24bit`, or
@@ -54,9 +54,9 @@ cannot fit.
 
 RGB colors require a truecolor-capable terminal. Unicode mode relies on the
 terminal and font agreeing on symbol widths, including a two-column tree
-emoji. If symbols or borders misalign, set `AOC_ICONS=ascii`. In ASCII mode
-the rendered frame replaces Unicode characters with ASCII approximations.
-Copying an answer still uses the original text. Terminal emulators with
+emoji. If symbols or borders misalign, set `AOC_ICONS=ascii`. In ASCII mode,
+UI symbols and borders use ASCII approximations. Answers, diagnostics and
+other data are shown as written. Terminal emulators with
 incomplete input, cursor positioning, or alternate screen support may still
 be unsuitable even with ASCII and monochrome enabled.
 

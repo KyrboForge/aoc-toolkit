@@ -295,7 +295,10 @@ impl Picker {
         {
             WorkspaceAction::None => None,
             WorkspaceAction::Notice(msg) => {
-                self.notice = msg;
+                self.notice = match msg {
+                    std::borrow::Cow::Borrowed(chrome) => self.theme.chrome(chrome).into_owned(),
+                    std::borrow::Cow::Owned(text) => text,
+                };
                 None
             }
             WorkspaceAction::StartReal(req) => Some(Request::Benchmark(req)),
@@ -600,7 +603,9 @@ impl Picker {
                 if self.result_view.is_none() && !self.show_help {
                     self.show_result(ResultView::Registry);
                 }
-                "Registry could not load · d Diagnostics · u Reload".into()
+                self.theme
+                    .chrome("Registry could not load · d Diagnostics · u Reload")
+                    .into_owned()
             }
             Ok(Update::Fetched {
                 puzzle,

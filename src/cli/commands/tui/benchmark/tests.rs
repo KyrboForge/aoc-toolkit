@@ -6,7 +6,7 @@ use std::process::ExitStatus;
 use std::sync::atomic::AtomicBool;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::{Terminal, backend::TestBackend};
+use ratatui::{Terminal, backend::TestBackend, style::Color};
 use tempfile::tempdir;
 
 use crate::application::benchmark::{
@@ -31,7 +31,9 @@ use crate::benchmark::{
 };
 use crate::cli::commands::tui::{
     picker::Picker,
-    should_cancel_task, should_quit, view,
+    should_cancel_task, should_quit,
+    theme::Theme,
+    view,
     work::{Account, ProjectData, Request, Task, Update},
 };
 use crate::project::{Project, ProjectConfig};
@@ -584,6 +586,31 @@ fn result_renders_medians_details_partial_failures_and_recording_variants() {
 }
 
 #[test]
+fn ascii_benchmark_preserves_unicode_history_warning() {
+    let filename = "historia-źródło-★.json";
+    let mut picker = loaded_picker_with_history(HistoryPage {
+        warnings: vec![HistoryWarning {
+            file: filename.into(),
+            reason: HistoryWarningReason::InvalidJson,
+        }],
+        ..HistoryPage::default()
+    });
+    picker.theme =
+        super::super::theme::Theme::resolve(|key| (key == "AOC_ICONS").then(|| "ascii".into()));
+    press(&mut picker, KeyCode::Char('b'));
+    press(&mut picker, KeyCode::Char('h'));
+    press(&mut picker, KeyCode::Char('w'));
+
+    let output = screen(&mut picker, 80, 24);
+    assert!(output.contains(filename), "{output}");
+    assert!(output.replace(filename, "").is_ascii(), "{output}");
+    assert!(
+        output.contains("^/v Scroll . Esc / w Close warnings"),
+        "{output}"
+    );
+}
+
+#[test]
 fn history_list_empty_state_filter_scroll_and_corrupt_warnings() {
     let mut picker = loaded_picker_with_history(HistoryPage {
         records: Vec::new(),
@@ -785,7 +812,7 @@ fn compare_separates_parse_execute_and_requires_confirm_for_cross_env() {
 fn render_workspace(ws: &mut BenchmarkWorkspace, w: u16, h: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
     terminal
-        .draw(|frame| super::view::draw(frame, ws, false, frame.area()))
+        .draw(|frame| super::view::draw(Theme::default(), frame, ws, false, frame.area()))
         .unwrap();
     terminal
         .backend()
@@ -1025,6 +1052,29 @@ fn trend_caveat_is_shown_when_comparability_is_unverified_and_stays_visible_when
             "slower",
         ] {
             assert!(!lower.contains(causal), "{causal}: {screen}");
+        }
+    }
+}
+
+#[test]
+fn trend_plots_stay_ascii_and_colorless_in_ascii_mono_mode() {
+    let theme = Theme::resolve(|key| match key {
+        "AOC_ICONS" => Some("ascii".into()),
+        "AOC_THEME" => Some("mono".into()),
+        _ => None,
+    });
+    // 80x24 draws the line chart with the caveat; 40x12 draws the sparkline.
+    for (width, height) in [(80, 24), (40, 12)] {
+        let mut workspace = trend_workspace(true, true);
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| {
+                super::view::draw(theme, frame, &mut workspace, false, frame.area());
+            })
+            .unwrap();
+        for cell in &terminal.backend().buffer().content {
+            assert!(cell.symbol().is_ascii(), "{width}x{height}: {cell:?}");
+            assert_eq!(cell.fg, Color::Reset, "{width}x{height}: {cell:?}");
         }
     }
 }

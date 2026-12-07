@@ -15,6 +15,8 @@ use super::{
 };
 
 pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView, area: Rect) {
+    let theme = picker.theme;
+    let sep = theme.icons.separator;
     let (title, lines) = match view {
         ResultView::Registry => (
             " Registry diagnostics ".to_owned(),
@@ -27,8 +29,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
             let (year, day) = puzzle;
             (
                 part.map_or_else(
-                    || format!(" {year} / Day {day:02} · Tests "),
-                    |part| format!(" {year} / Day {day:02} · Part {part} tests "),
+                    || format!(" {year} / Day {day:02}{sep}Tests "),
+                    |part| format!(" {year} / Day {day:02}{sep}Part {part} tests "),
                 ),
                 plain_lines(&report.render()),
             )
@@ -39,12 +41,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
             };
             let (year, day) = puzzle;
             (
-                format!(" {year} / Day {day:02} · Result "),
-                run_lines(run, picker.theme),
+                format!(" {year} / Day {day:02}{sep}Result "),
+                run_lines(run, theme),
             )
         }
     };
-    let block = panel(picker.theme, title, true);
+    let block = panel(theme, title, true);
     let inner = block.inner(area);
     let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
     let maximum = paragraph
@@ -68,14 +70,20 @@ fn run_lines(run: &RunExecution, theme: Theme) -> Vec<Line<'static>> {
     {
         for part in &day.parts {
             lines.push(Line::from(vec![
-                Span::styled(format!("Part {} · ", part.part), theme.accent),
+                Span::styled(
+                    format!("Part {}{}", part.part, theme.icons.separator),
+                    theme.accent,
+                ),
                 part_badge(theme, Some(part.status)),
             ]));
             if part.status == PartStatus::Succeeded {
                 let execution = execution_part(run, part.part);
                 if let Some(duration) = execution.and_then(|result| result.duration.as_ref()) {
                     let elapsed = std::time::Duration::new(duration.seconds, duration.nanoseconds);
-                    lines.push(Line::styled(format!("Time   {elapsed:.2?}"), theme.info));
+                    lines.push(Line::styled(
+                        format!("Time   {}", theme.elapsed(elapsed)),
+                        theme.info,
+                    ));
                 }
                 if let Some(answer) = execution.and_then(|result| result.answer.as_deref()) {
                     if answer.is_empty() {
