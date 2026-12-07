@@ -2,7 +2,7 @@ Output docs/assets/demos/quickstart.gif
 Source demos/settings.tape
 
 Hide
-Type `. "$AOC_DEMO_DIR/env.sh" && cd "$AOC_DEMO_DIR/." && clear`
+Type `. "$AOC_DEMO_DIR/env.sh" && cd "$AOC_DEMO_DIR/." && clear || exec cat`
 Enter
 Sleep 500ms
 Show

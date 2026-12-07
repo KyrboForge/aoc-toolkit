@@ -23,31 +23,44 @@ demos/record.sh                      # all tapes
 demos/record.sh workflow benchmark   # selected tapes
 ```
 
-The script builds the release binary, creates a fresh sandbox for each tape in
-`/tmp/aoc-toolkit-demo` (override with an absolute `AOC_DEMO_DIR`), and writes GIFs to
-`docs/assets/demos/` and screenshots to `docs/assets/screenshots/`.
+The script acquires a recording lock at `docs/assets/.record.lock` before building the
+release binary offline. It creates and removes a fresh sandbox for each tape. GIFs go to
+`docs/assets/demos/` and screenshots go to `docs/assets/screenshots/`. A session killed
+with `SIGKILL` leaves the empty lock directory behind; once no recording is running, remove
+it with `rmdir docs/assets/.record.lock`.
 
-To explore a sandbox by hand:
+To explore a sandbox by hand, build the binary and start a clean shell:
 
 ```sh
-cargo build --locked
-demos/setup.sh /tmp/aoc-toolkit-demo "$PWD/target/debug/aoc"
-bash --norc
-. /tmp/aoc-toolkit-demo/env.sh && cd /tmp/aoc-toolkit-demo/aoc-demo
-aoc progress --year 2024
+cargo build --locked --offline
+demo_dir=$(demos/setup.sh "$PWD/target/debug/aoc") &&
+  env -i PATH="$PATH" TERM="${TERM:-xterm-256color}" LANG="${LANG:-C}" \
+    AOC_DEMO_DIR="$demo_dir" bash --noprofile --norc
 ```
 
-Source `env.sh` only in a disposable shell: it replaces `HOME`, the cache location and the
-session. Sandbox paths may contain only letters, digits, `/ . _ -`. The script deletes an
-existing directory only if it created it.
+Inside that shell, source the environment and enter the synthetic project:
 
-## Isolation
+```sh
+. "$AOC_DEMO_DIR/env.sh" && cd "$AOC_DEMO_DIR/aoc-demo" && aoc progress --year 2024
+exit
+```
 
-- A fake `SESSION_ID` takes precedence over `.env` and the OS credential store.
-- Cache, `HOME`, XDG directories and temporary files live inside the sandbox.
-- HTTP proxies point at a closed local port and Cargo runs offline.
-- Cargo and rustup keep using their usual homes.
-- A copy of this checkout inside the sandbox keeps your paths out of build output.
+`setup.sh <aoc-binary>` prints the new sandbox path to stdout and sends build output to
+stderr. It removes the sandbox if setup fails. After manual exploration, run
+`rm -rf -- "$demo_dir"` from the original shell to remove the directory returned by setup.
+
+## Isolation boundary
+
+- Inside the sandbox, a synthetic session takes precedence over other session sources.
+  HOME, XDG directories, temporary files and the AoC Toolkit cache use sandbox paths.
+- Cargo and rustup share your usual homes. Build processes can read their configuration
+  and credentials files. A local copy of the toolkit keeps the checkout path out of
+  normal build output.
+- Cargo runs offline in the sandbox. HTTP proxy variables point to a closed local port
+  and are advisory. Processes still run as your user with normal filesystem access.
+  The sandbox provides neither OS-level network isolation nor protection against hostile
+  local users. Use a container or VM with networking disabled for hard isolation
+  guarantees.
 
 ## Sandbox contents
 
@@ -82,12 +95,14 @@ cannot drive it; that is why `dashboard` uses `--demo`.
 `quickstart` hides two steps: copying `Cargo.lock` so Cargo resolves offline, and writing
 the solution (the invented day 1 solver is copied in).
 
-Shared appearance is defined in `settings.tape`. Do not add the keys `1`, `2` or `c` to a
-run result screen: they copy to your real system clipboard.
+Shared appearance is defined in `settings.tape`. The TUI writes to the system clipboard
+and never reads it. VHS `Paste` reads the clipboard, so keep it and paste shortcuts out
+of tapes. Copy commands or the TUI copy keys (`1`, `2` and `c` on a run result
+screen) overwrite the user's clipboard. `c` in the benchmark workspace opens comparison.
 
 ## Publishing media
 
-Before committing generated files:
+Review every recording and screenshot by eye before publishing:
 
 - watch every GIF and open every screenshot, checking for names, home paths and anything
   else private;

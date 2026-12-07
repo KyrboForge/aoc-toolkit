@@ -4,34 +4,74 @@
 use std::{
     collections::BTreeMap,
     env, fs,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Output},
+    thread,
 };
 
 fn demos() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("demos")
 }
 
-/// Runs `setup.sh` with a decoy HOME and cache that it must leave untouched.
-fn setup(sandbox: &Path, decoy: &Path) -> Output {
+struct Sandbox(PathBuf);
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Passes a decoy HOME, cache and sandbox path that setup must leave untouched.
+fn setup(decoy: &Path, target: &Path, existing: &Path) -> Sandbox {
     let home = PathBuf::from(env::var_os("HOME").expect("HOME is set"));
     let toolchain = |name: &str, default: &str| {
         env::var_os(name).map_or_else(|| home.join(default), PathBuf::from)
     };
-    Command::new("bash")
+    let output = Command::new("/bin/bash")
         .arg(demos().join("setup.sh"))
-        .arg(sandbox)
         .arg(env!("CARGO_BIN_EXE_aoc"))
         .env("CARGO_HOME", toolchain("CARGO_HOME", ".cargo"))
         .env("RUSTUP_HOME", toolchain("RUSTUP_HOME", ".rustup"))
         .env("HOME", decoy)
+        .env("AOC_DEMO_DIR", existing)
         .env("AOC_TOOLKIT_CACHE_DIR", decoy.join("cache"))
-        .env(
-            "AOC_DEMO_TARGET_DIR",
-            Path::new(env!("CARGO_TARGET_TMPDIR")).join("demo-nested-target"),
-        )
+        .env("CARGO_BUILD_RUSTC", decoy.join("missing-rustc"))
+        .env("AOC_DEMO_TARGET_DIR", target)
         .output()
-        .expect("bash runs")
+        .expect("bash runs");
+    let log = text(&output);
+    if !output.status.success() {
+        assert_no_real_home(&log, target);
+        panic!("{log}");
+    }
+
+    let stdout = std::str::from_utf8(&output.stdout).expect("UTF-8 sandbox path");
+    let path = PathBuf::from(stdout.strip_suffix('\n').expect("sandbox path line"));
+    let tmp = fs::canonicalize("/tmp").expect("physical /tmp path");
+    assert_eq!(path.parent(), Some(tmp.as_path()));
+    let suffix = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("aoc-demo."))
+        .expect("sandbox directory name");
+    assert_eq!(suffix.len(), 8);
+    assert!(suffix.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+    let sandbox = Sandbox(path);
+    assert_no_real_home(&log, target);
+    assert_eq!(
+        sandbox.0.metadata().unwrap().permissions().mode() & 0o7777,
+        0o700
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    for expected in [
+        "demo: kite knots are not handled yet",
+        "demo: expected one knot",
+    ] {
+        assert!(stderr.contains(expected), "missing {expected:?}: {stderr}");
+    }
+    sandbox
 }
 
 fn text(output: &Output) -> String {
@@ -42,17 +82,28 @@ fn text(output: &Output) -> String {
     )
 }
 
-fn aoc(sandbox: &Path, args: &str) -> String {
-    let output = Command::new("bash")
-        .arg("-c")
-        .arg(format!(
-            ". {0}/env.sh && cd {0}/aoc-demo && aoc {args}",
-            sandbox.display()
-        ))
+fn assert_no_real_home(output: &str, target: &Path) {
+    let home = env::var("HOME").expect("HOME is set");
+    let output = output.replace(target.to_str().expect("UTF-8 target path"), "");
+    assert!(
+        !output.contains(&home),
+        "demo output exposed the real HOME path"
+    );
+}
+
+fn aoc(sandbox: &Path, target: &Path, args: &[&str]) -> String {
+    let output = Command::new("/bin/bash")
+        .env_clear()
+        .env("PATH", env::var_os("PATH").expect("PATH is set"))
+        .args(["-c", r#". "$0/env.sh" && cd "$0/aoc-demo" && aoc "$@""#])
+        .arg(sandbox)
+        .args(args)
         .output()
         .expect("bash runs");
-    assert!(output.status.success(), "aoc {args}: {}", text(&output));
-    text(&output)
+    let log = text(&output);
+    assert!(output.status.success(), "aoc {args:?}: {log}");
+    assert_no_real_home(&log, target);
+    log
 }
 
 fn snapshot(root: &Path, directory: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
@@ -69,28 +120,26 @@ fn snapshot(root: &Path, directory: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>
 
 #[test]
 fn sandbox_is_deterministic_isolated_and_shows_every_state() {
-    // Outside the repository, so cargo does not treat the sandbox as part of this package.
     let temporary = tempfile::tempdir().expect("temporary directory");
-    let root = temporary.path().canonicalize().expect("canonical path");
-    let decoy = root.join("decoy");
+    let decoy = temporary.path().join("decoy");
     fs::create_dir(&decoy).unwrap();
+    let existing = decoy.join("existing");
+    fs::create_dir(&existing).unwrap();
+    fs::write(existing.join("keep.txt"), "mine").unwrap();
 
-    let [first, second] = ["first", "second"].map(|name| {
-        let sandbox = root.join(name);
-        let output = setup(&sandbox, &decoy);
-        let log = text(&output);
-        assert!(output.status.success(), "{log}");
-        for expected in [
-            "demo: kite knots are not handled yet",
-            "demo: expected one knot",
-        ] {
-            assert!(log.contains(expected), "missing {expected:?}: {log}");
-        }
-        sandbox
+    let targets =
+        tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("temporary target directories");
+    let first_target = targets.path().join("first");
+    let second_target = targets.path().join("second");
+    let (first, second) = thread::scope(|scope| {
+        let first = scope.spawn(|| setup(&decoy, &first_target, &existing));
+        let second = scope.spawn(|| setup(&decoy, &second_target, &existing));
+        (first.join().unwrap(), second.join().unwrap())
     });
-
+    let (first_path, second_path) = (&first.0, &second.0);
+    assert_ne!(first_path, second_path);
     for directory in ["aoc-demo", "cache"] {
-        let [a, b] = [&first, &second].map(|sandbox| {
+        let [a, b] = [first_path, second_path].map(|sandbox| {
             let mut files = BTreeMap::new();
             snapshot(sandbox, &sandbox.join(directory), &mut files);
             files
@@ -106,11 +155,16 @@ fn sandbox_is_deterministic_isolated_and_shows_every_state() {
     }
     assert_eq!(
         fs::read_dir(&decoy).unwrap().count(),
-        0,
+        1,
         "setup wrote outside the sandbox"
     );
-
-    let progress = aoc(&first, "progress --year 2024");
+    assert_eq!(
+        fs::read_to_string(existing.join("keep.txt")).unwrap(),
+        "mine"
+    );
+    assert_eq!(fs::read_dir(&existing).unwrap().count(), 1);
+    let aoc = |args: &[&str]| aoc(first_path, &first_target, args);
+    let progress = aoc(&["progress", "--year", "2024"]);
     assert!(progress.contains("Verified stars: 3/50"), "{progress}");
     // day, registration, part 1 run, part 2 run, part 1 star, part 2 star
     for expected in [
@@ -130,36 +184,113 @@ fn sandbox_is_deterministic_isolated_and_shows_every_state() {
         assert_eq!(row, expected);
     }
 
-    let history = aoc(&first, "bench history");
+    let history = aoc(&["bench", "history"]);
     for run in ["0000000a", "0000000b", "0000000c"] {
         assert!(history.contains(run), "{history}");
     }
-    let comparison = aoc(&first, "bench compare");
+    let comparison = aoc(&["bench", "compare"]);
     assert!(comparison.contains("faster"), "{comparison}");
     assert!(comparison.contains("slower"), "{comparison}");
 }
 
 #[test]
-fn setup_refuses_a_directory_it_did_not_create() {
-    let temporary = tempfile::tempdir().expect("temporary directory");
-    let root = temporary.path().canonicalize().expect("canonical path");
-    let existing = root.join("existing");
-    fs::create_dir(&existing).unwrap();
-    fs::write(existing.join("keep.txt"), "mine").unwrap();
-
-    let output = setup(&existing, &root);
-
+fn setup_rejects_an_extra_directory_argument() {
+    let existing = tempfile::tempdir().expect("pre-existing directory");
+    fs::write(existing.path().join("keep.txt"), "mine").unwrap();
+    let output = Command::new("/bin/bash")
+        .arg(demos().join("setup.sh"))
+        .arg(existing.path())
+        .arg(env!("CARGO_BIN_EXE_aoc"))
+        .output()
+        .expect("bash runs");
     assert!(!output.status.success());
-    assert!(
-        text(&output).contains("refusing to touch"),
-        "{}",
-        text(&output)
-    );
+    assert_eq!(output.stdout, b"");
+    assert!(text(&output).contains("usage: setup.sh <aoc-binary>"));
     assert_eq!(
-        fs::read_to_string(existing.join("keep.txt")).unwrap(),
+        fs::read_to_string(existing.path().join("keep.txt")).unwrap(),
         "mine"
     );
-    assert_eq!(fs::read_dir(&existing).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(existing.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn record_refuses_an_existing_lock_and_unknown_tapes() {
+    let temporary = tempfile::tempdir().expect("temporary directory");
+    let root = temporary.path();
+    let script = root.join("demos/record.sh");
+    let lock = root.join("docs/assets/.record.lock");
+    let bin = root.join("bin");
+    fs::create_dir_all(script.parent().unwrap()).unwrap();
+    fs::copy(demos().join("record.sh"), &script).unwrap();
+    fs::create_dir(&bin).unwrap();
+    for tool in ["vhs", "ttyd", "ffmpeg", "cargo"] {
+        let stub = bin.join(tool);
+        fs::write(
+            &stub,
+            "#!/bin/sh\necho 'unexpected tool execution' >&2\nexit 99\n",
+        )
+        .unwrap();
+        fs::set_permissions(stub, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    fs::create_dir_all(&lock).unwrap();
+
+    let record = |args: &[&str]| {
+        let output = Command::new("/bin/bash")
+            .arg(&script)
+            .args(args)
+            .env_clear()
+            .env(
+                "PATH",
+                env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap(),
+            )
+            .output()
+            .expect("bash runs");
+        assert!(!output.status.success());
+        assert!(lock.is_dir(), "record removed someone else's lock");
+        let log = text(&output);
+        assert!(!log.contains("unexpected tool execution"), "{log}");
+        log
+    };
+    let log = record(&["dashboard"]);
+    assert!(log.contains("could not acquire recording lock"), "{log}");
+    let log = record(&["dashboard", "../workflow"]);
+    assert!(log.contains("unknown tape: ../workflow"), "{log}");
+}
+
+#[test]
+fn tapes_guard_sandbox_entry_and_avoid_clipboard_commands() {
+    for name in [
+        "dashboard",
+        "quickstart",
+        "workflow",
+        "benchmark",
+        "themes",
+        "settings",
+    ] {
+        let tape = fs::read_to_string(demos().join(format!("{name}.tape"))).unwrap();
+        let lines = tape.lines().map(str::trim_start);
+        for line in lines.clone() {
+            let command = line
+                .split(|c: char| c.is_whitespace() || c == '@')
+                .next()
+                .unwrap();
+            assert!(
+                !["Paste", "Copy", "Ctrl+V"]
+                    .iter()
+                    .any(|key| command.eq_ignore_ascii_case(key)),
+                "{name}: {line}"
+            );
+        }
+        if name != "settings" {
+            let mut lines = lines.skip_while(|line| *line != "Hide").skip(1);
+            let first = lines.next().expect("hidden setup command");
+            assert!(
+                first.starts_with(r#"Type `. "$AOC_DEMO_DIR/env.sh" && cd "#)
+                    && first.ends_with(" && clear || exec cat`"),
+                "{name}: {first}"
+            );
+        }
+    }
 }
 
 #[test]

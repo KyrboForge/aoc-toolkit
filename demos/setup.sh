@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds a throwaway, offline demo sandbox with the real `aoc` binary.
-# Usage: demos/setup.sh <absolute-sandbox-dir> <aoc-binary>
+# Usage: demos/setup.sh <aoc-binary>
 set -euo pipefail
 
 die() {
@@ -8,35 +8,45 @@ die() {
   exit 1
 }
 
-[ "$#" -eq 2 ] || die "usage: setup.sh <absolute-sandbox-dir> <aoc-binary>"
-sandbox=$1
-aoc_binary=$2
-demos=$(cd "$(dirname "$0")" && pwd)
+[ "$#" -eq 1 ] || die "usage: setup.sh <aoc-binary>"
+
+if [ "${AOC_DEMO_SETUP_PID:-}" != "$$" ]; then
+  clean_env=("HOME=$HOME" "PATH=$PATH" "AOC_DEMO_SETUP_PID=$$")
+  for name in CARGO_HOME RUSTUP_HOME RUSTUP_TOOLCHAIN AOC_DEMO_TARGET_DIR; do
+    if [ "${!name+x}" = x ]; then
+      clean_env+=("$name=${!name}")
+    fi
+  done
+  exec env -i "${clean_env[@]}" /bin/bash "$0" "$@"
+fi
+unset AOC_DEMO_SETUP_PID
+
+exec 3>&1 1>&2
+aoc_binary=$1
+demos=$(cd "$(dirname "$0")" && pwd -P)
 toolkit=$(dirname "$demos")
 fixtures=$demos/fixtures
-marker=.aoc-demo-sandbox
 
-case $sandbox in
-  /*) ;;
-  *) die "sandbox must be an absolute path" ;;
-esac
-# The path is written unquoted into env.sh and shown on screen.
-case $sandbox in
-  *[!A-Za-z0-9/._-]*) die "sandbox path may only contain letters, digits, / . _ -" ;;
-esac
 [ -x "$aoc_binary" ] || die "aoc binary is not executable: $aoc_binary"
 
-if [ -e "$sandbox" ] || [ -L "$sandbox" ]; then
-  if [ -L "$sandbox" ] || [ ! -O "$sandbox" ] || [ ! -f "$sandbox/$marker" ]; then
-    die "refusing to touch $sandbox: this script did not create it"
+tmp_root=$(cd /tmp && pwd -P)
+for name in .cargo Cargo.toml rust-toolchain rust-toolchain.toml; do
+  if [ -e "$tmp_root/$name" ] || [ -L "$tmp_root/$name" ]; then
+    die "refusing to use $tmp_root: found $name"
   fi
-  rm -rf "$sandbox"
-fi
-mkdir "$sandbox" # fails on a race instead of reusing someone else's directory
-: >"$sandbox/$marker"
+done
+
+umask 077
+sandbox=$(mktemp -d /tmp/aoc-demo.XXXXXXXX)
+trap 'if [ "$?" -ne 0 ]; then rm -rf -- "$sandbox"; fi' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+sandbox_path=$(cd "$sandbox" && pwd -P)
+sandbox=$sandbox_path
 mkdir "$sandbox/bin" "$sandbox/home" "$sandbox/tmp" "$sandbox/toolkit" "$sandbox/.cargo" "$sandbox/aoc-demo"
 
-cp "$aoc_binary" "$sandbox/bin/aoc"
+cp -- "$aoc_binary" "$sandbox/bin/aoc"
 # A local copy keeps the checkout location out of cargo's terminal output.
 cp -R "$toolkit/Cargo.toml" "$toolkit/Cargo.lock" "$toolkit/src" "$toolkit/templates" "$sandbox/toolkit/"
 # Generated projects stay untouched; cargo redirects the toolkit dependency here.
@@ -46,6 +56,9 @@ printf '[patch.crates-io]\naoc-toolkit = { path = "toolkit" }\n' >"$sandbox/.car
 {
   printf 'export CARGO_HOME=%q\n' "${CARGO_HOME:-$HOME/.cargo}"
   printf 'export RUSTUP_HOME=%q\n' "${RUSTUP_HOME:-$HOME/.rustup}"
+  if [ "${RUSTUP_TOOLCHAIN+x}" = x ]; then
+    printf 'export RUSTUP_TOOLCHAIN=%q\n' "$RUSTUP_TOOLCHAIN"
+  fi
   printf 'export CARGO_TARGET_DIR=%q\n' "${AOC_DEMO_TARGET_DIR:-$sandbox/target}"
   cat <<ENV
 export AOC_DEMO_DIR=$sandbox
@@ -106,6 +119,6 @@ expect_failure aoc test --year 2024 --day 2
 
 mkdir -p .aoc-toolkit/benchmarks/rust/runs
 cp "$fixtures"/benchmarks/*.json .aoc-toolkit/benchmarks/rust/runs/
-aoc bench history >/dev/null
+aoc bench history
 
-echo "demo sandbox ready: $sandbox (source env.sh, then cd aoc-demo)"
+printf '%s\n' "$sandbox" >&3
