@@ -21,6 +21,18 @@ pub(crate) fn scrub_runner_env(command: &mut Command) {
     }
 }
 
+// Reports can carry answers, and a shared temporary directory is visible to other accounts.
+#[cfg(unix)]
+pub(crate) fn private_tempdir() -> io::Result<tempfile::TempDir> {
+    use std::os::unix::fs::PermissionsExt;
+    tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+}
+
+#[cfg(not(unix))]
+pub(crate) use tempfile::tempdir as private_tempdir;
+
 pub(super) fn output_cancellable(
     mut command: Command,
     cancelled: &AtomicBool,

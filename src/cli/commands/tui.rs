@@ -34,10 +34,10 @@ pub(crate) fn execute(demo: bool) -> Result<(), CliError> {
         let project = match Project::discover(&cwd) {
             Ok(project) => project,
             Err(ProjectError::NotFound { .. }) => {
-                if !welcome::choose_init(&cwd)? {
+                let Some(privacy_hooks) = welcome::choose_init(&cwd)? else {
                     return Ok(());
-                }
-                super::init::execute_current()?;
+                };
+                super::init::execute_current(privacy_hooks)?;
                 Project::discover(&cwd)?
             }
             Err(error) => return Err(error.into()),

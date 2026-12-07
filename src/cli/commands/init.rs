@@ -77,11 +77,11 @@ pub(crate) fn execute(args: InitArgs) -> Result<(), CliError> {
 }
 
 #[cfg(feature = "tui")]
-pub(crate) fn execute_current() -> Result<(), CliError> {
+pub(crate) fn execute_current(privacy_hooks: bool) -> Result<(), CliError> {
     execute(InitArgs {
         destination: PathBuf::from("."),
         name: None,
         language: LanguageArg::Rust,
-        privacy_hooks: false,
+        privacy_hooks,
     })
 }

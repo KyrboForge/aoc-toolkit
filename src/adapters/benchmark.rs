@@ -3,7 +3,8 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::AtomicBool;
 
 use crate::adapters::process::{
-    BENCHMARK_REPORT_FILE, read_optional_report, scrub_runner_env, wait_with_diagnostics,
+    BENCHMARK_REPORT_FILE, private_tempdir, read_optional_report, scrub_runner_env,
+    wait_with_diagnostics,
 };
 
 pub(crate) struct RunnerBenchmark {
@@ -18,7 +19,7 @@ pub(crate) fn run_with_benchmark_report(
     cancelled: &AtomicBool,
 ) -> io::Result<Option<RunnerBenchmark>> {
     scrub_runner_env(&mut command);
-    let directory = tempfile::tempdir()?;
+    let directory = private_tempdir()?;
     let report_path = directory.path().join("benchmark.json");
     command
         .env(BENCHMARK_REPORT_FILE, &report_path)
