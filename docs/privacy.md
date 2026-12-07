@@ -159,6 +159,8 @@ Confirm CI is green on the release commit. Tests use synthetic data and temporar
 | Scaffold and migration ignore the same paths | `scaffold_and_migration_use_the_same_privacy_patterns` |
 | Run reports are removed after failure and cancellation, and owner-only on Unix | `runner_reports_stay_private_and_are_removed_after_failure_and_cancellation` |
 | Account identifiers are redacted from rendered errors | `io_display_redacts_*`, `read_error_redacts_account_id`, `pending_store_and_errors_redact_paths_and_account_ids` |
+| Demo sources hold no private-data shapes, and demo sandboxes are isolated | `demo_files_contain_no_private_data_shapes`, `sandbox_is_deterministic_isolated_and_shows_every_state` |
+| Demo sources and media stay out of the published crate | CI package check in `.github/workflows/ci.yml` |
 
 Some hook-chaining, symlink, and permission tests run on Unix only.
 
@@ -179,5 +181,5 @@ None of these is complete until checked off for the release.
 - [ ] The same on Windows with Git for Windows.
 - [ ] Welcome-screen initialization with hooks in real terminals.
 - [ ] The optional workflow above on a GitHub Actions runner.
-- [ ] `cargo package --locked --list`: no inputs, `.env` files, or local reports (`Cargo.toml` sets no `include`/`exclude`).
+- [ ] `cargo package --locked --list`: no inputs, `.env` files, or local reports. `Cargo.toml` sets no `include` and excludes only `demos/`, `tests/demo.rs`, and `docs/assets/`, so check everything else in the list.
 - [ ] No real tokens, inputs, answers, or puzzle prose in the repository, docs, templates, or demo data.

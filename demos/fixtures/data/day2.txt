@@ -1,0 +1,4 @@
+diamond
+delta
+sled
+box

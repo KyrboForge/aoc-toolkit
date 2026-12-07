@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "run_id": "20241204T080000000Z-0000000c",
+  "recorded_at": "2024-12-04T08:00:00.000Z",
+  "toolkit_version": "0.1.0-alpha.5",
+  "methodology_version": 1,
+  "project": {
+    "id": "aoc-demo",
+    "name": {
+      "status": "unavailable",
+      "value": "not_available"
+    }
+  },
+  "language": "rust",
+  "profile": "release",
+  "runtime": {
+    "status": "available",
+    "value": "rustc 1.90.0"
+  },
+  "environment": {
+    "os": "linux",
+    "arch": "x86_64",
+    "hardware": {
+      "status": "available",
+      "value": "demo-machine"
+    }
+  },
+  "selection": {
+    "year": 2024,
+    "day": 1,
+    "part": null,
+    "all": false,
+    "iterations": 10,
+    "warmup": 1
+  },
+  "vcs": {
+    "status": "available",
+    "value": {
+      "revision": "c3d4e5f",
+      "dirty": false
+    }
+  },
+  "input_identity": {
+    "status": "available",
+    "value": "demo-lanterns-v1"
+  },
+  "parts": [
+    {
+      "year": 2024,
+      "day": 1,
+      "part": 1,
+      "parse": {
+        "status": "measured",
+        "samples": 10,
+        "min_ns": 2205,
+        "median_ns": 2450,
+        "mean_ns": 2450,
+        "max_ns": 2940
+      },
+      "execute": {
+        "status": "measured",
+        "samples": 10,
+        "min_ns": 26100,
+        "median_ns": 29000,
+        "mean_ns": 29000,
+        "max_ns": 34800
+      }
+    },
+    {
+      "year": 2024,
+      "day": 1,
+      "part": 2,
+      "parse": {
+        "status": "measured",
+        "samples": 10,
+        "min_ns": 2205,
+        "median_ns": 2450,
+        "mean_ns": 2450,
+        "max_ns": 2940
+      },
+      "execute": {
+        "status": "measured",
+        "samples": 10,
+        "min_ns": 22050,
+        "median_ns": 24500,
+        "mean_ns": 24500,
+        "max_ns": 29400
+      }
+    }
+  ],
+  "summary": {
+    "parts_total": 2,
+    "parts_ok": 2,
+    "parts_failed": 0,
+    "status": "success"
+  }
+}
