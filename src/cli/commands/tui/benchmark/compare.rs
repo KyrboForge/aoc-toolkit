@@ -1,3 +1,4 @@
+use crate::cli::commands::tui::theme::Theme;
 use ratatui::{
     Frame,
     layout::Rect,
@@ -177,6 +178,7 @@ pub(crate) fn cycle_baseline(
 }
 
 pub(crate) fn draw(
+    theme: Theme,
     frame: &mut Frame<'_>,
     records: &[BenchmarkRecord],
     puzzle: Puzzle,
@@ -200,7 +202,7 @@ pub(crate) fn draw(
             Line::from("Record a second run or run again with [s] to compare."),
         ]
     } else if let Some(resolved) = resolve_comparison(records, puzzle, state) {
-        build_comparison_lines(&resolved, state, width)
+        build_comparison_lines(theme, &resolved, state, width)
     } else {
         vec![Line::from("Unable to resolve baseline and target runs.")]
     };
@@ -216,24 +218,26 @@ pub(crate) fn draw(
 }
 
 fn build_comparison_lines(
+    theme: Theme,
     resolved: &ResolvedComparison<'_>,
     state: &CompareViewState,
     width: usize,
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
-    append_header_lines(&mut lines, resolved, state, width);
-    append_comparability_lines(&mut lines, resolved, width);
+    append_header_lines(theme, &mut lines, resolved, state, width);
+    append_comparability_lines(theme, &mut lines, resolved, width);
     if width >= 52 {
         lines.push(Line::default());
     }
-    append_parts_lines(&mut lines, resolved, width);
+    append_parts_lines(theme, &mut lines, resolved, width);
     if state.show_details {
-        append_detail_lines(&mut lines, resolved, width);
+        append_detail_lines(theme, &mut lines, resolved, width);
     }
     lines
 }
 
 fn append_header_lines(
+    theme: Theme,
     lines: &mut Vec<Line<'static>>,
     resolved: &ResolvedComparison<'_>,
     state: &CompareViewState,
@@ -241,6 +245,7 @@ fn append_header_lines(
 ) {
     if width < 52 {
         lines.push(Line::from(format::truncate_ellipsis(
+            theme,
             &format!(
                 "{} -> {} ({})",
                 format::short_run_id(&resolved.baseline.run_id),
@@ -268,18 +273,25 @@ fn append_header_lines(
         format::sanitize_single_line(&resolved.target.environment.os),
         format::sanitize_single_line(&resolved.target.environment.arch),
     );
-    lines.push(Line::from(format::truncate_ellipsis(&base_line, width)));
-    lines.push(Line::from(format::truncate_ellipsis(&tgt_line, width)));
     lines.push(Line::from(format::truncate_ellipsis(
+        theme, &base_line, width,
+    )));
+    lines.push(Line::from(format::truncate_ellipsis(
+        theme, &tgt_line, width,
+    )));
+    lines.push(Line::from(format::truncate_ellipsis(
+        theme,
         &format!(
-            "Scope: {}  (Tab part · ←/→ cycle baseline)",
-            state.part_filter.label()
+            "Scope: {}  {}",
+            state.part_filter.label(),
+            theme.chrome("(Tab part · ←/→ cycle baseline)")
         ),
         width,
     )));
 }
 
 fn append_comparability_lines(
+    theme: Theme,
     lines: &mut Vec<Line<'static>>,
     resolved: &ResolvedComparison<'_>,
     width: usize,
@@ -295,6 +307,7 @@ fn append_comparability_lines(
             );
             for caveat in caveats {
                 lines.push(Line::from(format::truncate_ellipsis(
+                    theme,
                     &format!("  ! {caveat}"),
                     width,
                 )));
@@ -304,6 +317,7 @@ fn append_comparability_lines(
             lines.push(Line::from("Comparability: Not valid").bold());
             for reason in reasons {
                 lines.push(Line::from(format::truncate_ellipsis(
+                    theme,
                     &format!("  x {reason}"),
                     width,
                 )));
@@ -314,7 +328,8 @@ fn append_comparability_lines(
     if cmp.cross_environment_caveat {
         lines.push(
             Line::from(format::truncate_ellipsis(
-                "! CROSS-ENVIRONMENT COMPARISON: raw deltas only — NO verdict",
+                theme,
+                &theme.chrome("! CROSS-ENVIRONMENT COMPARISON: raw deltas only — NO verdict"),
                 width,
             ))
             .bold(),
@@ -322,6 +337,7 @@ fn append_comparability_lines(
     } else if resolved.needs_cross_env_confirm {
         lines.push(
             Line::from(format::truncate_ellipsis(
+                theme,
                 "[y] Confirm cross-environment raw comparison (no verdict)",
                 width,
             ))
@@ -331,6 +347,7 @@ fn append_comparability_lines(
 }
 
 fn append_parts_lines(
+    theme: Theme,
     lines: &mut Vec<Line<'static>>,
     resolved: &ResolvedComparison<'_>,
     width: usize,
@@ -349,12 +366,13 @@ fn append_parts_lines(
 
     for part in &cmp.parts {
         lines.push(Line::from(format!("Part {}", part.part)).bold());
-        lines.push(phase_line("Parse  ", &part.parse, width));
-        lines.push(phase_line("Execute", &part.execute, width));
+        lines.push(phase_line(theme, "Parse  ", &part.parse, width));
+        lines.push(phase_line(theme, "Execute", &part.execute, width));
     }
 }
 
 fn append_detail_lines(
+    theme: Theme,
     lines: &mut Vec<Line<'static>>,
     resolved: &ResolvedComparison<'_>,
     width: usize,
@@ -362,16 +380,19 @@ fn append_detail_lines(
     lines.push(Line::default());
     lines.push(Line::from("Comparison details").bold());
     lines.push(Line::from(format::truncate_ellipsis(
+        theme,
         &format!(
-            "  Iterations: {} vs {} · Warmup: {} vs {}",
+            "  Iterations: {} vs {}{}Warmup: {} vs {}",
             resolved.baseline.selection.iterations,
             resolved.target.selection.iterations,
+            theme.icons.separator,
             resolved.baseline.selection.warmup,
             resolved.target.selection.warmup,
         ),
         width,
     )));
     lines.push(Line::from(format::truncate_ellipsis(
+        theme,
         &format!(
             "  Runtime: {} vs {}",
             metadata_label(&resolved.baseline.runtime),
@@ -380,6 +401,7 @@ fn append_detail_lines(
         width,
     )));
     lines.push(Line::from(format::truncate_ellipsis(
+        theme,
         &format!(
             "  Hardware: {} vs {}",
             metadata_label(&resolved.baseline.environment.hardware),
@@ -389,7 +411,7 @@ fn append_detail_lines(
     )));
 }
 
-fn phase_line(label: &str, phase: &PhaseComparison, width: usize) -> Line<'static> {
+fn phase_line(theme: Theme, label: &str, phase: &PhaseComparison, width: usize) -> Line<'static> {
     let text = match phase {
         PhaseComparison::Measured {
             baseline_median_ns,
@@ -402,7 +424,7 @@ fn phase_line(label: &str, phase: &PhaseComparison, width: usize) -> Line<'stati
             let tgt = format::duration(*target_median_ns);
             let delta = format::signed_delta(*delta_ns);
             let pct = format::percent_label(*percent);
-            let v = format::verdict_label(*verdict);
+            let v = format::verdict_label(theme, *verdict);
             if width < 52 {
                 format!("  {label}: {tgt} ({pct}) {v}")
             } else {
@@ -411,7 +433,7 @@ fn phase_line(label: &str, phase: &PhaseComparison, width: usize) -> Line<'stati
         }
         PhaseComparison::Excluded { reason } => format!("  {label}: Excluded ({reason})"),
     };
-    Line::from(format::truncate_ellipsis(&text, width))
+    Line::from(format::truncate_ellipsis(theme, &text, width))
 }
 
 fn metadata_label(meta: &Metadata<String>) -> String {

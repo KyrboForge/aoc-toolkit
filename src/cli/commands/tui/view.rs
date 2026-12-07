@@ -1,12 +1,12 @@
+use std::{borrow::Cow, time::Duration};
+
 use crossterm::event::KeyCode;
-use std::time::Duration;
 
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
-    style::{Modifier, Style, Stylize},
-    text::Line,
-    widgets::{Block, BorderType, List, Paragraph, Wrap},
+    text::{Line, Span},
+    widgets::{Block, List, Paragraph, Wrap},
 };
 
 use crate::application::{
@@ -15,29 +15,45 @@ use crate::application::{
 };
 
 use super::{
-    benchmark, dashboard,
+    benchmark, calendar,
+    components::{self, badge, dialog, execution_part, navigation, part_badge, status_indicator},
+    dashboard,
     picker::{Panel, Picker, Puzzle, ResultView},
     result,
+    theme::Theme,
     work::{Account, Task},
 };
 
 const SPLIT_WIDTH: u16 = 80;
-const SELECTED: Style = Style::new().add_modifier(Modifier::REVERSED);
 
 pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Task>) {
     let area = frame.area();
+    let theme = picker.theme;
+    theme.begin_frame(frame);
     if area.width < 28 || area.height < 10 {
-        frame.render_widget(wrapped("Resize terminal · q Quit"), area);
+        frame.render_widget(wrapped(theme.chrome("Resize terminal · q Quit")), area);
         return;
     }
-
-    let keys = shortcut_lines(&shortcuts(picker, task, area.width), area.width);
-    let footer_rows = keys.len();
-    let max_footer = area.height.saturating_sub(7).clamp(1, 5);
-    let footer_height = u16::try_from(footer_rows)
+    let dashboard_visible = picker.is_dashboard()
+        && !picker.show_help
+        && !picker.benchmark.open
+        && picker.result_view.is_none();
+    let notice_height = if area.height <= 14 { 1 } else { 2 };
+    let reserved_rows = if dashboard_visible {
+        2 + notice_height + 6
+    } else {
+        7
+    };
+    let max_footer = area.height.saturating_sub(reserved_rows).clamp(1, 5);
+    let hints = if dashboard_visible && max_footer == 1 {
+        "Enter Days · ? Help · q Quit".into()
+    } else {
+        shortcuts(picker, task, area.width)
+    };
+    let keys = shortcut_lines(&hints, area.width, theme);
+    let footer_height = u16::try_from(keys.len())
         .unwrap_or(max_footer)
         .clamp(1, max_footer);
-    let notice_height = if area.height <= 14 { 1 } else { 2 };
     let [header, body, notice, footer] = Layout::vertical([
         Constraint::Length(2),
         Constraint::Min(3),
@@ -45,33 +61,14 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         Constraint::Length(footer_height),
     ])
     .areas(area);
-
-    frame.render_widget(
-        Paragraph::new(vec![
-            Line::from(vec![
-                "Advent of Code".bold(),
-                if picker.demo { "  /  Demo" } else { "" }.into(),
-            ]),
-            Line::from(account_label(picker)),
-        ]),
-        header,
-    );
-
+    draw_header(frame, picker, header);
     if picker.show_help {
         draw_help(frame, picker, body);
     } else if picker.benchmark.open {
         let task_cancelling = task.is_some_and(Task::is_cancelled);
-        benchmark::view::draw(frame, &mut picker.benchmark, task_cancelling, body);
+        benchmark::view::draw(theme, frame, &mut picker.benchmark, task_cancelling, body);
     } else if let Some(result_view) = picker.result_view {
         result::draw(frame, picker, result_view, body);
-    } else if picker.confirm_create {
-        if let Some((year, day)) = picker.puzzle() {
-            frame.render_widget(
-                wrapped(format!("Create solver for {year} / Day {day:02}?\nThe scaffold creates starter files for you to edit."))
-                    .block(panel(" New solver ")),
-                body,
-            );
-        }
     } else if picker.is_dashboard() {
         dashboard::draw(frame, picker, body, task.is_some());
     } else if picker.days.is_empty() {
@@ -80,7 +77,10 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         } else {
             "The project registry is unavailable. Press u to try again."
         };
-        frame.render_widget(wrapped(text).block(panel(" Project ")), body);
+        frame.render_widget(
+            wrapped(theme.chrome(text)).block(components::panel(theme, " Project ", false)),
+            body,
+        );
     } else if area.width >= SPLIT_WIDTH {
         let [days, parts] =
             Layout::horizontal([Constraint::Length(29), Constraint::Min(0)]).areas(body);
@@ -93,27 +93,105 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         }
     }
 
+    draw_status(frame, picker, task, notice);
+    frame.render_widget(Paragraph::new(keys), footer);
+    if picker.confirm_create
+        && let Some((year, day)) = picker.puzzle()
+    {
+        let dialog_area = Rect {
+            height: footer.y - body.y,
+            ..body
+        };
+        dialog(
+            frame,
+            dialog_area,
+            theme,
+            " New solver ",
+            format!(
+                "Create solver for {year} / Day {day:02}?\nThe scaffold creates starter files for you to edit."
+            ),
+        );
+    }
+}
+
+fn draw_status(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area: Rect) {
+    let theme = picker.theme;
     let benchmark_status = picker.benchmark.in_flight.as_ref().map(|in_flight| {
         benchmark::format::format_phase(
             in_flight.phase,
             task.is_some_and(Task::is_cancelled) || in_flight.cancelling,
+            theme,
         )
     });
     let status = if let Some(task) = task {
         if task.request.is_benchmark() {
-            benchmark_status.as_deref().unwrap_or(task.request.label())
+            benchmark_status
+                .as_deref()
+                .map_or_else(|| theme.chrome(task.request.label()), Cow::Borrowed)
         } else if task.is_cancelled() {
-            "Cancelling…"
+            theme.chrome("Cancelling…")
         } else {
-            task.request.label()
+            theme.chrome(task.request.label())
         }
     } else if let Some(status) = benchmark_status.as_deref() {
-        status
+        Cow::Borrowed(status)
     } else {
-        picker.notice.as_str()
+        Cow::Borrowed(picker.notice.as_str())
     };
-    frame.render_widget(wrapped(status), notice);
-    frame.render_widget(Paragraph::new(keys), footer);
+    let busy = task.is_some() || picker.benchmark.in_flight.is_some();
+    frame.render_widget(wrapped(status_indicator(theme, &status, busy)), area);
+}
+
+fn draw_header(frame: &mut Frame<'_>, picker: &Picker, area: Rect) {
+    let theme = picker.theme;
+    let active = if picker.benchmark.open {
+        2
+    } else {
+        usize::from(!picker.is_dashboard())
+    };
+    let labels = ["Dashboard", "Puzzles", "Benchmark"];
+    let version = Span::styled(env!("CARGO_PKG_VERSION"), theme.muted);
+    let demo = Span::styled(if picker.demo { " /  Demo" } else { "" }, theme.info);
+    let compact = Line::from(vec![
+        badge("AoC ", theme.accent),
+        version.clone(),
+        demo.clone(),
+    ]);
+    let mut identity = Line::from(vec![
+        badge(theme.icons.identity, theme.accent),
+        badge(" AOC Toolkit ", theme.accent),
+        version,
+        demo,
+    ]);
+    let width = usize::from(area.width);
+    let tabs = navigation(theme, labels, active);
+    let mut session = Line::from(Span::styled(
+        theme.chrome(account_label(picker, area.width)),
+        theme.muted,
+    ));
+    if identity.width() + tabs.width() <= width {
+        append_right(&mut identity, tabs, width);
+    } else if compact.width() + tabs.width() <= width {
+        identity = compact;
+        append_right(&mut identity, tabs, width);
+    } else {
+        let tab = navigation(theme, [labels[active]], 0);
+        if identity.width() + tab.width() > width {
+            identity = compact;
+        }
+        if identity.width() + tab.width() <= width {
+            append_right(&mut identity, tab, width);
+        } else {
+            append_right(&mut session, tab, width);
+        }
+    }
+    frame.render_widget(Paragraph::new(vec![identity, session]), area);
+}
+
+fn append_right(line: &mut Line<'static>, mut tail: Line<'static>, width: usize) {
+    let padding = width.saturating_sub(line.width() + tail.width());
+    line.spans.push(Span::raw(" ".repeat(padding)));
+    line.spans.append(&mut tail.spans);
 }
 
 fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
@@ -149,9 +227,9 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
             "x  Cancel runner    Esc / Backspace  Back    q / Ctrl+C  Quit"
         )
     };
-    let block = panel(" Keyboard shortcuts ");
+    let block = components::panel(picker.theme, " Keyboard shortcuts ", true);
     let inner = block.inner(area);
-    let paragraph = wrapped(help);
+    let paragraph = wrapped(picker.theme.chrome(help));
     let max_scroll = paragraph
         .line_count(inner.width)
         .saturating_sub(usize::from(inner.height));
@@ -292,65 +370,96 @@ fn append_context_actions(
 }
 
 /// Wraps `·`-separated labels at label boundaries so no shortcut is split across rows.
-fn shortcut_lines(keys: &str, width: u16) -> Vec<Line<'static>> {
-    let separator = if width < 60 { " · " } else { "  ·  " };
+fn shortcut_lines(keys: &str, width: u16, theme: Theme) -> Vec<Line<'static>> {
+    let separator = Span::styled(theme.icons.separator, theme.muted);
     let width = usize::from(width);
     let mut lines = Vec::new();
     for segment in keys.split('\n') {
-        let mut current = String::new();
-        for label in segment.split('·').map(str::trim).filter(|l| !l.is_empty()) {
-            let required =
-                current.chars().count() + separator.chars().count() + label.chars().count();
-            if !current.is_empty() && required > width {
-                lines.push(Line::from(std::mem::take(&mut current)));
+        let mut current = Line::default();
+        for label in segment
+            .split('·')
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+        {
+            let required = current.width() + separator.width() + Span::raw(label).width();
+            if !current.spans.is_empty() && required > width {
+                lines.push(std::mem::take(&mut current));
             }
-            if !current.is_empty() {
-                current.push_str(separator);
+            if !current.spans.is_empty() {
+                current.spans.push(separator.clone());
             }
-            current.push_str(label);
+            let key_width = label.find(' ').unwrap_or(label.len());
+            let (key, action) = label.split_at(key_width);
+            let key = match key {
+                "←/→" => theme.chrome("←/→"),
+                "↑/↓" => theme.chrome("↑/↓"),
+                _ => Cow::Owned(key.to_owned()),
+            };
+            current.spans.push(Span::styled(key, theme.key_hint));
+            current.spans.push(Span::raw(action.to_owned()));
         }
-        if !current.is_empty() {
-            lines.push(Line::from(current));
+        if !current.spans.is_empty() {
+            lines.push(current);
         }
     }
     lines
 }
 
-fn account_label(picker: &Picker) -> &'static str {
+fn account_label(picker: &Picker, width: u16) -> &'static str {
+    let short = width < 40;
     match picker.account() {
+        Some(Account::Missing) if short => "Session missing",
         Some(Account::Missing) => "Session missing · aoc auth login",
+        Some(Account::Unverified) if short => "Session unverified",
         Some(Account::Unverified) => "Session configured · not verified locally",
+        Some(Account::Known { .. }) if short => "Session recognized",
         Some(Account::Known { .. }) => "Session recognized from local cache",
+        Some(Account::Unavailable) if short => "Session status unavailable",
         Some(Account::Unavailable) => "Session status unavailable · aoc auth status",
+        None if picker.demo && short => "Sample data",
         None if picker.demo => "Puzzle picker · sample data",
         None => "Project puzzle picker",
     }
 }
 
 fn draw_days(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
+    let theme = picker.theme;
+    let focused = picker.panel == Panel::Days;
+    let snapshot = calendar::snapshot(picker, picker.year);
     let list = List::new(picker.days.iter().map(|day| {
         let status = match (day.availability, day.registration) {
             (DayAvailability::Locked, _) => "Locked",
             (_, SolverRegistration::Registered) => "Registered",
             _ => "No solver",
         };
-        format!("Day {:02}   {status}", day.day)
+        let [local, one, two] = calendar::markers(day, snapshot, theme);
+        Line::from(vec![
+            Span::raw(format!("Day {:02}   {status:<10} ", day.day)),
+            local,
+            one,
+            two,
+        ])
     }))
-    .block(panel(format!(" {} · Days ", picker.year)))
+    .block(components::panel(
+        theme,
+        format!(" {}{}Days ", picker.year, theme.icons.separator),
+        focused,
+    ))
     .highlight_symbol(if picker.panel == Panel::Days {
-        "› "
+        theme.icons.highlight
     } else {
         "  "
     })
-    .highlight_style(if picker.panel == Panel::Days {
-        SELECTED
+    .highlight_style(if focused {
+        theme.selection
     } else {
-        Style::new().bold()
+        theme.accent
     });
     frame.render_stateful_widget(list, area, &mut picker.day);
 }
 
 fn draw_parts(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
+    let theme = picker.theme;
     let Some(day) = picker.selected().copied() else {
         return;
     };
@@ -360,14 +469,18 @@ fn draw_parts(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
         part_line(picker, puzzle, 1, day.part_one, recent_run),
         part_line(picker, puzzle, 2, day.part_two, recent_run),
     ];
-    let block = panel(format!(" Day {:02} · Parts ", day.day));
+    let block = components::panel(
+        picker.theme,
+        format!(" Day {:02}{}Parts ", day.day, theme.icons.separator),
+        picker.panel == Panel::Parts,
+    );
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let [parts, details] =
         Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(inner);
     let list = List::new(lines)
-        .highlight_symbol("› ")
-        .highlight_style(SELECTED);
+        .highlight_symbol(theme.icons.highlight)
+        .highlight_style(picker.theme.selection);
     if picker.panel == Panel::Parts {
         frame.render_stateful_widget(list, parts, &mut picker.part);
     } else {
@@ -405,30 +518,25 @@ fn part_line(
     part: u8,
     local: Option<PartStatus>,
     last: Option<&RunExecution>,
-) -> String {
-    let timing = last
-        .and_then(|run| run.execution_report.as_ref()?.days.first())
-        .and_then(|report| report.parts.iter().find(|result| result.part == part))
-        .and_then(|result| result.duration.as_ref())
-        .map(|elapsed| Duration::new(elapsed.seconds, elapsed.nanoseconds));
-    let local = match local {
-        Some(PartStatus::Succeeded) => "Passed",
-        Some(PartStatus::Panicked) => "Panicked",
-        None => "Not run",
-    };
-    let star = match picker.account() {
-        Some(Account::Known { stars, .. }) => stars.get(&year).map(|s| s.star(day, part)),
-        _ => None,
-    };
-    let star = match star {
-        Some(VerifiedStar::Earned) => " · Star earned",
-        Some(VerifiedStar::Missing) => " · No star",
-        _ => "",
-    };
-    timing.map_or_else(
-        || format!("Part {part}   {local}{star}"),
-        |time| format!("Part {part}   {local}  {time:.2?}{star}"),
-    )
+) -> Line<'static> {
+    let theme = picker.theme;
+    let mut spans = vec![
+        Span::raw(format!("Part {part}   ")),
+        part_badge(theme, local),
+    ];
+    if let Some(duration) = last.and_then(|run| execution_part(run, part)?.duration.as_ref()) {
+        let time = Duration::new(duration.seconds, duration.nanoseconds);
+        spans.push(Span::styled(format!("  {time:.2?}"), theme.info));
+    }
+    let snapshot = calendar::snapshot(picker, year);
+    match calendar::verified(snapshot, day, part) {
+        VerifiedStar::Earned => {
+            spans.push(Span::styled(theme.chrome(" · Star earned"), theme.star));
+        }
+        VerifiedStar::Missing => spans.push(Span::styled(theme.chrome(" · No star"), theme.muted)),
+        VerifiedStar::Unknown => {}
+    }
+    Line::from(spans)
 }
 
 fn run_detail(run: &RunExecution) -> &'static str {
@@ -447,12 +555,26 @@ fn run_detail(run: &RunExecution) -> &'static str {
     }
 }
 
-pub(super) fn panel<'a>(title: impl Into<Line<'a>>) -> Block<'a> {
+pub(super) fn panel<'a>(theme: Theme, title: impl Into<Line<'a>>) -> Block<'a> {
     Block::bordered()
-        .border_type(BorderType::Rounded)
+        .border_set(theme.panel_border())
         .title(title)
 }
 
 fn wrapped<'a>(text: impl Into<ratatui::text::Text<'a>>) -> Paragraph<'a> {
     Paragraph::new(text).wrap(Wrap { trim: true })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcut_wrapping_counts_emoji_as_two_cells() {
+        let theme = Theme::default();
+        let lines = shortcut_lines("x 🎄 · q Quit", 12, theme);
+        assert_eq!(lines.iter().map(Line::width).collect::<Vec<_>>(), [4, 6]);
+        assert_eq!(lines[0].spans[0].style, theme.key_hint);
+        assert_eq!(shortcut_lines("x 🎄 · q Quit", 13, theme)[0].width(), 13);
+    }
 }

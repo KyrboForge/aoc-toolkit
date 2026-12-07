@@ -2,18 +2,21 @@ use ratatui::{
     Frame,
     layout::Rect,
     style::Stylize,
-    text::Line,
+    text::{Line, Span},
     widgets::{Paragraph, Wrap},
 };
 
 use crate::application::run::{DayFailure, PartStatus, RunExecution};
 
 use super::{
+    components::{execution_part, panel, part_badge},
     picker::{Picker, ResultView},
-    view::panel,
+    theme::Theme,
 };
 
 pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView, area: Rect) {
+    let theme = picker.theme;
+    let sep = theme.icons.separator;
     let (title, lines) = match view {
         ResultView::Registry => (
             " Registry diagnostics ".to_owned(),
@@ -26,8 +29,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
             let (year, day) = puzzle;
             (
                 part.map_or_else(
-                    || format!(" {year} / Day {day:02} · Tests "),
-                    |part| format!(" {year} / Day {day:02} · Part {part} tests "),
+                    || format!(" {year} / Day {day:02}{sep}Tests "),
+                    |part| format!(" {year} / Day {day:02}{sep}Part {part} tests "),
                 ),
                 plain_lines(&report.render()),
             )
@@ -37,10 +40,13 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
                 return;
             };
             let (year, day) = puzzle;
-            (format!(" {year} / Day {day:02} · Result "), run_lines(run))
+            (
+                format!(" {year} / Day {day:02}{sep}Result "),
+                run_lines(run, theme),
+            )
         }
     };
-    let block = panel(title);
+    let block = panel(theme, title, true);
     let inner = block.inner(area);
     let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
     let maximum = paragraph
@@ -55,7 +61,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
     );
 }
 
-fn run_lines(run: &RunExecution) -> Vec<Line<'static>> {
+fn run_lines(run: &RunExecution, theme: Theme) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     if let Some(day) = run
         .progress_report
@@ -63,24 +69,21 @@ fn run_lines(run: &RunExecution) -> Vec<Line<'static>> {
         .and_then(|report| report.days.first())
     {
         for part in &day.parts {
-            let status = match part.status {
-                PartStatus::Succeeded => "Passed",
-                PartStatus::Panicked => "Panicked",
-            };
-            lines.push(Line::from(format!("Part {} · {status}", part.part).bold()));
+            lines.push(Line::from(vec![
+                Span::styled(
+                    format!("Part {}{}", part.part, theme.icons.separator),
+                    theme.accent,
+                ),
+                part_badge(theme, Some(part.status)),
+            ]));
             if part.status == PartStatus::Succeeded {
-                let execution = run
-                    .execution_report
-                    .as_ref()
-                    .and_then(|report| report.days.first())
-                    .and_then(|day| {
-                        day.parts
-                            .iter()
-                            .find(|candidate| candidate.part == part.part)
-                    });
+                let execution = execution_part(run, part.part);
                 if let Some(duration) = execution.and_then(|result| result.duration.as_ref()) {
                     let elapsed = std::time::Duration::new(duration.seconds, duration.nanoseconds);
-                    lines.push(Line::from(format!("Time   {elapsed:.2?}")));
+                    lines.push(Line::styled(
+                        format!("Time   {}", theme.elapsed(elapsed)),
+                        theme.info,
+                    ));
                 }
                 if let Some(answer) = execution.and_then(|result| result.answer.as_deref()) {
                     if answer.is_empty() {
@@ -100,7 +103,7 @@ fn run_lines(run: &RunExecution) -> Vec<Line<'static>> {
             None => None,
         };
         if let Some(failure) = failure {
-            lines.push(Line::from(failure));
+            lines.push(Line::styled(failure, theme.error));
         }
     }
     if !run.diagnostics.trim().is_empty() {

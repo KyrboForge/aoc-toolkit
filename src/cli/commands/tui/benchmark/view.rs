@@ -1,3 +1,4 @@
+use crate::cli::commands::tui::theme::Theme;
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -21,6 +22,7 @@ use super::{
 };
 
 pub(crate) fn draw(
+    theme: Theme,
     frame: &mut Frame<'_>,
     workspace: &mut BenchmarkWorkspace,
     task_cancelling: bool,
@@ -32,14 +34,14 @@ pub(crate) fn draw(
 
     let Some(puzzle) = workspace.puzzle else {
         frame.render_widget(
-            Paragraph::new("No puzzle selected.").block(panel(" Benchmark ")),
+            Paragraph::new("No puzzle selected.").block(panel(theme, " Benchmark ")),
             area,
         );
         return;
     };
 
-    let title = workspace_title(puzzle, workspace.tab, usize::from(area.width));
-    let block = panel(title);
+    let title = workspace_title(theme, puzzle, workspace.tab, usize::from(area.width));
+    let block = panel(theme, title);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -48,24 +50,25 @@ pub(crate) fn draw(
     }
 
     if workspace.warnings_modal.is_some() {
-        draw_warnings(frame, workspace, inner);
+        draw_warnings(theme, frame, workspace, inner);
         return;
     }
 
     if workspace.tab == BenchmarkTab::Run {
-        draw_run_tab(frame, workspace, task_cancelling, inner);
+        draw_run_tab(theme, frame, workspace, task_cancelling, inner);
         return;
     }
-    let Some(inner) = draw_history_window_note(frame, workspace, inner) else {
+    let Some(inner) = draw_history_window_note(theme, frame, workspace, inner) else {
         return;
     };
     match workspace.tab {
         BenchmarkTab::Run => {}
         BenchmarkTab::History => {
-            history::draw(frame, workspace, puzzle, inner);
+            history::draw(theme, frame, workspace, puzzle, inner);
         }
         BenchmarkTab::Compare => {
             compare::draw(
+                theme,
                 frame,
                 &workspace.records,
                 puzzle,
@@ -75,6 +78,7 @@ pub(crate) fn draw(
         }
         BenchmarkTab::Trend => {
             trend::draw(
+                theme,
                 frame,
                 &workspace.records,
                 puzzle,
@@ -89,6 +93,7 @@ pub(crate) fn draw(
 ///
 /// Returns the area left for the tab, or `None` when the history is not loaded yet.
 fn draw_history_window_note(
+    theme: Theme,
     frame: &mut Frame<'_>,
     workspace: &BenchmarkWorkspace,
     area: Rect,
@@ -96,9 +101,9 @@ fn draw_history_window_note(
     let window = &workspace.window;
     if !window.loaded {
         let text = if window.requested {
-            "Loading benchmark history…"
+            theme.chrome("Loading benchmark history…")
         } else {
-            "Benchmark history is not loaded. Press u to load it."
+            "Benchmark history is not loaded. Press u to load it.".into()
         };
         frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), area);
         return None;
@@ -113,17 +118,28 @@ fn draw_history_window_note(
         ""
     };
     let text = format!(
-        "{} most recent loaded{limit} · m load more",
-        workspace.records.len()
+        "{} most recent loaded{limit}{}m load more",
+        workspace.records.len(),
+        theme.icons.separator
     );
     frame.render_widget(
-        Paragraph::new(format::truncate_ellipsis(&text, usize::from(area.width))).dim(),
+        Paragraph::new(format::truncate_ellipsis(
+            theme,
+            &text,
+            usize::from(area.width),
+        ))
+        .dim(),
         note,
     );
     Some(rest)
 }
 
-fn workspace_title(puzzle: (usize, usize), tab: BenchmarkTab, width: usize) -> String {
+fn workspace_title(
+    theme: Theme,
+    puzzle: (usize, usize),
+    tab: BenchmarkTab,
+    width: usize,
+) -> String {
     let (year, day) = puzzle;
     let label = |t: BenchmarkTab, full: &str, short: &str| {
         let name = if width < 64 { short } else { full };
@@ -141,21 +157,29 @@ fn workspace_title(puzzle: (usize, usize), tab: BenchmarkTab, width: usize) -> S
     ]
     .join(" ");
 
+    let sep = theme.icons.separator;
     let raw = if width < 52 {
-        format!(" D{day:02} · {tabs} ")
+        format!(" D{day:02}{sep}{tabs} ")
     } else {
-        format!(" {year} / Day {day:02} · {tabs} ")
+        format!(" {year} / Day {day:02}{sep}{tabs} ")
     };
-    format::truncate_ellipsis(&raw, width.saturating_sub(2))
+    format::truncate_ellipsis(theme, &raw, width.saturating_sub(2))
 }
 
-fn draw_warnings(frame: &mut Frame<'_>, workspace: &mut BenchmarkWorkspace, area: Rect) {
+fn draw_warnings(
+    theme: Theme,
+    frame: &mut Frame<'_>,
+    workspace: &mut BenchmarkWorkspace,
+    area: Rect,
+) {
     let width = usize::from(area.width);
     let mut lines = vec![
         Line::from(format::truncate_ellipsis(
+            theme,
             &format!(
-                "History warnings ({}) — skipped files are preserved untouched",
-                workspace.warnings.len()
+                "History warnings ({}){}",
+                workspace.warnings.len(),
+                theme.chrome(" — skipped files are preserved untouched")
             ),
             width,
         ))
@@ -167,6 +191,7 @@ fn draw_warnings(frame: &mut Frame<'_>, workspace: &mut BenchmarkWorkspace, area
     } else {
         for (idx, warning) in workspace.warnings.iter().enumerate() {
             lines.push(Line::from(format::truncate_ellipsis(
+                theme,
                 &format!(
                     "{}. {}",
                     idx + 1,
@@ -175,6 +200,7 @@ fn draw_warnings(frame: &mut Frame<'_>, workspace: &mut BenchmarkWorkspace, area
                 width,
             )));
             lines.push(Line::from(format::truncate_ellipsis(
+                theme,
                 &format!(
                     "   {}",
                     format::sanitize_single_line(&warning.reason.to_string())
@@ -196,6 +222,7 @@ fn draw_warnings(frame: &mut Frame<'_>, workspace: &mut BenchmarkWorkspace, area
 }
 
 fn draw_run_tab(
+    theme: Theme,
     frame: &mut Frame<'_>,
     workspace: &mut BenchmarkWorkspace,
     task_cancelling: bool,
@@ -209,7 +236,7 @@ fn draw_run_tab(
         && matches!(workspace.run_focus, RunFocus::Part | RunFocus::Result);
 
     if hide_config_for_compact_result {
-        let body_lines = build_run_body_lines(workspace, task_cancelling, width);
+        let body_lines = build_run_body_lines(theme, workspace, task_cancelling, width);
         let paragraph = Paragraph::new(body_lines).wrap(Wrap { trim: false });
         let max_scroll = paragraph
             .line_count(area.width)
@@ -228,9 +255,9 @@ fn draw_run_tab(
         && matches!(workspace.run_focus, RunFocus::Part | RunFocus::Result);
 
     let config_lines = if compact_config {
-        vec![compact_config_line(workspace, width)]
+        vec![compact_config_line(theme, workspace, width)]
     } else {
-        full_config_lines(workspace, width)
+        full_config_lines(theme, workspace, width)
     };
 
     let config_height = u16::try_from(config_lines.len()).unwrap_or(4);
@@ -250,8 +277,12 @@ fn draw_run_tab(
         config_area,
     );
 
-    let body_lines =
-        build_run_body_lines(workspace, task_cancelling, usize::from(result_area.width));
+    let body_lines = build_run_body_lines(
+        theme,
+        workspace,
+        task_cancelling,
+        usize::from(result_area.width),
+    );
     let paragraph = Paragraph::new(body_lines).wrap(Wrap { trim: false });
     let max_scroll = paragraph
         .line_count(result_area.width)
@@ -262,51 +293,61 @@ fn draw_run_tab(
     frame.render_widget(paragraph.scroll((workspace.result_scroll, 0)), result_area);
 }
 
-fn compact_config_line(workspace: &BenchmarkWorkspace, width: usize) -> Line<'static> {
+fn compact_config_line(
+    theme: Theme,
+    workspace: &BenchmarkWorkspace,
+    width: usize,
+) -> Line<'static> {
     let iters = workspace.config.iterations_text.trim();
     let iters = if iters.is_empty() { "100" } else { iters };
     let warm = workspace.config.warmup_text.trim();
     let warm = if warm.is_empty() { "10" } else { warm };
     let text = format!(
-        "Config: {} · {iters} iters · {warm} warmup{}  (↓ edit)",
+        "Config: {}{sep}{iters} iters{sep}{warm} warmup{}  {}",
         workspace.config.part.label(),
         if workspace.config.record == RecordMode::Skip && !workspace.demo {
-            " · no record"
+            theme.chrome(" · no record")
         } else {
-            ""
-        }
+            "".into()
+        },
+        theme.chrome("(↓ edit)"),
+        sep = theme.icons.separator,
     );
-    Line::from(format::truncate_ellipsis(&text, width))
+    Line::from(format::truncate_ellipsis(theme, &text, width))
 }
 
-fn full_config_lines(workspace: &BenchmarkWorkspace, width: usize) -> Vec<Line<'static>> {
+fn full_config_lines(
+    theme: Theme,
+    workspace: &BenchmarkWorkspace,
+    width: usize,
+) -> Vec<Line<'static>> {
     let focus = workspace.run_focus;
     let editing = workspace.config.editing;
     let selected_style = Style::new().add_modifier(Modifier::REVERSED);
 
-    let part_prefix = if focus == RunFocus::Part {
-        "› "
-    } else {
-        "  "
+    let prefix = |field| {
+        if focus == field {
+            theme.icons.highlight
+        } else {
+            "  "
+        }
     };
-    let part_text = if width < 52 {
-        format!("{part_prefix}Part: {} (←/→)", workspace.config.part.label())
+    let part_prefix = prefix(RunFocus::Part);
+    let part_hint = theme.chrome(if width < 52 {
+        "(←/→)"
     } else {
-        format!(
-            "{part_prefix}Part:       {}  (←/→ or Tab)",
-            workspace.config.part.label()
-        )
-    };
-    let mut part_line = Line::from(format::truncate_ellipsis(&part_text, width));
+        "(←/→ or Tab)"
+    });
+    let part_text = format!(
+        "{part_prefix}Part: {} {part_hint}",
+        workspace.config.part.label()
+    );
+    let mut part_line = Line::from(format::truncate_ellipsis(theme, &part_text, width));
     if focus == RunFocus::Part {
         part_line = part_line.style(selected_style);
     }
 
-    let iter_prefix = if focus == RunFocus::Iterations {
-        "› "
-    } else {
-        "  "
-    };
+    let iter_prefix = prefix(RunFocus::Iterations);
     let iter_val = &workspace.config.iterations_text;
     let iter_hint = if editing == Some(ConfigField::Iterations) {
         "[editing]"
@@ -318,16 +359,12 @@ fn full_config_lines(workspace: &BenchmarkWorkspace, width: usize) -> Vec<Line<'
         "(e edit)"
     };
     let iter_text = format!("{iter_prefix}Iterations: [{iter_val}] {iter_hint}");
-    let mut iter_line = Line::from(format::truncate_ellipsis(&iter_text, width));
+    let mut iter_line = Line::from(format::truncate_ellipsis(theme, &iter_text, width));
     if focus == RunFocus::Iterations {
         iter_line = iter_line.style(selected_style);
     }
 
-    let warm_prefix = if focus == RunFocus::Warmup {
-        "› "
-    } else {
-        "  "
-    };
+    let warm_prefix = prefix(RunFocus::Warmup);
     let warm_val = &workspace.config.warmup_text;
     let warm_hint = if editing == Some(ConfigField::Warmup) {
         "[editing]"
@@ -339,16 +376,12 @@ fn full_config_lines(workspace: &BenchmarkWorkspace, width: usize) -> Vec<Line<'
         "(e edit)"
     };
     let warm_text = format!("{warm_prefix}Warmup:     [{warm_val}] {warm_hint}");
-    let mut warm_line = Line::from(format::truncate_ellipsis(&warm_text, width));
+    let mut warm_line = Line::from(format::truncate_ellipsis(theme, &warm_text, width));
     if focus == RunFocus::Warmup {
         warm_line = warm_line.style(selected_style);
     }
 
-    let record_prefix = if focus == RunFocus::Record {
-        "› "
-    } else {
-        "  "
-    };
+    let record_prefix = prefix(RunFocus::Record);
     let record_text = if workspace.demo {
         format!("{record_prefix}Record:     [No] (demo: not recorded)")
     } else {
@@ -357,14 +390,14 @@ fn full_config_lines(workspace: &BenchmarkWorkspace, width: usize) -> Vec<Line<'
         } else {
             "No"
         };
-        let hint = if width < 52 {
+        let hint = theme.chrome(if width < 52 {
             "(Space/←/→)"
         } else {
             "(Space/←/→ toggle)"
-        };
+        });
         format!("{record_prefix}Record:     [{value}] {hint}")
     };
-    let mut record_line = Line::from(format::truncate_ellipsis(&record_text, width));
+    let mut record_line = Line::from(format::truncate_ellipsis(theme, &record_text, width));
     if focus == RunFocus::Record {
         record_line = record_line.style(selected_style);
     }
@@ -372,6 +405,7 @@ fn full_config_lines(workspace: &BenchmarkWorkspace, width: usize) -> Vec<Line<'
     let mut lines = vec![part_line, iter_line];
     if let Some(err) = &workspace.config.iterations_error {
         lines.push(Line::from(format::truncate_ellipsis(
+            theme,
             &format!("  ! {err}"),
             width,
         )));
@@ -379,6 +413,7 @@ fn full_config_lines(workspace: &BenchmarkWorkspace, width: usize) -> Vec<Line<'
     lines.push(warm_line);
     if let Some(err) = &workspace.config.warmup_error {
         lines.push(Line::from(format::truncate_ellipsis(
+            theme,
             &format!("  ! {err}"),
             width,
         )));
@@ -388,6 +423,7 @@ fn full_config_lines(workspace: &BenchmarkWorkspace, width: usize) -> Vec<Line<'
 }
 
 fn build_run_body_lines(
+    theme: Theme,
     workspace: &BenchmarkWorkspace,
     task_cancelling: bool,
     width: usize,
@@ -396,16 +432,19 @@ fn build_run_body_lines(
 
     if let Some(in_flight) = &workspace.in_flight {
         let cancelling = task_cancelling || in_flight.cancelling;
-        let phase_text = format::format_phase(in_flight.phase, cancelling);
+        let phase_text = format::format_phase(in_flight.phase, cancelling, theme);
         lines.push(Line::default());
-        lines.push(Line::from(format::truncate_ellipsis(&phase_text, width)).bold());
+        lines.push(Line::from(format::truncate_ellipsis(theme, &phase_text, width)).bold());
         let part_label = in_flight
             .part
             .map_or_else(|| "Both parts".to_owned(), |p| format!("Part {p}"));
         lines.push(Line::from(format::truncate_ellipsis(
+            theme,
             &format!(
-                "Target: {part_label} · {} iters · {} warmup",
-                in_flight.iterations, in_flight.warmup
+                "Target: {part_label}{sep}{} iters{sep}{} warmup",
+                in_flight.iterations,
+                in_flight.warmup,
+                sep = theme.icons.separator
             ),
             width,
         )));
@@ -420,6 +459,7 @@ fn build_run_body_lines(
         Some(RunOutcomeBanner::Failed(err)) => {
             lines.push(Line::from("Status: Benchmark failed").bold());
             lines.push(Line::from(format::truncate_ellipsis(
+                theme,
                 &format!("! {err}"),
                 width,
             )));
@@ -428,7 +468,7 @@ fn build_run_body_lines(
     }
 
     if let Some(result) = &workspace.last_result {
-        lines.extend(result_lines(result, workspace.result_details, width));
+        lines.extend(result_lines(theme, result, workspace.result_details, width));
     } else if workspace.last_outcome_banner.is_none() {
         lines.push(Line::default());
         let action = if workspace.demo {
@@ -436,13 +476,14 @@ fn build_run_body_lines(
         } else {
             "Press Enter or s to run benchmark (defaults: 100 iters, 10 warmup)."
         };
-        lines.push(Line::from(format::truncate_ellipsis(action, width)));
+        lines.push(Line::from(format::truncate_ellipsis(theme, action, width)));
     }
 
     lines
 }
 
 fn result_lines(
+    theme: Theme,
     result: &BenchmarkResultView,
     show_details: bool,
     width: usize,
@@ -450,23 +491,26 @@ fn result_lines(
     let mut lines = Vec::new();
     lines.push(
         Line::from(format::truncate_ellipsis(
+            theme,
             &summary_line(result.summary),
             width,
         ))
         .bold(),
     );
     lines.push(Line::from(format::truncate_ellipsis(
+        theme,
         &recording_line(&result.recording),
         width,
     )));
 
-    append_result_days(&mut lines, result, show_details, width);
-    append_result_comparison(&mut lines, result, width);
+    append_result_days(theme, &mut lines, result, show_details, width);
+    append_result_comparison(theme, &mut lines, result, width);
 
     if show_details && !result.diagnostics.trim().is_empty() {
         lines.push(Line::from("Runner diagnostics:").bold());
         for raw_line in result.diagnostics.lines() {
             lines.push(Line::from(format::truncate_ellipsis(
+                theme,
                 &format::sanitize_single_line(raw_line),
                 width,
             )));
@@ -477,6 +521,7 @@ fn result_lines(
 }
 
 fn append_result_days(
+    theme: Theme,
     lines: &mut Vec<Line<'static>>,
     result: &BenchmarkResultView,
     show_details: bool,
@@ -489,15 +534,15 @@ fn append_result_days(
                 day.day,
                 format::format_benchmark_failure(failure)
             );
-            lines.push(Line::from(format::truncate_ellipsis(&msg, width)));
+            lines.push(Line::from(format::truncate_ellipsis(theme, &msg, width)));
             continue;
         }
         for part in &day.parts {
             match &part.outcome {
                 super::BenchmarkPartOutcomeView::Completed { parse, execute } => {
                     lines.push(Line::from(format!("Part {}  [OK]", part.part)).bold());
-                    append_phase_stats(lines, "Parse  ", *parse, show_details, width);
-                    append_phase_stats(lines, "Execute", *execute, show_details, width);
+                    append_phase_stats(theme, lines, "Parse  ", *parse, show_details, width);
+                    append_phase_stats(theme, lines, "Execute", *execute, show_details, width);
                 }
                 super::BenchmarkPartOutcomeView::Failed(failure) => {
                     let msg = format!(
@@ -505,7 +550,7 @@ fn append_result_days(
                         part.part,
                         format::format_benchmark_failure(*failure)
                     );
-                    lines.push(Line::from(format::truncate_ellipsis(&msg, width)).bold());
+                    lines.push(Line::from(format::truncate_ellipsis(theme, &msg, width)).bold());
                 }
             }
         }
@@ -513,6 +558,7 @@ fn append_result_days(
 }
 
 fn append_phase_stats(
+    theme: Theme,
     lines: &mut Vec<Line<'static>>,
     label: &str,
     stats: crate::benchmark::Statistics,
@@ -520,11 +566,13 @@ fn append_phase_stats(
     width: usize,
 ) {
     lines.push(Line::from(format::truncate_ellipsis(
+        theme,
         &format!("  {label} median: {}", format::duration(stats.median_ns)),
         width,
     )));
     if show_details {
         lines.push(Line::from(format::truncate_ellipsis(
+            theme,
             &format!(
                 "    n={} min={} mean={} max={}",
                 stats.samples,
@@ -538,12 +586,14 @@ fn append_phase_stats(
 }
 
 fn append_result_comparison(
+    theme: Theme,
     lines: &mut Vec<Line<'static>>,
     result: &BenchmarkResultView,
     width: usize,
 ) {
     let Some(parts) = &result.comparison else {
         lines.push(Line::from(format::truncate_ellipsis(
+            theme,
             "Comparison: No comparable previous run",
             width,
         )));
@@ -555,6 +605,7 @@ fn append_result_comparison(
         match &part_result.outcome {
             PartBaselineOutcome::NoBaseline(reason) => {
                 lines.push(Line::from(format::truncate_ellipsis(
+                    theme,
                     &format!("P{} no baseline: {reason}", key.part),
                     width,
                 )));
@@ -568,10 +619,12 @@ fn append_result_comparison(
                 };
                 lines.push(
                     Line::from(format::truncate_ellipsis(
+                        theme,
                         &format!(
-                            "P{} vs {} · {status_label}",
+                            "P{} vs {}{}{status_label}",
                             key.part,
-                            format::short_run_id(&found.baseline_run_id)
+                            format::short_run_id(&found.baseline_run_id),
+                            theme.icons.separator
                         ),
                         width,
                     ))
@@ -579,16 +632,19 @@ fn append_result_comparison(
                 );
                 for part in &cmp.parts {
                     lines.push(Line::from(format::truncate_ellipsis(
-                        &format_inline_phase(part.part, "parse", &part.parse),
+                        theme,
+                        &format_inline_phase(theme, part.part, "parse", &part.parse),
                         width,
                     )));
                     lines.push(Line::from(format::truncate_ellipsis(
-                        &format_inline_phase(part.part, "exec ", &part.execute),
+                        theme,
+                        &format_inline_phase(theme, part.part, "exec ", &part.execute),
                         width,
                     )));
                 }
                 for caveat in cmp.comparability.caveats() {
                     lines.push(Line::from(format::truncate_ellipsis(
+                        theme,
                         &format!("  ! {caveat}"),
                         width,
                     )));
@@ -597,6 +653,7 @@ fn append_result_comparison(
         }
     }
     lines.push(Line::from(format::truncate_ellipsis(
+        theme,
         DESCRIPTIVE_NOTE,
         width,
     )));
@@ -630,7 +687,7 @@ fn recording_line(recording: &RecordingStatusView) -> String {
     }
 }
 
-fn format_inline_phase(part: u8, label: &str, phase: &PhaseComparison) -> String {
+fn format_inline_phase(theme: Theme, part: u8, label: &str, phase: &PhaseComparison) -> String {
     match phase {
         PhaseComparison::Measured {
             delta_ns,
@@ -642,7 +699,7 @@ fn format_inline_phase(part: u8, label: &str, phase: &PhaseComparison) -> String
                 "  P{part} {label}: {} ({}) {}",
                 format::percent_label(*percent),
                 format::signed_delta(*delta_ns),
-                format::verdict_label(*verdict),
+                format::verdict_label(theme, *verdict),
             )
         }
         PhaseComparison::Excluded { reason } => {

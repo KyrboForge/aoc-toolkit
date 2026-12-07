@@ -2,17 +2,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitStatus;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::{Terminal, backend::TestBackend};
+use ratatui::{Terminal, backend::TestBackend, text::Span};
 
 use super::{
     handle_copy,
     picker::Picker,
-    should_quit, view,
+    should_quit,
+    theme::Theme,
+    view,
     work::{Account, ProjectData, Request, Update},
 };
 use crate::application::{
-    progress::{DayAvailability, LocalProgress, StarSnapshot},
+    progress::{DayAvailability, LocalProgress, ProgressDay, SolverRegistration, StarSnapshot},
     run::{DayProgress, PartProgress, PartStatus, ProgressReport, RunExecution},
+    testing::{DayTestReport, TestCounts, TestReport},
 };
 
 fn press(picker: &mut Picker, code: KeyCode) -> Option<Request> {
@@ -29,9 +32,14 @@ fn screen(picker: &mut Picker, width: u16, height: u16) -> String {
         .content
         .chunks(usize::from(width))
         .map(|row| {
-            row.iter()
-                .map(ratatui::buffer::Cell::symbol)
-                .collect::<String>()
+            let mut text = String::new();
+            let mut column = 0;
+            while let Some(cell) = row.get(column) {
+                let symbol = cell.symbol();
+                text.push_str(symbol);
+                column += Span::raw(symbol).width().max(1);
+            }
+            text
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -140,12 +148,174 @@ fn demo_navigation_never_enqueues_project_work() {
 }
 
 #[test]
+fn dashboard_shows_actual_season_and_both_progress_axes_across_sizes() {
+    let mut picker = Picker::new(true);
+    assert!(press(&mut picker, KeyCode::Tab).is_none());
+    for (width, height) in [(28, 10), (50, 16), (76, 24), (120, 27)] {
+        let output = screen(&mut picker, width, height);
+        for label in ["2026", "5/5", "Latest puzzle Day 12", "Last run"] {
+            assert!(
+                output.contains(label),
+                "{width}×{height}: missing {label}\n{output}"
+            );
+        }
+        assert!(!output.contains("12 ✓★"), "{output}");
+        if width >= 50 {
+            assert!(output.contains("12 ✓??"), "{output}");
+        }
+        if width >= 76 {
+            assert!(output.contains("Verified stars"), "{output}");
+            assert!(output.contains("No cached snapshot"), "{output}");
+            assert_eq!(
+                output
+                    .lines()
+                    .any(|row| row.contains("Season calendar") && row.contains("Activity")),
+                width >= 120,
+                "{output}",
+            );
+        }
+    }
+
+    assert!(press(&mut picker, KeyCode::Enter).is_none());
+    assert!(press(&mut picker, KeyCode::Left).is_none());
+    assert!(press(&mut picker, KeyCode::Tab).is_none());
+    assert!(screen(&mut picker, 76, 24).contains("4/4"));
+}
+
+#[test]
+fn calendar_cells_distinguish_local_and_verified_states_in_both_icon_sets() {
+    let days = [
+        (
+            DayAvailability::Locked,
+            SolverRegistration::Unregistered,
+            None,
+        ),
+        (
+            DayAvailability::Unlocked,
+            SolverRegistration::Unregistered,
+            None,
+        ),
+        (
+            DayAvailability::Unlocked,
+            SolverRegistration::Registered,
+            None,
+        ),
+        (
+            DayAvailability::Unlocked,
+            SolverRegistration::Registered,
+            Some(PartStatus::Succeeded),
+        ),
+        (
+            DayAvailability::Unlocked,
+            SolverRegistration::Registered,
+            Some(PartStatus::Panicked),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(
+        |(index, (availability, registration, part_two))| ProgressDay {
+            day: index + 1,
+            availability,
+            registration,
+            part_one: (index >= 3).then_some(PartStatus::Succeeded),
+            part_two,
+        },
+    )
+    .collect::<Vec<_>>();
+    let snapshot = StarSnapshot::new(2025, 1, vec![0, 0, 1, 0]).unwrap();
+    for (theme, expected) in [
+        (Theme::default(), "01 ■☆☆  02 ○☆☆  03 ◆★☆  04 ✓☆☆  05 ×??"),
+        (ascii_theme(), "01 #--  02 o--  03 +*-  04 v--  05 x??"),
+    ] {
+        let mut terminal = Terminal::new(TestBackend::new(40, 1)).unwrap();
+        terminal
+            .draw(|frame| {
+                theme.begin_frame(frame);
+                frame.render_widget(
+                    ratatui::widgets::Paragraph::new(super::calendar::grid(
+                        &days,
+                        Some(&snapshot),
+                        theme,
+                        40,
+                    )),
+                    frame.area(),
+                );
+            })
+            .unwrap();
+        let row: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert_eq!(row.trim_end(), expected);
+    }
+}
+
+fn ascii_theme() -> Theme {
+    Theme::resolve(|key| (key == "AOC_ICONS").then(|| "ascii".into()))
+}
+
+#[test]
+fn ascii_frames_cover_the_shell_picker_help_benchmark_and_create_dialog() {
+    let mut picker = loaded_picker();
+    picker.theme = ascii_theme();
+    for (key, expected) in [
+        (KeyCode::Tab, "Dashboard"),
+        (KeyCode::Tab, "> Day 12   Registered"),
+        (KeyCode::Char('?'), "Keyboard shortcuts"),
+        (KeyCode::Esc, "> Day 12   Registered"),
+        (KeyCode::Char('b'), "Benchmark"),
+        (KeyCode::Esc, "> Day 12   Registered"),
+        (KeyCode::Up, "> Day 11   No solver"),
+        (KeyCode::Char('n'), "Create solver for 2025 / Day 11?"),
+    ] {
+        assert!(press(&mut picker, key).is_none());
+        let output = screen(&mut picker, 80, 20);
+        assert!(output.is_ascii(), "{output}");
+        assert!(output.contains(expected), "{output}");
+    }
+}
+
+#[test]
+fn unicode_header_aligns_navigation_to_the_right_edge() {
+    let mut picker = Picker::new(true);
+    let output = screen(&mut picker, 72, 20);
+    let header = output.lines().next().unwrap();
+    assert!(header.starts_with('🎄'));
+    assert!(header.ends_with("Benchmark"), "{header:?}");
+    assert!(header.contains(env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn dashboard_displays_loading_and_empty_states() {
+    let mut picker = Picker::new(false);
+    let mut terminal = Terminal::new(TestBackend::new(72, 18)).unwrap();
+    terminal
+        .draw(|frame| super::dashboard::draw(frame, &picker, frame.area(), true))
+        .unwrap();
+    let loading: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect();
+    assert!(loading.contains("Reading configured runner’s registry"));
+    let empty = screen(&mut picker, 72, 18);
+    assert!(empty.contains("Project registry unavailable. Press u to try again."));
+    assert!(empty.contains("No solver run in session"));
+}
+
+#[test]
 fn missing_registry_offers_retry_and_no_project_actions() {
     let mut picker = Picker::new(false);
     picker.apply(Err("Fixture failed".into()));
     let output = screen(&mut picker, 60, 20);
     assert!(output.contains("Dashboard"));
-    assert!(output.contains("registry is unavailable"));
+    assert!(output.contains("Project registry unavailable"), "{output}");
     assert!(output.contains("Fixture failed"));
     assert!(matches!(
         press(&mut picker, KeyCode::Char('u')),
@@ -252,6 +422,20 @@ fn dashboard_reruns_the_original_part_after_browsing_elsewhere() {
     assert_eq!(picker.part.selected(), Some(1));
 }
 
+#[test]
+fn dashboard_shows_recent_part_timings_at_the_minimum_size() {
+    let mut picker = loaded_picker();
+    picker.started(&Request::Run((2025, 12), None));
+    show_solver_result(&mut picker, 2, [None, None]);
+    assert!(press(&mut picker, KeyCode::Esc).is_none());
+    assert!(press(&mut picker, KeyCode::Tab).is_none());
+    for height in 10..=15 {
+        let output = screen(&mut picker, 28, height);
+        assert!(output.contains("Last run · 2025-12 P1+2"), "{output}");
+        assert!(output.contains("P1 1.00s · P2 2.00s"), "{output}");
+    }
+}
+
 fn show_solver_result(picker: &mut Picker, version: u8, answers: [Option<&str>; 2]) {
     let execution_report = serde_json::from_value(serde_json::json!({
         "kind": "execution",
@@ -307,6 +491,7 @@ fn result_renders_multiline_answers_and_registry_errors_as_plain_text() {
         ],
     );
     let output = screen(&mut picker, 60, 20);
+    assert!(output.contains("Part 1 · Ran OK"));
     assert!(output.contains("fixture line one"));
     assert!(output.contains("fixture line two"));
     assert!(output.contains("Time   1.00s"));
@@ -329,9 +514,103 @@ fn result_renders_multiline_answers_and_registry_errors_as_plain_text() {
 }
 
 #[test]
+fn ascii_result_preserves_unicode_answer() {
+    let mut picker = loaded_picker();
+    picker.theme = ascii_theme();
+    let answer = "Zażółć █▀· … → ★ ✓ 🎄!";
+    show_solver_result(&mut picker, 1, [Some(answer), None]);
+
+    let output = screen(&mut picker, 80, 20);
+    assert!(output.contains(answer), "{output}");
+    assert!(output.replace(answer, "").is_ascii(), "{output}");
+    assert!(output.contains("+ 2025 / Day 12 . Result "), "{output}");
+    assert!(output.contains("Part 1 . Ran OK"), "{output}");
+    assert!(output.contains("c Copy part 1"), "{output}");
+}
+
+#[test]
+fn ascii_result_preserves_unicode_panic_diagnostics() {
+    let mut picker = loaded_picker();
+    picker.theme = ascii_theme();
+    let panic = "thread 'fixture' panicked: źródło · … → ★";
+    picker.apply(Ok(Update::Ran {
+        puzzle: (2025, 12),
+        execution: RunExecution {
+            status: ExitStatus::default(),
+            diagnostics: panic.into(),
+            execution_report: None,
+            progress_report: Some(ProgressReport {
+                schema_version: 1,
+                days: vec![DayProgress {
+                    year: 2025,
+                    day: 12,
+                    parts: vec![PartProgress {
+                        part: 1,
+                        status: PartStatus::Panicked,
+                    }],
+                    day_error: None,
+                }],
+            }),
+        },
+        local: None,
+        account: Account::Missing,
+        warning: None,
+    }));
+
+    let output = screen(&mut picker, 80, 20);
+    assert!(output.contains(panic), "{output}");
+    assert!(output.replace(panic, "").is_ascii(), "{output}");
+    assert!(output.contains("Part 1 . Panicked"), "{output}");
+    assert!(output.contains("^/v Scroll . Esc Back"), "{output}");
+}
+
+#[test]
+fn ascii_test_result_preserves_unicode_test_output() {
+    let mut picker = loaded_picker();
+    picker.theme = ascii_theme();
+    let diagnostic = "fixture assertion failed at ścieżka.rs · → ✓";
+    picker.apply(Ok(Update::Tested {
+        puzzle: (2025, 12),
+        part: Some(1),
+        report: TestReport {
+            days: vec![DayTestReport {
+                year: 2025,
+                day: 12,
+                counts: TestCounts {
+                    failed: 1,
+                    ..TestCounts::default()
+                },
+                process_success: false,
+                diagnostics: diagnostic.into(),
+            }],
+        },
+    }));
+
+    let output = screen(&mut picker, 80, 20);
+    assert!(output.contains(diagnostic), "{output}");
+    assert!(
+        output.contains("2025 / Day 12 · Failed · 0 passed"),
+        "{output}"
+    );
+    assert!(output.contains("^/v Scroll . Esc Back"), "{output}");
+}
+
+#[test]
+fn ascii_status_preserves_unicode_error_notice() {
+    let mut picker = loaded_picker();
+    picker.theme = ascii_theme();
+    let error = "Cannot open ścieżka → β.rs · permission denied";
+    picker.apply(Err(error.into()));
+
+    let output = screen(&mut picker, 80, 20);
+    assert!(output.contains(&format!("o {error}")), "{output}");
+}
+
+#[test]
 fn copies_the_requested_part_with_original_whitespace() {
     let mut picker = loaded_picker();
-    let multiline = "  fixture one\nfixture line two\n";
+    picker.theme = ascii_theme();
+    let multiline = "  fixture one 🎄\nfixture line two\n";
     show_solver_result(&mut picker, 2, [Some(multiline), Some("fixture two")]);
     assert_eq!(picker.copy_target(KeyCode::Char('c')), Some((1, multiline)));
     assert_eq!(picker.copy_target(KeyCode::Char('1')), Some((1, multiline)));
@@ -344,7 +623,9 @@ fn copies_the_requested_part_with_original_whitespace() {
         picker.copy_target(KeyCode::Char('c')),
         Some((2, "fixture two"))
     );
-    assert!(screen(&mut picker, 100, 28).contains("c Copy part 2"));
+    let ascii_result = screen(&mut picker, 100, 28);
+    assert!(ascii_result.contains("fixture one 🎄"));
+    assert!(ascii_result.contains("c Copy part 2"));
     let copy_key = KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE);
     assert!(handle_copy(&mut picker, copy_key, |answer| {
         assert_eq!(answer, multiline);

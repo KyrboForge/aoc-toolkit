@@ -235,6 +235,7 @@ Press `F` to explicitly refresh the selected input, even if cached.
 `s` explicitly requests a star refresh. `aoc tui --demo` works offline with
 sample data and requires no project. See the [execution report guide](docs/structured-execution.md)
 for compatibility and cancellation behavior.
+See the [TUI guide](docs/tui.md) for themes, calendar markers, and terminal compatibility.
 
 ## Benchmarking
 

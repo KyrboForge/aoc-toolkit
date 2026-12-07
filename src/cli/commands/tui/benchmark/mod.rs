@@ -245,7 +245,7 @@ pub(crate) enum RunOutcomeBanner {
 
 pub(crate) enum WorkspaceAction {
     None,
-    Notice(String),
+    Notice(std::borrow::Cow<'static, str>),
     StartReal(BenchmarkTaskRequest),
     /// Load a history page: the first when `None`, otherwise the page after the cursor.
     LoadHistory(Option<HistoryCursor>),
@@ -555,7 +555,7 @@ impl BenchmarkWorkspace {
             }
             KeyCode::Char('?') => WorkspaceAction::OpenHelp,
             KeyCode::Char('s' | 'r') | KeyCode::Enter => WorkspaceAction::Notice(
-                "Benchmark already running — press Esc or c to cancel".to_owned(),
+                "Benchmark already running — press Esc or c to cancel".into(),
             ),
             _ => WorkspaceAction::None,
         }
@@ -846,19 +846,19 @@ impl BenchmarkWorkspace {
     fn start_from_form(&mut self, task_busy: bool, puzzle_runnable: bool) -> WorkspaceAction {
         if self.in_flight.is_some() {
             return WorkspaceAction::Notice(
-                "Benchmark already running — press Esc or c to cancel".to_owned(),
+                "Benchmark already running — press Esc or c to cancel".into(),
             );
         }
         if task_busy {
             return WorkspaceAction::Notice(
-                "Another task is running — wait for it to finish".to_owned(),
+                "Another task is running — wait for it to finish".into(),
             );
         }
         let Some(puzzle) = self.puzzle else {
-            return WorkspaceAction::Notice("No puzzle selected".to_owned());
+            return WorkspaceAction::Notice("No puzzle selected".into());
         };
         if !puzzle_runnable {
-            return WorkspaceAction::Notice("No runnable solver for this puzzle yet".to_owned());
+            return WorkspaceAction::Notice("No runnable solver for this puzzle yet".into());
         }
         match self.config.validate() {
             Ok((part, iterations, warmup)) => {
@@ -876,7 +876,7 @@ impl BenchmarkWorkspace {
                     ConfigField::Iterations => RunFocus::Iterations,
                     ConfigField::Warmup => RunFocus::Warmup,
                 };
-                WorkspaceAction::Notice("Fix invalid benchmark configuration first".to_owned())
+                WorkspaceAction::Notice("Fix invalid benchmark configuration first".into())
             }
         }
     }
@@ -884,21 +884,19 @@ impl BenchmarkWorkspace {
     fn trigger_rerun(&mut self, task_busy: bool, can_rerun_last: bool) -> WorkspaceAction {
         if self.in_flight.is_some() {
             return WorkspaceAction::Notice(
-                "Benchmark already running — press Esc or c to cancel".to_owned(),
+                "Benchmark already running — press Esc or c to cancel".into(),
             );
         }
         if task_busy {
             return WorkspaceAction::Notice(
-                "Another task is running — wait for it to finish".to_owned(),
+                "Another task is running — wait for it to finish".into(),
             );
         }
         let Some(last) = self.last_config else {
-            return WorkspaceAction::Notice("No previous benchmark run to rerun".to_owned());
+            return WorkspaceAction::Notice("No previous benchmark run to rerun".into());
         };
         if !can_rerun_last {
-            return WorkspaceAction::Notice(
-                "No runnable solver for the previous puzzle".to_owned(),
-            );
+            return WorkspaceAction::Notice("No runnable solver for the previous puzzle".into());
         }
         self.puzzle = Some(last.puzzle);
         self.tab = BenchmarkTab::Run;
@@ -922,10 +920,13 @@ impl BenchmarkWorkspace {
             self.last_outcome_banner = Some(RunOutcomeBanner::Completed);
             self.last_result = Some(result);
             self.result_scroll = 0;
-            return WorkspaceAction::Notice(format!(
-                "Demo benchmark finished: {} / Day {:02}",
-                req.puzzle.0, req.puzzle.1
-            ));
+            return WorkspaceAction::Notice(
+                format!(
+                    "Demo benchmark finished: {} / Day {:02}",
+                    req.puzzle.0, req.puzzle.1
+                )
+                .into(),
+            );
         }
         WorkspaceAction::StartReal(req)
     }

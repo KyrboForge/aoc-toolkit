@@ -1,7 +1,8 @@
+use crate::cli::commands::tui::theme::Theme;
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
-    style::{Color, Style, Stylize},
+    style::Stylize,
     symbols::Marker,
     text::{Line, Span},
     widgets::{Axis, Chart, Dataset, GraphType, Paragraph, Sparkline, Wrap},
@@ -177,13 +178,16 @@ fn unverified_axes<'a>(
     axes
 }
 
-fn unverified_note(analysis: &TrendAnalysis<'_>, width: usize) -> Option<String> {
+fn unverified_note(theme: Theme, analysis: &TrendAnalysis<'_>, width: usize) -> Option<String> {
     if analysis.unverified.is_empty() {
         return None;
     }
     let list = analysis.unverified.join(", ");
     Some(if width >= 72 {
-        format!("Unverified: {list} · descriptive timing history, not a verified trend")
+        format!(
+            "Unverified: {list}{}",
+            theme.chrome(" · descriptive timing history, not a verified trend")
+        )
     } else {
         format!("Unverified: {list}")
     })
@@ -229,6 +233,7 @@ pub(crate) fn normalize_series(points: &[TrendPoint]) -> (u64, u64, Vec<u16>) {
 }
 
 pub(crate) fn draw(
+    theme: Theme,
     frame: &mut Frame<'_>,
     records: &[BenchmarkRecord],
     puzzle: Puzzle,
@@ -242,20 +247,30 @@ pub(crate) fn draw(
     let width = usize::from(area.width);
     let analysis = analyze_trend(records, puzzle, state.selector);
     let header = format!(
-        "Trend: Part {} · {}  (Tab switch part/phase)",
+        "Trend: Part {}{}{}  (Tab switch part/phase)",
         state.selector.part,
+        theme.icons.separator,
         state.selector.phase.as_str()
     );
 
     if analysis.points.len() < 2 {
-        draw_insufficient_points(frame, &analysis, state.selector, &header, width, area);
+        draw_insufficient_points(
+            theme,
+            frame,
+            &analysis,
+            state.selector,
+            &header,
+            width,
+            area,
+        );
         return;
     }
 
-    draw_series(frame, &analysis, state, &header, width, area);
+    draw_series(theme, frame, &analysis, state, &header, width, area);
 }
 
 fn draw_insufficient_points(
+    theme: Theme,
     frame: &mut Frame<'_>,
     analysis: &TrendAnalysis<'_>,
     selector: TrendSeriesSelector,
@@ -263,9 +278,10 @@ fn draw_insufficient_points(
     width: usize,
     area: Rect,
 ) {
-    let mut lines = vec![Line::from(format::truncate_ellipsis(header, width)).bold()];
+    let mut lines = vec![Line::from(format::truncate_ellipsis(theme, header, width)).bold()];
     if analysis.points.is_empty() {
         lines.push(Line::from(format::truncate_ellipsis(
+            theme,
             &format!(
                 "No comparable successful measurements for Part {} ({}).",
                 selector.part,
@@ -277,20 +293,25 @@ fn draw_insufficient_points(
     } else {
         let only = &analysis.points[0];
         lines.push(Line::from(format::truncate_ellipsis(
-            "Only 1 comparable measurement recorded — need at least 2 points to plot a trend.",
+            theme,
+            &theme.chrome(
+                "Only 1 comparable measurement recorded — need at least 2 points to plot a trend.",
+            ),
             width,
         )));
         lines.push(Line::from(format::truncate_ellipsis(
+            theme,
             &format!(
-                "Single point: {} · {}",
+                "Single point: {}{}{}",
                 format::timestamp_compact(&only.ts),
+                theme.icons.separator,
                 format::duration(only.median_ns)
             ),
             width,
         )));
     }
     if let Some(note) = exclusion_note(analysis) {
-        lines.push(Line::from(format::truncate_ellipsis(&note, width)));
+        lines.push(Line::from(format::truncate_ellipsis(theme, &note, width)));
     }
     if analysis.total_part_records == 0 {
         lines.push(Line::from("Action: [s] Start a benchmark"));
@@ -299,6 +320,7 @@ fn draw_insufficient_points(
 }
 
 fn draw_series(
+    theme: Theme,
     frame: &mut Frame<'_>,
     analysis: &TrendAnalysis<'_>,
     state: &mut TrendViewState,
@@ -317,8 +339,10 @@ fn draw_series(
         )
     });
 
-    let mut summary_lines = vec![Line::from(format::truncate_ellipsis(header, width)).bold()];
+    let mut summary_lines =
+        vec![Line::from(format::truncate_ellipsis(theme, header, width)).bold()];
     let stats_line = format_stats_line(
+        theme,
         analysis.points.len(),
         latest_ns,
         min_ns,
@@ -326,12 +350,17 @@ fn draw_series(
         &anchor_desc,
         width,
     );
-    summary_lines.push(Line::from(format::truncate_ellipsis(&stats_line, width)));
-    if let Some(note) = unverified_note(analysis, width) {
-        summary_lines.push(Line::from(format::truncate_ellipsis(&note, width)).yellow());
+    summary_lines.push(Line::from(format::truncate_ellipsis(
+        theme,
+        &stats_line,
+        width,
+    )));
+    if let Some(note) = unverified_note(theme, analysis, width) {
+        summary_lines
+            .push(Line::from(format::truncate_ellipsis(theme, &note, width)).style(theme.warning));
     }
     if let Some(note) = exclusion_note(analysis) {
-        summary_lines.push(Line::from(format::truncate_ellipsis(&note, width)));
+        summary_lines.push(Line::from(format::truncate_ellipsis(theme, &note, width)));
     }
 
     let summary_height = u16::try_from(summary_lines.len()).unwrap_or(2);
@@ -350,22 +379,31 @@ fn draw_series(
     );
 
     if plot_area.height >= 7 && plot_area.width >= 38 {
-        render_chart(frame, &analysis.points, min_ns, max_ns, &scaled, plot_area);
+        render_chart(
+            theme,
+            frame,
+            &analysis.points,
+            min_ns,
+            max_ns,
+            &scaled,
+            plot_area,
+        );
     } else {
-        render_sparkline(frame, max_ns, &scaled, plot_area);
+        render_sparkline(theme, frame, max_ns, &scaled, plot_area);
     }
 
     if show_table {
         let mut point_lines = Vec::with_capacity(analysis.points.len());
         for (idx, point) in analysis.points.iter().enumerate().rev() {
             let line = format!(
-                "#{:<2} {} · {} ({})",
+                "#{:<2} {}{}{} ({})",
                 idx + 1,
                 format::timestamp_tight(&point.ts),
+                theme.icons.separator,
                 format::duration(point.median_ns),
                 format::short_run_id(&point.run_id),
             );
-            point_lines.push(Line::from(format::truncate_ellipsis(&line, width)));
+            point_lines.push(Line::from(format::truncate_ellipsis(theme, &line, width)));
         }
         let paragraph = Paragraph::new(point_lines).wrap(Wrap { trim: false });
         let max_scroll = paragraph
@@ -379,6 +417,7 @@ fn draw_series(
 }
 
 fn format_stats_line(
+    theme: Theme,
     count: usize,
     latest_ns: u64,
     min_ns: u64,
@@ -386,25 +425,26 @@ fn format_stats_line(
     anchor_desc: &str,
     width: usize,
 ) -> String {
+    let sep = theme.icons.separator;
     if min_ns == max_ns {
         if width < 52 {
-            format!("{count} pts · Constant {}", format::duration(min_ns))
+            format!("{count} pts{sep}Constant {}", format::duration(min_ns))
         } else {
             format!(
-                "{count} pts · {anchor_desc} · Constant at {}",
+                "{count} pts{sep}{anchor_desc}{sep}Constant at {}",
                 format::duration(min_ns)
             )
         }
     } else if width < 52 {
         format!(
-            "{count} pts · Now {} ({}..{})",
+            "{count} pts{sep}Now {} ({}..{})",
             format::duration(latest_ns),
             format::duration(min_ns),
             format::duration(max_ns),
         )
     } else {
         format!(
-            "{count} pts · Latest {} · Min {} · Max {}",
+            "{count} pts{sep}Latest {}{sep}Min {}{sep}Max {}",
             format::duration(latest_ns),
             format::duration(min_ns),
             format::duration(max_ns),
@@ -412,17 +452,19 @@ fn format_stats_line(
     }
 }
 
-fn render_sparkline(frame: &mut Frame<'_>, max_ns: u64, scaled: &[u16], area: Rect) {
+fn render_sparkline(theme: Theme, frame: &mut Frame<'_>, max_ns: u64, scaled: &[u16], area: Rect) {
     let data: Vec<u64> = scaled.iter().copied().map(u64::from).collect();
     let max_bound = if max_ns == 0 { 1 } else { 1_000 };
     let spark = Sparkline::default()
         .data(&data)
         .max(max_bound)
-        .style(Style::default().fg(Color::Cyan));
+        .style(theme.info);
     frame.render_widget(spark, area);
+    theme.ascii_plot(frame, area);
 }
 
 fn render_chart(
+    theme: Theme,
     frame: &mut Frame<'_>,
     points: &[TrendPoint],
     min_ns: u64,
@@ -471,7 +513,7 @@ fn render_chart(
         Dataset::default()
             .marker(Marker::Braille)
             .graph_type(GraphType::Line)
-            .style(Style::default().fg(Color::Cyan))
+            .style(theme.info)
             .data(&coords),
     ];
 
@@ -483,6 +525,14 @@ fn render_chart(
         )
         .y_axis(Axis::default().bounds([0.0, 100.0]).labels(y_labels));
     frame.render_widget(chart, area);
+    // Ratatui draws the history timestamps on the bottom row.
+    theme.ascii_plot(
+        frame,
+        Rect {
+            height: area.height - 1,
+            ..area
+        },
+    );
 }
 
 fn exclusion_note(analysis: &TrendAnalysis<'_>) -> Option<String> {
