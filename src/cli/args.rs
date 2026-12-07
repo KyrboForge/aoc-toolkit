@@ -1,5 +1,9 @@
 use super::commands::{
-    auth::AuthArgs, bench::BenchArgs, fetch::FetchArgs, init::InitArgs, run::RunArgs,
+    auth::AuthArgs,
+    bench::BenchArgs,
+    fetch::FetchArgs,
+    init::InitArgs,
+    run::{RunArgs, RunCommandArgs},
     watch::WatchArgs,
 };
 use crate::cli::commands::browser::BrowserArgs;
@@ -7,6 +11,7 @@ use crate::cli::commands::new::NewArgs;
 use crate::cli::commands::privacy::PrivacyArgs;
 use crate::cli::commands::progress::ProgressArgs;
 use crate::cli::commands::setup::SetupArgs;
+use crate::cli::commands::submit::SubmitArgs;
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
@@ -22,7 +27,10 @@ pub enum Commands {
     Init(InitArgs),
 
     /// Run Advent of Code solutions
-    Run(RunArgs),
+    Run(RunCommandArgs),
+    /// Submit one answer or manage local submission history
+    #[command(args_conflicts_with_subcommands = true)]
+    Submit(SubmitArgs),
 
     /// Run unit tests for selected puzzle solvers
     Test(RunArgs),

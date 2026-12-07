@@ -82,7 +82,7 @@ pub fn sync_stars(year: usize) -> Result<StarSyncOutcome, StarSyncError> {
     let account_id = NonZeroU64::new(account_id).ok_or(ClientError::AccountIdentityUnavailable)?;
     let store = StarStore::at_cache_root(&root);
 
-    sync_snapshot(&store, account_id, year, unix_timestamp()?, || {
+    let mut outcome = sync_snapshot(&store, account_id, year, unix_timestamp()?, || {
         let document = client.fetch_calendar_at(&root, year, &session)?;
         Ok(StarSnapshot::from_calendar_html(
             &document,
@@ -90,7 +90,16 @@ pub fn sync_stars(year: usize) -> Result<StarSyncOutcome, StarSyncError> {
             unlocked_days,
             unix_timestamp()?,
         )?)
-    })
+    })?;
+    let snapshot = match &mut outcome {
+        StarSyncOutcome::Refreshed(snapshot)
+        | StarSyncOutcome::Cached(snapshot)
+        | StarSyncOutcome::Deferred { snapshot, .. } => snapshot,
+    };
+    store
+        .with_global_submissions()
+        .apply_confirmed(account_id, snapshot);
+    Ok(outcome)
 }
 
 /// Loads the saved snapshot for the effective account without network access.
@@ -112,7 +121,9 @@ pub fn cached_stars(year: usize) -> Result<Option<StarSnapshot>, StarSyncError> 
     };
     let account_id = NonZeroU64::new(account_id).ok_or(ClientError::AccountIdentityUnavailable)?;
 
-    Ok(StarStore::at_cache_root(&root).load(account_id, year)?)
+    Ok(StarStore::at_cache_root(&root)
+        .with_global_submissions()
+        .load(account_id, year)?)
 }
 
 fn unix_timestamp() -> Result<u64, StarSyncError> {

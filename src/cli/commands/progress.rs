@@ -214,20 +214,50 @@ pub(crate) fn update_readme_after_sync(
     project: &Project,
     store: &LocalProgressStore,
 ) -> Result<Option<bool>, CliError> {
+    update_readme_after_sync_with(project, store, None)
+}
+
+pub(super) fn update_readme_after_submission(
+    project: &Project,
+    store: &LocalProgressStore,
+    account: NonZeroU64,
+) -> Result<Option<bool>, CliError> {
+    update_readme_after_sync_with(project, store, Some(account))
+}
+
+fn update_readme_after_sync_with(
+    project: &Project,
+    store: &LocalProgressStore,
+    account: Option<NonZeroU64>,
+) -> Result<Option<bool>, CliError> {
     let settings = &project.config.progress.readme;
     if !settings.enabled || !settings.update_on_sync {
         return Ok(None);
     }
-
-    update_all_cached_readme(project, store).map(Some)
+    let Some(account) = account else {
+        return update_all_cached_readme(project, store).map(Some);
+    };
+    let stars = StarStore::global().map_err(StarSyncError::from)?;
+    update_readme_with(project, store, |year| {
+        Ok(stars.load(account, year).map_err(StarSyncError::from)?)
+    })
+    .map(Some)
 }
 
 fn update_all_cached_readme(
     project: &Project,
     store: &LocalProgressStore,
 ) -> Result<bool, CliError> {
+    update_readme_with(project, store, |year| Ok(cached_stars(year)?))
+}
+
+fn update_readme_with(
+    project: &Project,
+    store: &LocalProgressStore,
+    stars: impl FnMut(usize) -> Result<Option<StarSnapshot>, CliError>,
+) -> Result<bool, CliError> {
     let registered = registered_days(project).ok();
-    let markdown = render_all_cached(&store.load()?, registered.as_deref())?;
+    let markdown = render_all(&store.load()?, registered.as_deref(), stars)?;
     Ok(update_readme(
         &project.root,
         &project.config.progress.readme,

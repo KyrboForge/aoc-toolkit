@@ -1,6 +1,7 @@
 //! Offline policy and persistence for explicitly confirmed answer submissions.
 
 mod response;
+mod service;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -14,7 +15,11 @@ use super::calendar::{CalendarDate, DayAvailability};
 use super::progress::VerifiedStar;
 
 pub use response::parse_response;
+pub use service::{SubmissionService, answer_from_run};
 pub use store::{SubmissionStore, SubmissionStoreError};
+
+/// Live POST stays disabled pending the release safety gates.
+pub const LIVE_SUBMISSION_ENABLED: bool = false;
 
 const MIN_COOLDOWN_SECONDS: u64 = 60;
 const UNCERTAIN_COOLDOWN_SECONDS: u64 = 300;
@@ -236,6 +241,12 @@ pub enum SubmissionError {
         "An answer must be a non-empty single line of at most 1024 bytes without control characters"
     )]
     InvalidAnswer,
+    #[error(
+        "The solver did not return a successful answer for the requested edition, day and part"
+    )]
+    NoRunnerAnswer,
+    #[error(transparent)]
+    Stars(#[from] crate::application::progress::StarStoreError),
     #[error("The submission clock returned an invalid timestamp")]
     InvalidClock,
     #[error("The puzzle has not unlocked")]

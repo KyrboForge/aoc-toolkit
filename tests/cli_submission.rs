@@ -1,0 +1,175 @@
+#![cfg(feature = "cli")]
+
+use std::process::Command;
+
+fn run(args: &[&str]) -> std::process::Output {
+    let dir = tempfile::tempdir().unwrap();
+    Command::new(env!("CARGO_BIN_EXE_aoc"))
+        .current_dir(dir.path())
+        .env("SESSION_ID", "synthetic-invalid;session")
+        .env("AOC_TOOLKIT_CACHE_DIR", dir.path())
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn live_commands_fail_before_project_discovery_session_resolution_or_prompting() {
+    for lead in [
+        &["submit"][..],
+        &["run", "--submit"][..],
+        &["submit", "--prompt"][..],
+    ] {
+        let args = [lead, &["--year", "2024", "--day", "1", "--part", "2"]].concat();
+        let result = run(&args);
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success());
+        assert_eq!(result.stdout, [0u8; 0]);
+        assert!(
+            error.contains("Live submission is unavailable in this build"),
+            "{error}"
+        );
+        assert!(
+            error.contains("https://adventofcode.com/2024/day/1"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn rejects_ambiguous_submission_selection() {
+    for args in [
+        &["submit", "--year", "2024", "--day", "1"][..],
+        &["run", "--submit", "--all"],
+        &["run", "--submit", "--day", "1"],
+        &["test", "--submit"],
+        &[
+            "submit",
+            "--year",
+            "2024",
+            "--day",
+            "1",
+            "--part",
+            "1",
+            "--answer",
+            "synthetic",
+            "--prompt",
+        ],
+    ] {
+        let result = run(args);
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(2), "{error}");
+    }
+}
+
+#[test]
+fn reconcile_requires_terminal_before_loading_session() {
+    let result = run(&[
+        "submit",
+        "reconcile",
+        "--year",
+        "2024",
+        "--day",
+        "1",
+        "--part",
+        "1",
+    ]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("interactive stdin and stdout"));
+}
+
+#[cfg(unix)]
+#[test]
+fn history_uses_only_the_locally_bound_account_and_never_prints_the_answer() {
+    use std::fs;
+    use std::num::NonZeroU64;
+
+    use aoc_toolkit::application::progress::VerifiedStar;
+    use aoc_toolkit::application::submission::{
+        Answer, PuzzlePart, SubmissionStore, SubmissionTransport, TransportError, TransportResponse,
+    };
+    use sha2::{Digest, Sha256};
+
+    struct SyntheticPost;
+
+    impl SubmissionTransport for SyntheticPost {
+        fn account_id(&self) -> NonZeroU64 {
+            NonZeroU64::MIN
+        }
+
+        fn post(&self, _: PuzzlePart, _: &Answer) -> Result<TransportResponse, TransportError> {
+            Ok(TransportResponse {
+                status: 200,
+                body: "<main><article>That's not the right answer.</article></main>".into(),
+                retry_after_seconds: None,
+            })
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let run_history = |token| {
+        Command::new(env!("CARGO_BIN_EXE_aoc"))
+            .current_dir(dir.path())
+            .env("HOME", dir.path())
+            .env("XDG_DATA_HOME", dir.path().join("data"))
+            .env("AOC_TOOLKIT_CACHE_DIR", dir.path().join("cache"))
+            .env("SESSION_ID", token)
+            .env("HTTPS_PROXY", "http://127.0.0.1:1")
+            .env("https_proxy", "http://127.0.0.1:1")
+            .env("NO_PROXY", "")
+            .env("no_proxy", "")
+            .args(["submit", "history", "--year", "2025"])
+            .output()
+            .unwrap()
+    };
+
+    let account = NonZeroU64::MIN;
+    let token = "synthetic-history-session";
+    let unbound = run_history(token);
+    assert!(!unbound.status.success());
+    assert!(String::from_utf8_lossy(&unbound.stderr).contains("aoc auth status --verify"));
+    assert!(!dir.path().join("cache").exists());
+
+    let sessions = dir.path().join("cache/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    for (token, account) in [(token, "1"), ("other-test-session", "2")] {
+        let fingerprint = hex::encode(Sha256::digest(token.as_bytes()));
+        fs::write(sessions.join(format!("{fingerprint}.txt")), account).unwrap();
+    }
+
+    let data = if cfg!(target_os = "macos") {
+        dir.path().join("Library/Application Support")
+    } else {
+        dir.path().join("data")
+    };
+    let store = SubmissionStore::at_root(data.join("kyrboforge/aoc-toolkit/submissions"));
+    let stars = [VerifiedStar::Unknown; 2];
+    let now = 1_767_225_600;
+    let answer = Answer::new("hidden-synthetic-answer").unwrap();
+    let pending = store
+        .prepare(
+            account,
+            PuzzlePart::new(2025, 1, 1).unwrap(),
+            answer,
+            stars,
+            now,
+        )
+        .unwrap();
+    store
+        .submit(pending.confirm(), stars, &SyntheticPost, || now)
+        .unwrap();
+
+    let result = run_history(token);
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(stdout.contains("1767225600 | 01 | 1 | Incorrect."));
+    assert!(stdout.contains("Remaining submission cooldown"));
+    assert!(!stdout.contains("hidden-synthetic-answer"));
+    let other = run_history("other-test-session");
+    assert!(other.status.success());
+    assert!(!String::from_utf8_lossy(&other.stdout).contains("Incorrect"));
+}

@@ -51,6 +51,11 @@ pub enum ClientError {
 
     #[error("Cannot determine the Advent of Code account identity")]
     AccountIdentityUnavailable,
+    #[cfg(feature = "cli")]
+    #[error(
+        "The current session has no locally verified account. Run `aoc auth status --verify` and try again."
+    )]
+    SubmissionAccountUnknown,
 
     #[error("AOC_TOOLKIT_CACHE_DIR must be an absolute path")]
     InvalidCacheDirectory,

@@ -66,7 +66,10 @@ fn execute(command: Commands) -> Result<ExitCode, CliError> {
         }
 
         Commands::Run(args) => {
-            let options = RunOptions::from(args);
+            let options = RunOptions::from(args.selectors);
+            if args.submit {
+                return commands::submit::from_run(options);
+            }
 
             if let Err(error) = options.validate() {
                 Cli::command()
@@ -88,6 +91,7 @@ fn execute(command: Commands) -> Result<ExitCode, CliError> {
 
             Ok(process_exit_code(execution.status))
         }
+        Commands::Submit(args) => commands::submit::execute(args),
         Commands::Test(args) => commands::testing::execute(args),
         Commands::Watch(args) => commands::watch::execute(&args),
         Commands::Bench(args) => commands::bench::execute(args),

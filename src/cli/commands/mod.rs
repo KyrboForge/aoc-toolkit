@@ -8,6 +8,7 @@ pub mod privacy;
 pub mod progress;
 pub mod run;
 pub mod setup;
+pub mod submit;
 pub mod testing;
 pub mod watch;
 

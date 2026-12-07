@@ -31,7 +31,7 @@ pub struct RunOptions {
 ///
 /// Returns an error if planning, input preparation, or process execution fails.
 pub fn execute(project: &Project, options: &RunOptions) -> Result<ExitStatus, RunError> {
-    execute_inner(project, options, false, None, false, None).map(|execution| execution.status)
+    execute_inner(project, options, false, None, false, None).map(|(execution, _)| execution.status)
 }
 
 /// Executes a project's configured runner and requests its reports.
@@ -44,7 +44,7 @@ pub fn execute_with_report(
     project: &Project,
     options: &RunOptions,
 ) -> Result<RunExecution, RunError> {
-    execute_inner(project, options, true, None, false, None)
+    execute_inner(project, options, true, None, false, None).map(|(execution, _)| execution)
 }
 
 /// Executes a runner whose execution process can be cancelled by the caller.
@@ -64,6 +64,7 @@ pub fn execute_with_cancellable_runner(
     cancelled: &AtomicBool,
 ) -> Result<RunExecution, RunError> {
     execute_inner(project, options, true, Some(cancelled), false, None)
+        .map(|(execution, _)| execution)
 }
 
 #[cfg(feature = "tui")]
@@ -73,7 +74,8 @@ pub(crate) fn execute_for_tui(
     cancelled: &AtomicBool,
     log: Option<&OutputLog>,
 ) -> Result<RunExecution, RunError> {
-    let result = execute_inner(project, options, true, Some(cancelled), true, log);
+    let result = execute_inner(project, options, true, Some(cancelled), true, log)
+        .map(|(execution, _)| execution);
     if let Some(log) = log {
         log.finish(match &result {
             Ok(execution) if execution.status.success() => OutputStatus::Finished,
@@ -82,6 +84,14 @@ pub(crate) fn execute_for_tui(
         });
     }
     result
+}
+
+/// Runs the selected solver and requests a structured answer report.
+pub(crate) fn execute_for_submission(
+    project: &Project,
+    options: &RunOptions,
+) -> Result<(RunExecution, Option<u64>), RunError> {
+    execute_inner(project, options, true, None, true, None)
 }
 
 pub struct RunExecution {
@@ -98,7 +108,7 @@ fn execute_inner(
     cancelled: Option<&AtomicBool>,
     include_answers: bool,
     log: Option<&OutputLog>,
-) -> Result<RunExecution, RunError> {
+) -> Result<(RunExecution, Option<u64>), RunError> {
     options.validate()?;
 
     if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
@@ -119,17 +129,26 @@ fn execute_inner(
     }
 
     if !output.status.success() {
-        return Ok(RunExecution {
-            status: output.status,
-            progress_report: None,
-            execution_report: None,
-            diagnostics: String::from_utf8_lossy(&output.stderr).into_owned(),
-        });
+        return Ok((
+            RunExecution {
+                status: output.status,
+                progress_report: None,
+                execution_report: None,
+                diagnostics: String::from_utf8_lossy(&output.stderr).into_owned(),
+            },
+            None,
+        ));
     }
 
     let days = decode_plan(&output.stdout)?;
-    let inputs = prepare_inputs(&days, cancelled)?.ok_or(RunError::Cancelled)?;
+    let inputs = if include_answers && cancelled.is_none() {
+        prepare_inputs_with(&days, None, InputStore::for_submission_run)?
+    } else {
+        prepare_inputs(&days, cancelled)?
+    }
+    .ok_or(RunError::Cancelled)?;
 
+    let account = Some(inputs.account_id());
     if request_report {
         return run_prepared(
             project,
@@ -140,19 +159,23 @@ fn execute_inner(
             include_answers,
             cancelled.is_some(),
             log,
-        );
+        )
+        .map(|execution| (execution, account));
     }
 
     let status = match project.config.project.language {
         Language::Rust => adapters::rust::run(project, options, inputs.account_root())?,
     };
 
-    Ok(RunExecution {
-        status,
-        progress_report: None,
-        execution_report: None,
-        diagnostics: String::new(),
-    })
+    Ok((
+        RunExecution {
+            status,
+            progress_report: None,
+            execution_report: None,
+            diagnostics: String::new(),
+        },
+        account,
+    ))
 }
 
 /// Runs the planned `days` with already prepared inputs and loads the reports.
@@ -219,10 +242,18 @@ pub(super) fn prepare_inputs(
     days: &[(usize, usize)],
     cancelled: Option<&AtomicBool>,
 ) -> Result<Option<InputStore>, ClientError> {
+    prepare_inputs_with(days, cancelled, InputStore::global)
+}
+
+fn prepare_inputs_with(
+    days: &[(usize, usize)],
+    cancelled: Option<&AtomicBool>,
+    open: impl FnOnce() -> Result<InputStore, ClientError>,
+) -> Result<Option<InputStore>, ClientError> {
     if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Ok(None);
     }
-    let mut inputs = InputStore::global()?;
+    let mut inputs = open()?;
     for &(year, day) in days {
         if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
             return Ok(None);

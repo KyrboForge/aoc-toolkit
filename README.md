@@ -201,6 +201,22 @@ The development CLI records local part outcomes after `aoc run`. Use `aoc progre
 
 Use `aoc progress --all --readme --dry-run` to preview the Markdown. See [progress tracking and README export](docs/progress.md) for the opt-in settings and managed section markers.
 
+## Answer submission
+
+Live submission is disabled in this build pending the release safety gates.
+Use the puzzle page in your browser. `aoc submit --year Y --day D --part P`
+and `aoc run --year Y --day D --part P --submit` print that URL before any
+solver or prompt runs.
+
+`aoc submit history --year Y` shows account-specific attempts and cooldowns
+without displaying answers. After checking an uncertain attempt on the puzzle
+page, use `aoc submit reconcile --year Y --day D --part P` to release its
+hold. It uses hidden answer entry and shows the exact answer, account and
+puzzle part for confirmation by typing `yes`. The same confirmation applies
+to live submission when enabled. Use `--prompt` for hidden entry because
+`--answer` can expose the answer in shell history or process listings.
+See the [submission guide](docs/submission.md) for limits and storage details.
+
 ## Terminal UI
 
 Run `aoc` from an Advent of Code project to open the interactive dashboard.

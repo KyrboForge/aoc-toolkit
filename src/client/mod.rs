@@ -9,3 +9,6 @@ mod request;
 
 #[cfg(test)]
 mod test_support;
+
+#[cfg(feature = "cli")]
+pub(crate) mod submission;

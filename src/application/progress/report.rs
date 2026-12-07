@@ -27,16 +27,24 @@ impl EditionProgress {
             .into_iter()
             .map(|local| ProgressDayReport {
                 local,
-                star_one: snapshot.map_or(VerifiedStar::Unknown, |stars| stars.star(local.day, 1)),
-                star_two: snapshot.map_or(VerifiedStar::Unknown, |stars| stars.star(local.day, 2)),
+                star_one: snapshot.map_or(VerifiedStar::Unknown, |stars| {
+                    stars.calendar_star(local.day, 1)
+                }),
+                star_two: snapshot.map_or(VerifiedStar::Unknown, |stars| {
+                    stars.calendar_star(local.day, 2)
+                }),
             })
             .collect();
 
-        Self {
+        let mut report = Self {
             year,
             days,
-            synced_at_unix_seconds: snapshot.map(StarSnapshot::synced_at_unix_seconds),
+            synced_at_unix_seconds: snapshot.and_then(StarSnapshot::calendar_synced_at),
+        };
+        if let Some(snapshot) = snapshot {
+            report.apply_confirmed(snapshot.confirmed());
         }
+        report
     }
 
     /// Applies locally confirmed stars for this edition to the report.
@@ -79,7 +87,7 @@ impl EditionProgress {
     #[must_use]
     pub fn completion_percent(&self) -> Option<usize> {
         let possible = self.possible_stars();
-        if self.synced_at_unix_seconds.is_none() || possible == 0 {
+        if (self.synced_at_unix_seconds.is_none() && self.earned_stars() == 0) || possible == 0 {
             return None;
         }
 

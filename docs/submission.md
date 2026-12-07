@@ -1,4 +1,28 @@
-# Answer submission domain
+# Answer submission
+
+Live submission is disabled in this build pending the maintainer verification
+required by [#61] and [#64]. Use the puzzle page in your browser to submit answers. The CLI gives you
+the puzzle URL before it runs a solver or prompts for an answer. Local history
+and reconciliation remain available.
+
+| Command | Purpose |
+| --- | --- |
+| `aoc submit --year Y --day D --part P` | Select one answer from a successful structured runner report. |
+| `aoc submit --year Y --day D --part P --prompt` | Enter an answer with terminal echo disabled during entry. |
+| `aoc submit --year Y --day D --part P --answer ANSWER` | Supply one answer as an argument. Shell history or process listings can expose it. |
+| `aoc run --year Y --day D --part P --submit` | Run one part and select its answer. Omit the year to use the current edition. |
+| `aoc submit history --year Y` | Read Unix timestamps, puzzle parts, outcomes, and the remaining account cooldown. |
+| `aoc submit reconcile --year Y --day D --part P` | Enter the exact answer with terminal echo disabled to release its uncertainty hold after checking the puzzle in your browser. |
+
+Submission and reconciliation require interactive stdin and stdout. The
+confirmation displays the account ID, edition, day, part and exact answer.
+Only typing `yes` confirms it. Terminal scrollback can retain the displayed
+answer. A submission requires one day and one part and has no force option.
+The current session must have a locally verified account binding. Run
+`aoc auth status --verify` to establish a missing binding. History and
+reconciliation make no Advent of Code requests.
+
+## Local policy and history
 
 The offline submission policy prepares an exact account, edition, day, part and
 trimmed answer for review. A frontend must obtain deliberate confirmation for
@@ -17,7 +41,9 @@ The hold lasts beyond the cooldown and produces an `Unreconciled` error.
 A different answer can still pass the normal checks after the cooldown. If the
 transport establishes that no POST was sent, the service restores the previous
 history and cooldown. Cooldown, authentication-required, locked and
-already-solved responses leave no hold. The service never retries.
+already-solved responses leave no hold. A redirect is treated as an
+unrecognized response, because it does not show whether the answer was
+evaluated. The service never retries.
 
 A caller can use `SubmissionStore::reconcile(account, target, &answer)` after
 checking the attempt's status. It releases the hold for that exact account,
@@ -63,14 +89,24 @@ For editions from 2015 through 2024, the final day is Day 25. Starting in 2025,
 it is Day 12. The toolkit rejects final-day Part 2 in every edition. The user
 claims that star on the website after collecting the other stars. A correct
 answer response confirms only the submitted part, including final-day Part 1.
-Confirmed stars can be applied over absent or stale calendar snapshots without
-changing their sync timestamps. These final-day rules are covered by offline
-tests and have not been verified against live server responses.
+A correct response adds the submitted star to CLI progress, the TUI and the
+README export for the bound account. Progress reuses saved calendar data and
+keeps its original sync timestamp. Missing calendar coverage stays unknown
+for other parts. A correct submission uses the opt-in README update configured
+for star syncs. A local solver run, reconciliation or any other submission
+outcome awards no stars.
 
-Live submission is disabled pending [#63] and [#64]. Remaining work includes the
-coordinated live transport, CLI commands `aoc submit`, `aoc run --submit` and
-`aoc submit history`, progress, TUI and README integration, and the coordinated
-Part 2 description refresh after a correct Part 1 response.
+The transport uses the same request coordinator as input and calendar
+requests, including shared backoff on HTTP 429 and 403. It sends at most one
+POST per confirmation, follows no redirects, and reads a bounded response.
+Submission resolves the bound session after the solver exits. The toolkit
+removes the session environment variable from solver subprocesses and does
+not export values it reads from `.env`. A solver runs with your filesystem
+permissions and can open project files itself.
 
-[#63]: https://github.com/KyrboForge/aoc-toolkit/issues/63
+Response classification, final-day behavior and HTTP handling have been
+checked with synthetic tests only, not against live server responses. Live
+POST remains disabled, with no runtime override.
+
+[#61]: https://github.com/KyrboForge/aoc-toolkit/issues/61
 [#64]: https://github.com/KyrboForge/aoc-toolkit/issues/64

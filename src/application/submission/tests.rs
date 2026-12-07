@@ -149,12 +149,7 @@ fn classifies_status_before_body_and_honors_retry_after() {
     malformed_wait.retry_after_seconds = Some(4000);
     assert_eq!(parse_response(&malformed_wait), (Cooldown, 4000));
     for (status, body, retry_after_seconds, expected) in [
-        (
-            302,
-            "That's the right answer!",
-            None,
-            (AuthenticationRequired, 60),
-        ),
+        (302, "That's the right answer!", None, (Unknown, 300)),
         (401, "", None, (AuthenticationRequired, 60)),
         (403, "", Some(180), (AuthenticationRequired, 180)),
         (
@@ -1307,4 +1302,15 @@ fn fingerprints_are_scoped_to_edition_day_and_part() {
         .map(|record| record["fingerprint"].as_str().unwrap())
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(fingerprints.len(), targets.len());
+}
+
+#[test]
+fn wait_instruction_ignores_echoed_guess() {
+    let response = article(
+        "That's not the right answer. Please wait one minute before trying again.          (You guessed <code>please wait arbitrary text</code>.)",
+    );
+    assert_eq!(
+        parse_response(&response),
+        (SubmissionOutcome::Incorrect, 60)
+    );
 }

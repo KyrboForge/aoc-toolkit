@@ -13,4 +13,6 @@ pub(in crate::client) enum RequestKind {
 
     #[cfg(feature = "cli")]
     Progress,
+    #[cfg(feature = "cli")]
+    Submission,
 }

@@ -8,6 +8,7 @@ use crate::application::new::NewError;
 use crate::application::privacy::PrivacyError;
 use crate::application::progress::{LocalProgressStoreError, ReadmeWriteError, StarSyncError};
 use crate::application::run::RunError;
+use crate::application::submission::{SubmissionError, SubmissionStoreError};
 use crate::benchmark::history::{HistoryQueryError, RunId};
 use crate::project::ProjectError;
 
@@ -34,6 +35,26 @@ pub enum CliError {
 
     #[error(transparent)]
     Run(#[from] RunError),
+
+    #[error(
+        "Live submission is unavailable in this build pending release safety gates. Submit in your browser at https://adventofcode.com/{year}/day/{day}"
+    )]
+    LiveSubmissionUnavailable { year: usize, day: usize },
+
+    #[error("Answer confirmation requires interactive stdin and stdout")]
+    SubmissionTerminalRequired,
+
+    #[error("Unable to read or display the answer confirmation: {0}")]
+    SubmissionPrompt(#[source] std::io::Error),
+
+    #[error("Cannot resolve submission session: {0}")]
+    SubmissionSession(#[source] ClientError),
+
+    #[error(transparent)]
+    Submission(#[from] SubmissionError),
+
+    #[error(transparent)]
+    SubmissionStore(#[from] SubmissionStoreError),
 
     #[error("Cannot install the Ctrl+C handler needed to cancel benchmarks safely: {0}")]
     CancelHandler(#[source] ctrlc::Error),
