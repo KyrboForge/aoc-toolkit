@@ -4,100 +4,135 @@ use super::{
     MIN_COOLDOWN_SECONDS, SubmissionOutcome, TransportResponse, UNCERTAIN_COOLDOWN_SECONDS,
 };
 
+const UNRECOGNIZED_WAIT_SECONDS: u64 = 3600;
+
 /// Classifies an HTTP response and returns the effective cooldown in seconds.
 #[must_use]
 pub fn parse_response(response: &TransportResponse) -> (SubmissionOutcome, u64) {
     use SubmissionOutcome::{AuthenticationRequired, Cooldown, Locked, Unknown};
 
-    let (outcome, server_wait) = match response.status {
-        200 => classify_article(&response.body),
-        300..=399 | 401 | 403 => (AuthenticationRequired, None),
+    let document = Html::parse_document(&response.body);
+    let text = document.root_element().text().collect::<String>();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let server_wait = server_wait(&text);
+    let outcome = match response.status {
+        200 => classify_article(&document),
+        300..=399 | 401 | 403 => AuthenticationRequired,
         400 if response.body.to_ascii_lowercase().contains("please log in") => {
-            (AuthenticationRequired, None)
+            AuthenticationRequired
         }
         404 if response
             .body
             .to_ascii_lowercase()
             .contains("before it unlocks") =>
         {
-            (Locked, None)
+            Locked
         }
-        429 => (Cooldown, None),
-        _ => (Unknown, None),
+        429 => Cooldown,
+        _ => Unknown,
     };
     let retry_after = response.retry_after_seconds.unwrap_or_default();
-    let cooldown = match (outcome, server_wait) {
-        (Unknown, _) => UNCERTAIN_COOLDOWN_SECONDS.max(retry_after),
+    let fallback = match (outcome, server_wait) {
+        (Unknown, _) => UNCERTAIN_COOLDOWN_SECONDS,
         (Cooldown, None) if response.status == 200 || response.retry_after_seconds.is_none() => {
-            UNCERTAIN_COOLDOWN_SECONDS.max(retry_after)
+            UNCERTAIN_COOLDOWN_SECONDS
         }
-        (_, wait) => MIN_COOLDOWN_SECONDS
-            .max(wait.unwrap_or_default())
-            .max(retry_after),
+        _ => MIN_COOLDOWN_SECONDS,
     };
+    let cooldown = fallback
+        .max(server_wait.unwrap_or_default())
+        .max(retry_after);
     (outcome, cooldown)
 }
 
-fn classify_article(body: &str) -> (SubmissionOutcome, Option<u64>) {
+fn classify_article(document: &Html) -> SubmissionOutcome {
     use SubmissionOutcome::{
         AlreadySolved, Cooldown, Correct, Incorrect, TooHigh, TooLow, Unknown,
     };
 
-    let document = Html::parse_document(body);
     let selector = Selector::parse("main > article").expect("valid article selector");
     let mut articles = document.select(&selector);
     let Some(article) = articles.next() else {
-        return (Unknown, None);
+        return Unknown;
     };
     if articles.next().is_some() {
-        return (Unknown, None);
+        return Unknown;
     }
     let text = article.text().collect::<String>();
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.starts_with("That's the right answer") {
-        (Correct, None)
+        Correct
     } else if let Some(rest) = text.strip_prefix("That's not the right answer") {
         let detail = rest.trim_start_matches([';', '.', ',', ' ']);
-        let outcome = if detail.starts_with("your answer is too high") {
+        if detail.starts_with("your answer is too high") {
             TooHigh
         } else if detail.starts_with("your answer is too low") {
             TooLow
         } else {
             Incorrect
-        };
-        (outcome, wrong_answer_wait(rest))
-    } else if let Some(rest) = text.strip_prefix("You gave an answer too recently") {
-        (Cooldown, rate_limit_wait(rest))
+        }
+    } else if text.starts_with("You gave an answer too recently") {
+        Cooldown
     } else if text.starts_with("You don't seem to be solving the right level") {
-        (AlreadySolved, None)
+        AlreadySolved
     } else {
-        (Unknown, None)
+        Unknown
     }
 }
 
-fn wrong_answer_wait(text: &str) -> Option<u64> {
-    text.to_ascii_lowercase()
-        .split("wait ")
-        .skip(1)
-        .filter_map(|rest| {
-            let (duration, _) = rest.split_once(" before trying again")?;
-            let minutes: u64 = if duration == "one minute" {
-                1
-            } else {
-                duration
-                    .trim_end_matches('s')
-                    .strip_suffix(" minute")?
-                    .parse()
-                    .ok()?
-            };
-            Some(minutes.saturating_mul(60))
-        })
-        .max()
+fn server_wait(text: &str) -> Option<u64> {
+    let text = text.to_ascii_lowercase();
+    let mut longest = None;
+    let mut saw_preamble = false;
+    let in_word = |c: char| c.is_alphanumeric() || c == '_';
+    for (index, _) in text.match_indices("wait") {
+        let before = &text[..index];
+        let after = &text[index + "wait".len()..];
+        if before.ends_with(in_word) || after.starts_with(in_word) {
+            continue;
+        }
+        // The standard rate-limit preamble refers to the duration given later.
+        if before.ends_with("you have to ")
+            && after.starts_with(" after submitting an answer before trying again")
+        {
+            saw_preamble = true;
+            continue;
+        }
+        let seconds = if let Some((_, duration)) = before
+            .strip_suffix(" left to ")
+            .and_then(|prefix| prefix.rsplit_once("you have "))
+        {
+            rate_limit_duration(duration)
+        } else {
+            let instruction = after.split(['.', '!', '?', ';']).next().unwrap_or_default();
+            if !before.ends_with("please ") && !instruction.contains(" before trying again") {
+                continue;
+            }
+            wrong_answer_duration(instruction)
+        }
+        .unwrap_or(UNRECOGNIZED_WAIT_SECONDS);
+        longest = longest.max(Some(seconds));
+    }
+    longest.or(saw_preamble.then_some(UNRECOGNIZED_WAIT_SECONDS))
 }
 
-fn rate_limit_wait(text: &str) -> Option<u64> {
-    let (_, rest) = text.split_once("You have ")?;
-    let (duration, _) = rest.split_once(" left to wait")?;
+fn wrong_answer_duration(after: &str) -> Option<u64> {
+    let (duration, _) = after
+        .strip_prefix(' ')?
+        .split_once(" before trying again")?;
+    let minutes: u64 = if duration == "one minute" {
+        1
+    } else {
+        duration
+            .strip_suffix(" minutes")
+            .or_else(|| duration.strip_suffix(" minute"))?
+            .parse()
+            .ok()?
+    };
+    Some(minutes.saturating_mul(60))
+}
+
+fn rate_limit_duration(duration: &str) -> Option<u64> {
     if let Some((minutes, seconds)) = duration.split_once("m ") {
         return Some(
             minutes

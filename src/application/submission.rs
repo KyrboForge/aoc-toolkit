@@ -177,11 +177,19 @@ pub trait SubmissionTransport {
 }
 
 /// Exact account, target and answer selected for a user's review.
-#[derive(Debug)]
 pub struct PendingSubmission {
     account: NonZeroU64,
     target: PuzzlePart,
     answer: Answer,
+}
+
+impl fmt::Debug for PendingSubmission {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PendingSubmission")
+            .field("target", &self.target)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PendingSubmission {
@@ -240,6 +248,8 @@ pub enum SubmissionError {
     AlreadyConfirmed,
     #[error("This answer was previously rejected")]
     DuplicateAnswer,
+    #[error("An earlier attempt for this answer must be reconciled before submitting it again")]
+    Unreconciled,
     #[error("This answer is outside the bounds established by previous attempts")]
     OutsideBounds,
     #[error("Wait {retry_after_seconds} seconds before submitting another answer")]
@@ -288,8 +298,37 @@ impl SubmissionStore {
             target,
             answer,
         };
-        self.load(account)?.check(&pending, day_stars, now)?;
+        let state = self.load(account)?;
+        let key = self.key_for_state(&state)?;
+        state.check(&pending, key.as_ref(), day_stars, now)?;
         Ok(pending)
+    }
+
+    /// Releases the hold on an uncertain attempt for this exact account, part and answer.
+    ///
+    /// Returns whether a hold was released. The attempt stays in history, and
+    /// reconciliation leaves cooldowns and star confirmations untouched.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if another submission holds the account lock or local
+    /// state or its fingerprint key cannot be read, validated or saved.
+    pub fn reconcile(
+        &self,
+        account: NonZeroU64,
+        target: PuzzlePart,
+        answer: &Answer,
+    ) -> Result<bool, SubmissionError> {
+        let _guard = self.lock(account, true)?;
+        let mut state = self.load(account)?;
+        let Some(key) = self.key_for_state(&state)? else {
+            return Ok(false);
+        };
+        let released = state.reconcile(&key, target, answer);
+        if released {
+            self.save(&state)?;
+        }
+        Ok(released)
     }
 
     /// Rechecks policy under the account lock and sends one confirmed answer.
@@ -317,12 +356,17 @@ impl SubmissionStore {
 
         let _guard = self.lock(account, true)?;
         let mut state = self.load(account)?;
+        let key = self.key_for_state(&state)?;
         let now = clock();
-        state.check(&pending, day_stars, now)?;
+        state.check(&pending, key.as_ref(), day_stars, now)?;
+        let key = match key {
+            Some(key) => key,
+            None => self.get_or_create_key()?,
+        };
 
         let previous_cooldown = state.cooldown_until;
         state.cooldown_until = now.saturating_add(UNCERTAIN_COOLDOWN_SECONDS);
-        state.reserve(pending.target, now);
+        state.reserve(&pending, &key, now);
         self.save(&state)?;
 
         let (outcome, cooldown) = match transport.post(pending.target, &pending.answer) {
