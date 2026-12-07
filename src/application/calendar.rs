@@ -1,4 +1,4 @@
-use chrono::{Datelike, FixedOffset, Utc};
+use chrono::{DateTime, Datelike, Utc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DayAvailability {
@@ -16,15 +16,17 @@ pub(crate) struct CalendarDate {
 
 impl CalendarDate {
     pub(crate) fn today() -> Self {
-        let offset = FixedOffset::west_opt(5 * 3600).expect("UTC-5 is a valid offset");
+        Self::at(Utc::now().timestamp()).expect("Expected a valid current calendar date")
+    }
 
-        let now = Utc::now().with_timezone(&offset);
-
-        Self {
-            year: usize::try_from(now.year()).expect("Expected a positive calendar year"),
+    pub(crate) fn at(unix_seconds: i64) -> Option<Self> {
+        // Advent of Code unlocks at midnight UTC-5.
+        let now = DateTime::from_timestamp(unix_seconds.checked_sub(5 * 3600)?, 0)?;
+        Some(Self {
+            year: usize::try_from(now.year()).ok()?,
             month: now.month(),
             day: now.day() as usize,
-        }
+        })
     }
 
     pub(crate) fn unlocked_days(&self, year: usize) -> usize {

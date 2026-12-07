@@ -10,6 +10,7 @@ See [privacy safeguards](privacy.md) for local audits, hooks and diagnostic reda
 - `client`: optional authentication, HTTP and account-specific global input cache.
 - `runner`: local Rust solver execution; independent of the client feature.
 - `application`: use cases independent of presentation, including `benchmark` (measurement) and `benchmark_history` (recording, listing and comparison).
+- `application/submission` checks eligibility and records account-specific cooldowns, history and confirmed stars. See [answer submission domain](submission.md).
 - `project`: configuration and project discovery.
 - `adapters`: language-specific execution and scaffolding.
 - `scaffold`: template rendering, filesystem planning and safe application.

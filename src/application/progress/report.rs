@@ -39,6 +39,18 @@ impl EditionProgress {
         }
     }
 
+    /// Applies locally confirmed stars for this edition to the report.
+    pub fn apply_confirmed(&mut self, confirmed: &[(usize, u8)]) {
+        for day in &mut self.days {
+            if confirmed.contains(&(day.local.day, 1)) {
+                day.star_one = VerifiedStar::Earned;
+            }
+            if confirmed.contains(&(day.local.day, 2)) {
+                day.star_two = VerifiedStar::Earned;
+            }
+        }
+    }
+
     #[must_use]
     pub fn earned_stars(&self) -> usize {
         self.days

@@ -8,4 +8,5 @@ pub mod new;
 pub mod privacy;
 pub mod progress;
 pub mod run;
+pub mod submission;
 pub(crate) mod testing;
