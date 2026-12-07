@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::WatchError;
 use crate::adapters;
-use crate::application::output::{OutputLog, OutputStatus};
+use crate::application::output::OutputLog;
+#[cfg(any(feature = "tui", test))]
+use crate::application::output::OutputStatus;
 use crate::application::run::{
     self, RunError, RunExecution, RunOptions, decode_plan, prepare_inputs,
 };
