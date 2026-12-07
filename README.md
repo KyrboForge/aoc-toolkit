@@ -183,8 +183,9 @@ for the automatic launch; without a terminal or in a CLI-only build, bare
 `aoc --help` and `aoc --version`, never open the TUI.
 
 Outside a project, the welcome screen offers initialization in the current
-directory (`i`, then `y`) using the default Rust scaffold and inferred package
-name. Quit with `q` or use `aoc init --help` for custom initialization options.
+directory (`i`, then `y`; `h` adds the optional privacy Git hooks) using the
+default Rust scaffold and inferred package name. Quit with `q` or use
+`aoc init --help` for custom initialization options.
 Invalid existing project configurations still produce an error.
 
 The dashboard shows the edition

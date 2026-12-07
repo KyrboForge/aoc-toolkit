@@ -61,8 +61,9 @@ The fetch use case resolves the requested unlocked puzzles through the edition c
 The global CLI opens the TUI by default only when no subcommand is supplied,
 the TUI feature is enabled, and both stdin and stdout are terminals. Otherwise
 bare invocation prints help. A missing project opens a welcome screen; project
-initialization requires explicit confirmation and uses the existing scaffold
-use case. Malformed or unreadable project configuration remains an error.
+initialization requires explicit confirmation, leaves privacy hooks off unless
+chosen there, and uses the existing scaffold use case. Malformed or unreadable
+project configuration remains an error.
 
 The TUI keeps the terminal event loop on the calling thread and runs one project
 operation at a time on a background worker. It uses the same registry, runner,
