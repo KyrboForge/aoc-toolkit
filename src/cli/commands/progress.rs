@@ -75,7 +75,13 @@ pub(crate) fn execute(args: &ProgressArgs) -> Result<(), CliError> {
 
     if args.readme_output.readme {
         let markdown = if args.sync {
-            sync_stars(year)?;
+            if let StarSyncOutcome::Deferred {
+                retry_after_seconds,
+                ..
+            } = sync_stars(year)?
+            {
+                print_deferred_warning(retry_after_seconds);
+            }
             render_all_cached(&local, registered.as_deref())?
         } else {
             let reports = years
@@ -132,6 +138,13 @@ fn load_progress(
         match sync_stars(year)? {
             StarSyncOutcome::Refreshed(snapshot) => ("Refreshed", Some(snapshot)),
             StarSyncOutcome::Cached(snapshot) => ("Cached", Some(snapshot)),
+            StarSyncOutcome::Deferred {
+                snapshot,
+                retry_after_seconds,
+            } => {
+                print_deferred_warning(retry_after_seconds);
+                ("Cached (deferred)", Some(snapshot))
+            }
         }
     } else {
         ("Cached", cached_stars(year)?)
@@ -141,6 +154,13 @@ fn load_progress(
         source,
         EditionProgress::new(year, registered, local, snapshot.as_ref()),
     ))
+}
+
+fn print_deferred_warning(retry_after_seconds: u64) {
+    eprintln!(
+        "Warning: Calendar refresh deferred. Using the cached snapshot. \
+         Retry manually in {retry_after_seconds}s."
+    );
 }
 
 pub(crate) fn update_readme_after_run(

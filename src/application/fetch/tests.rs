@@ -132,3 +132,17 @@ fn rejects_conflicting_options() {
         Err(FetchError::AllConflict),
     ));
 }
+
+#[test]
+fn rejects_forced_bulk_fetch() {
+    let options = FetchOptions {
+        all: true,
+        force: true,
+        ..Default::default()
+    };
+
+    assert!(matches!(
+        options.resolve(december(2026, 5)),
+        Err(FetchError::BulkForceNotAllowed),
+    ));
+}

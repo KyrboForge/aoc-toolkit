@@ -29,6 +29,9 @@ pub enum FetchError {
     #[error("--all cannot be combined with --day")]
     AllConflict,
 
+    #[error("--force cannot be combined with --all")]
+    BulkForceNotAllowed,
+
     #[error("No puzzles are unlocked for {0}")]
     NoUnlockedPuzzles(usize),
 
@@ -41,6 +44,10 @@ pub enum FetchError {
 
 impl FetchOptions {
     fn resolve(&self, today: CalendarDate) -> Result<Vec<(usize, usize)>, FetchError> {
+        if self.all && self.force {
+            return Err(FetchError::BulkForceNotAllowed);
+        }
+
         if self.all && self.day.is_some() {
             return Err(FetchError::AllConflict);
         }

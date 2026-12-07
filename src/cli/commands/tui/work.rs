@@ -205,13 +205,21 @@ impl Request {
             }
             Self::Sync(year) => {
                 let notice = match sync_stars(year).map_err(message)? {
-                    StarSyncOutcome::Refreshed(_) => "Verified stars refreshed",
-                    StarSyncOutcome::Cached(_) => "Using the recent verified star snapshot",
+                    StarSyncOutcome::Refreshed(_) => "Verified stars refreshed".to_owned(),
+                    StarSyncOutcome::Cached(_) => {
+                        "Using the cached verified star snapshot".to_owned()
+                    }
+                    StarSyncOutcome::Deferred {
+                        retry_after_seconds,
+                        ..
+                    } => {
+                        format!("Refresh deferred · Cached stars · Retry in {retry_after_seconds}s")
+                    }
                 };
                 let notice = match update_readme_after_sync(project, &store) {
                     Ok(Some(true)) => format!("{notice} · README updated"),
                     Ok(Some(false)) => format!("{notice} · README up to date"),
-                    Ok(None) => notice.to_owned(),
+                    Ok(None) => notice,
                     Err(error) => format!("{notice} · README warning: {}", message(error)),
                 };
                 Ok(Update::Synced(Account::load(), notice))

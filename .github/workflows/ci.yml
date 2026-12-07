@@ -85,6 +85,8 @@ jobs:
           ref: cc9fcb7b41610ab581e810fcc2dc6d4d831f9732 # Last runner before optional answer reports
           path: .test-fixtures/runner-v1
           persist-credentials: false
+      # The upgrade test builds this fixture offline against its own lockfile.
+      - run: cargo +stable fetch --locked --manifest-path .test-fixtures/runner-v1/Cargo.toml
       - run: cargo +stable test-all
         env:
           AOC_TOOLKIT_LEGACY_RUNNER_PATH: ${{ github.workspace }}/.test-fixtures/runner-v1

@@ -46,3 +46,65 @@ fn explicit_tui_requires_an_interactive_terminal() {
             .contains("The terminal UI requires an interactive terminal")
     );
 }
+
+#[test]
+fn auth_status_supports_explicit_verification() {
+    let output = aoc().args(["auth", "status", "--help"]).output().unwrap();
+
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("--verify"));
+}
+
+#[test]
+fn auth_status_does_not_verify_session_by_default() {
+    let directory = tempfile::tempdir().unwrap();
+
+    let output = aoc()
+        .args(["auth", "status"])
+        .current_dir(directory.path())
+        .env("SESSION_ID", "synthetic-test-session")
+        .env("AOC_TOOLKIT_CACHE_DIR", directory.path())
+        .env("HTTPS_PROXY", "http://127.0.0.1:9")
+        .env("https_proxy", "http://127.0.0.1:9")
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Session configured but not verified"));
+    assert!(stdout.contains("aoc auth status --verify"));
+    assert!(!directory.path().join("download.lock").exists());
+}
+
+#[test]
+fn auth_status_recognizes_cached_account_without_http() {
+    use sha2::{Digest, Sha256};
+
+    let directory = tempfile::tempdir().unwrap();
+    let token = "synthetic-test-session";
+    let sessions = directory.path().join("sessions");
+    std::fs::create_dir(&sessions).unwrap();
+    let fingerprint = hex::encode(Sha256::digest(token.as_bytes()));
+    std::fs::write(sessions.join(format!("{fingerprint}.txt")), "123").unwrap();
+
+    let output = aoc()
+        .args(["auth", "status"])
+        .current_dir(directory.path())
+        .env("SESSION_ID", token)
+        .env("AOC_TOOLKIT_CACHE_DIR", directory.path())
+        .env("HTTPS_PROXY", "http://127.0.0.1:9")
+        .env("https_proxy", "http://127.0.0.1:9")
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("Session recognized from local cache")
+    );
+    assert!(!directory.path().join("download.lock").exists());
+}
