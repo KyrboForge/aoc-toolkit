@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::output::{OutputLog, OutputStatus};
 use crate::adapters;
 use crate::application::run::{RunError, RunOptions, RunOptionsError, decode_plan};
 use crate::project::Project;
@@ -95,13 +96,31 @@ pub(crate) fn execute(
     project: &Project,
     options: &RunOptions,
     cancelled: &AtomicBool,
+    log: Option<&OutputLog>,
+) -> Result<TestReport, TestError> {
+    let result = execute_inner(project, options, cancelled, log);
+    if let Some(log) = log {
+        log.finish(match &result {
+            Ok(report) if report.is_success() => OutputStatus::Finished,
+            Err(TestError::Cancelled) => OutputStatus::Cancelled,
+            _ => OutputStatus::Failed,
+        });
+    }
+    result
+}
+
+fn execute_inner(
+    project: &Project,
+    options: &RunOptions,
+    cancelled: &AtomicBool,
+    log: Option<&OutputLog>,
 ) -> Result<TestReport, TestError> {
     options.validate()?;
     if cancelled.load(Ordering::Relaxed) {
         return Err(TestError::Cancelled);
     }
-    let plan =
-        adapters::plan_cancellable(project, options, cancelled)?.ok_or(TestError::Cancelled)?;
+    let plan = adapters::plan_cancellable_with_output(project, options, cancelled, log)?
+        .ok_or(TestError::Cancelled)?;
     if !plan.status.success() {
         return Err(TestError::Plan(
             String::from_utf8_lossy(&plan.stderr).into_owned(),
@@ -109,7 +128,7 @@ pub(crate) fn execute(
     }
     let mut days = Vec::new();
     for (year, day) in decode_plan(&plan.stdout)? {
-        let result = adapters::test_day(project, year, day, options.part, cancelled)?
+        let result = adapters::test_day(project, year, day, options.part, cancelled, log)?
             .ok_or(TestError::Cancelled)?;
         days.push(result);
     }

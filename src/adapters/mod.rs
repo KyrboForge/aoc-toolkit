@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::{ExitStatus, Output};
 use std::sync::atomic::AtomicBool;
 
-use crate::application::run::RunOptions;
+use crate::application::{output::OutputLog, run::RunOptions};
 use crate::benchmark::BenchmarkOptions;
 use crate::benchmark::history::Metadata;
 use crate::project::{Language, Project};
@@ -19,8 +19,17 @@ pub(crate) fn plan_cancellable(
     options: &RunOptions,
     cancelled: &AtomicBool,
 ) -> io::Result<Option<Output>> {
+    plan_cancellable_with_output(project, options, cancelled, None)
+}
+
+pub(crate) fn plan_cancellable_with_output(
+    project: &Project,
+    options: &RunOptions,
+    cancelled: &AtomicBool,
+    log: Option<&OutputLog>,
+) -> io::Result<Option<Output>> {
     match project.config.project.language {
-        Language::Rust => rust::plan_cancellable(project, options, cancelled),
+        Language::Rust => rust::plan_cancellable(project, options, cancelled, log),
     }
 }
 
@@ -38,6 +47,7 @@ pub(crate) fn run_with_report(
     cancelled: Option<&AtomicBool>,
     include_answers: bool,
     capture: bool,
+    log: Option<&OutputLog>,
 ) -> io::Result<Option<RunnerReports>> {
     match project.config.project.language {
         Language::Rust => rust::run_with_report(
@@ -47,6 +57,7 @@ pub(crate) fn run_with_report(
             cancelled,
             include_answers,
             capture,
+            log,
         ),
     }
 }
@@ -81,8 +92,9 @@ pub(crate) fn test_day(
     day: usize,
     part: Option<u8>,
     cancelled: &AtomicBool,
+    log: Option<&OutputLog>,
 ) -> io::Result<Option<crate::application::testing::DayTestReport>> {
     match project.config.project.language {
-        Language::Rust => rust::test_day(project, year, day, part, cancelled),
+        Language::Rust => rust::test_day(project, year, day, part, cancelled, log),
     }
 }

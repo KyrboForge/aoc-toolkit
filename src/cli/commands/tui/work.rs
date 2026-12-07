@@ -217,7 +217,7 @@ impl Request {
                     part,
                     all: false,
                 };
-                match testing::execute(project, &options, cancelled) {
+                match testing::execute(project, &options, cancelled, None) {
                     Ok(report) => Ok(Update::Tested {
                         puzzle,
                         part,
@@ -360,7 +360,7 @@ impl Request {
             part,
             all: false,
         };
-        let execution = match run::execute_for_tui(project, &options, cancelled) {
+        let execution = match run::execute_for_tui(project, &options, cancelled, None) {
             Ok(execution) => execution,
             Err(run::RunError::Cancelled) => return Ok(Update::Cancelled),
             Err(error) => return Err(error.to_string()),
@@ -407,7 +407,14 @@ fn run_watched(
     cancelled: &AtomicBool,
 ) -> Update {
     let Target { puzzle, part, .. } = target;
-    let outcome = execute(project, target, inputs.dir.as_deref(), true, cancelled);
+    let outcome = execute(
+        project,
+        target,
+        inputs.dir.as_deref(),
+        true,
+        cancelled,
+        None,
+    );
     if cancelled.load(Ordering::Relaxed) {
         return Update::Cancelled;
     }

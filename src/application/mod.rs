@@ -5,6 +5,7 @@ mod calendar;
 pub mod fetch;
 pub mod init;
 pub mod new;
+pub(crate) mod output;
 pub mod privacy;
 pub mod progress;
 pub mod run;

@@ -13,7 +13,7 @@ pub(in crate::cli) fn execute(args: RunArgs) -> Result<ExitCode, CliError> {
     let cwd = env::current_dir().map_err(CliError::CurrentDirectory)?;
     let project = Project::discover(&cwd)?;
     let cancelled = install_cancel_handler()?;
-    match testing::execute(&project, &options, cancelled) {
+    match testing::execute(&project, &options, cancelled, None) {
         Ok(report) => {
             print!("{}", report.render());
             Ok(if report.is_success() {

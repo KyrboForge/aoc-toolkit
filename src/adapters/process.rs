@@ -1,11 +1,15 @@
+use std::collections::VecDeque;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use process_wrap::std::CommandWrap;
+use process_wrap::std::{ChildWrapper, CommandWrap};
+
+use crate::application::output::{OutputLog, OutputStream};
 
 pub(super) const BENCHMARK_REPORT_FILE: &str = "AOC_TOOLKIT_RUNNER_BENCHMARK_REPORT_FILE";
 
@@ -33,6 +37,9 @@ pub(crate) fn private_tempdir() -> io::Result<tempfile::TempDir> {
 #[cfg(not(unix))]
 pub(crate) use tempfile::tempdir as private_tempdir;
 
+const DIAGNOSTIC_LIMIT: usize = 32 * 1024;
+const DIAGNOSTIC_OMISSION: &[u8] = b"[Earlier diagnostics omitted]\n";
+
 pub(super) fn output_cancellable(
     mut command: Command,
     cancelled: &AtomicBool,
@@ -58,7 +65,6 @@ pub(super) fn wait_with_diagnostics(
     mut command: Command,
     cancelled: &AtomicBool,
 ) -> io::Result<Option<(ExitStatus, Vec<u8>)>> {
-    const DIAGNOSTIC_LIMIT: u64 = 32 * 1024;
     if cancelled.load(Ordering::Relaxed) {
         return Ok(None);
     }
@@ -72,13 +78,16 @@ pub(super) fn wait_with_diagnostics(
     };
     let mut diagnostics = Vec::new();
     if !status.success() {
-        let start = stderr.metadata()?.len().saturating_sub(DIAGNOSTIC_LIMIT);
+        let start = stderr
+            .metadata()?
+            .len()
+            .saturating_sub(DIAGNOSTIC_LIMIT as u64);
         stderr.seek(SeekFrom::Start(start))?;
         if start > 0 {
-            diagnostics.extend_from_slice(b"[Earlier diagnostics omitted]\n");
+            diagnostics.extend_from_slice(DIAGNOSTIC_OMISSION);
         }
         stderr
-            .take(DIAGNOSTIC_LIMIT)
+            .take(DIAGNOSTIC_LIMIT as u64)
             .read_to_end(&mut diagnostics)?;
     }
     Ok(Some((status, diagnostics)))
@@ -103,7 +112,7 @@ enum Wait {
 /// Runs `command` in its own process group (job object on Windows) and kills
 /// and reaps the whole group on cancellation or when `deadline` passes.
 fn wait_until(
-    mut command: Command,
+    command: Command,
     cancelled: &AtomicBool,
     deadline: Option<Instant>,
 ) -> io::Result<Wait> {
@@ -111,6 +120,15 @@ fn wait_until(
         return Ok(Wait::Cancelled);
     }
 
+    wait_child(
+        spawn_group(command)?.as_mut(),
+        cancelled,
+        deadline,
+        ChildWrapper::try_wait,
+    )
+}
+
+fn spawn_group(mut command: Command) -> io::Result<Box<dyn ChildWrapper>> {
     command.stdin(Stdio::null());
 
     let mut command = CommandWrap::from(command);
@@ -119,10 +137,17 @@ fn wait_until(
     #[cfg(windows)]
     command.wrap(process_wrap::std::JobObject);
 
-    let mut child = command.spawn()?;
+    command.spawn()
+}
 
+fn wait_child(
+    child: &mut dyn ChildWrapper,
+    cancelled: &AtomicBool,
+    deadline: Option<Instant>,
+    try_exit: impl Fn(&mut dyn ChildWrapper) -> io::Result<Option<ExitStatus>>,
+) -> io::Result<Wait> {
     loop {
-        if let Some(status) = child.try_wait()? {
+        if let Some(status) = try_exit(child)? {
             return Ok(Wait::Exited(status));
         }
 
@@ -137,6 +162,188 @@ fn wait_until(
         child.start_kill()?;
         child.wait()?;
         return Ok(outcome);
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum LiveStdout {
+    Machine,
+    Human,
+}
+
+pub(super) fn live_output(
+    command: Command,
+    cancelled: &AtomicBool,
+    log: &OutputLog,
+    stdout: LiveStdout,
+) -> io::Result<Option<Output>> {
+    Ok(
+        live_output_observing(command, cancelled, log, stdout, |(): &mut (), _| {})?
+            .map(|(output, ())| output),
+    )
+}
+
+pub(super) fn live_output_observing<T: Default + Send + 'static>(
+    mut command: Command,
+    cancelled: &AtomicBool,
+    log: &OutputLog,
+    stdout_mode: LiveStdout,
+    observe_stdout: fn(&mut T, &[u8]),
+) -> io::Result<Option<(Output, T)>> {
+    if cancelled.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+    command
+        .env("CARGO_TERM_COLOR", "never")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = spawn_group(command)?;
+    let stdout_log = match stdout_mode {
+        LiveStdout::Machine => None,
+        LiveStdout::Human => Some((log.clone(), OutputStream::Stdout)),
+    };
+    let stdout = PipeReader::spawn(child.stdout().take().unwrap(), stdout_log, observe_stdout);
+    let stderr = PipeReader::spawn(
+        child.stderr().take().unwrap(),
+        Some((log.clone(), OutputStream::Stderr)),
+        |(): &mut (), _| {},
+    );
+
+    let outcome = wait_child(child.as_mut(), cancelled, None, |child| {
+        // The Windows wrapper waits for the entire job to empty. A live phase
+        // starts its pipe grace period at leader exit. Keep the job for cancellation.
+        #[cfg(windows)]
+        return child.inner_mut().try_wait();
+        #[cfg(not(windows))]
+        child.try_wait()
+    });
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while !(stdout.thread.is_finished() && stderr.thread.is_finished()) && Instant::now() < deadline
+    {
+        thread::sleep(Duration::from_millis(5));
+    }
+    // shortcut: A silent lingering descendant can keep one reader per inherited pipe blocked.
+    // Taking the capture revokes access to this phase's log before the next phase starts.
+    let stdout = stdout.take();
+    let stderr = stderr.take();
+    if matches!(stdout_mode, LiveStdout::Human) {
+        log.end_stream(OutputStream::Stdout);
+    }
+    log.end_stream(OutputStream::Stderr);
+
+    let Wait::Exited(status) = outcome? else {
+        return Ok(None);
+    };
+    let (stdout, observer) = stdout.into_output()?;
+    let stderr = if status.success() {
+        Vec::new()
+    } else {
+        stderr.into_output()?.0
+    };
+    Ok(Some((
+        Output {
+            status,
+            stdout,
+            stderr,
+        },
+        observer,
+    )))
+}
+
+const MACHINE_STDOUT_LIMIT: usize = 4 * 1024 * 1024;
+
+struct PipeReader<T> {
+    thread: thread::JoinHandle<()>,
+    capture: Arc<Mutex<Option<PipeCapture<T>>>>,
+}
+
+impl<T: Default + Send + 'static> PipeReader<T> {
+    fn spawn(
+        mut pipe: impl Read + Send + 'static,
+        log: Option<(OutputLog, OutputStream)>,
+        observe: fn(&mut T, &[u8]),
+    ) -> Self {
+        let capture = Arc::new(Mutex::new(Some(PipeCapture {
+            machine: log.is_none(),
+            log,
+            bytes: VecDeque::new(),
+            truncated: false,
+            error: None,
+            observer: T::default(),
+        })));
+        let reader = Arc::clone(&capture);
+        let thread = thread::spawn(move || {
+            let mut chunk = [0; 8192];
+            loop {
+                let read = pipe.read(&mut chunk);
+                let mut guard = reader.lock().unwrap();
+                let Some(capture) = guard.as_mut() else { break };
+                let bytes = match read {
+                    Ok(0) => break,
+                    Ok(size) => &chunk[..size],
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => {
+                        capture.error = Some(error);
+                        break;
+                    }
+                };
+                if let Some((log, stream)) = &capture.log
+                    && !log.push(*stream, bytes)
+                {
+                    break;
+                }
+                capture.append(bytes);
+                observe(&mut capture.observer, bytes);
+            }
+        });
+        Self { thread, capture }
+    }
+
+    fn take(self) -> PipeCapture<T> {
+        self.capture.lock().unwrap().take().unwrap()
+    }
+}
+
+struct PipeCapture<T> {
+    machine: bool,
+    log: Option<(OutputLog, OutputStream)>,
+    bytes: VecDeque<u8>,
+    truncated: bool,
+    error: Option<io::Error>,
+    observer: T,
+}
+
+impl<T> PipeCapture<T> {
+    fn append(&mut self, bytes: &[u8]) {
+        if self.machine {
+            let keep = bytes.len().min(MACHINE_STDOUT_LIMIT - self.bytes.len());
+            self.bytes.extend(&bytes[..keep]);
+            self.truncated |= keep < bytes.len();
+        } else {
+            let omit = (self.bytes.len() + bytes.len()).saturating_sub(DIAGNOSTIC_LIMIT);
+            self.bytes.drain(..omit);
+            self.truncated |= omit > 0;
+            self.bytes.extend(bytes);
+        }
+    }
+
+    fn into_output(self) -> io::Result<(Vec<u8>, T)> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
+        let mut bytes = Vec::new();
+        if self.machine {
+            if self.truncated {
+                return Err(io::Error::new(
+                    io::ErrorKind::FileTooLarge,
+                    "machine output exceeds 4 MiB",
+                ));
+            }
+        } else if self.truncated {
+            bytes.extend_from_slice(DIAGNOSTIC_OMISSION);
+        }
+        bytes.extend(self.bytes);
+        Ok((bytes, self.observer))
     }
 }
 
@@ -205,17 +412,22 @@ pub(super) fn read_optional_report(
 #[cfg(test)]
 pub(super) mod tests {
     use std::env;
-    use std::io::{self, Write};
+    use std::io::{self, Read, Write};
     use std::net::{TcpListener, TcpStream};
     use std::path::Path;
     use std::process::{Command, Stdio};
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
     use std::thread;
     use std::time::{Duration, Instant};
 
     use super::{
-        BENCHMARK_REPORT_FILE, output_cancellable, read_optional_report, wait_with_diagnostics,
+        BENCHMARK_REPORT_FILE, DIAGNOSTIC_LIMIT, DIAGNOSTIC_OMISSION, LiveStdout, live_output,
+        output_cancellable, read_optional_report, scrub_runner_env, wait_with_diagnostics,
     };
+    use crate::application::output::{OutputLog, OutputStatus, OutputStream};
+
+    const LIVE_MODE: &str = "AOC_TOOLKIT_TEST_LIVE_MODE";
 
     pub(in crate::adapters) const FIXTURE_ADDRESS: &str = "AOC_TOOLKIT_TEST_PROCESS_TREE_ADDRESS";
     pub(in crate::adapters) const FIXTURE_LEAF: &str = "AOC_TOOLKIT_TEST_PROCESS_TREE_LEAF";
@@ -272,6 +484,129 @@ pub(super) mod tests {
         assert!(String::from_utf8_lossy(&diagnostics).contains("synthetic-unsupported-option"));
     }
 
+    #[test]
+    fn streams_both_pipes_before_exit_and_retains_output_on_cancellation() {
+        for cancel in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let mut command = fixture_command();
+            command
+                .arg("--nocapture")
+                .env(LIVE_MODE, "wait")
+                .env(FIXTURE_ADDRESS, listener.local_addr().unwrap().to_string());
+            command.env("SESSION_ID", "synthetic-token");
+            command.env(
+                "AOC_TOOLKIT_RUNNER_EXECUTION_REPORT_FILE",
+                "synthetic-report",
+            );
+            scrub_runner_env(&mut command);
+            let log = OutputLog::new();
+            let cancelled = AtomicBool::new(false);
+            thread::scope(|scope| {
+                let worker =
+                    scope.spawn(|| live_output(command, &cancelled, &log, LiveStdout::Human));
+                let mut connection = accept_fixture(&listener).unwrap();
+                // The socket keeps the child blocked even after both writes were flushed.
+                let visible = wait_for_output(&log);
+                if cancel {
+                    cancelled.store(true, Ordering::Relaxed);
+                } else {
+                    connection.write_all(b"1").unwrap();
+                }
+                let output = worker.join().unwrap().unwrap();
+                assert!(visible);
+                if cancel {
+                    assert!(output.is_none());
+                    log.finish(OutputStatus::Cancelled);
+                    log.read(|view| {
+                        assert_eq!(view.status, OutputStatus::Cancelled);
+                        assert!(view.lines.iter().any(|line| line.text == "live stdout"));
+                    });
+                } else {
+                    let output = output.unwrap();
+                    assert!(output.status.success());
+                    assert_eq!(output.stderr.as_slice(), b"");
+                }
+            });
+        }
+    }
+
+    fn wait_for_output(log: &OutputLog) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let visible = log.read(|view| {
+                view.status == OutputStatus::Running
+                    && view.lines.iter().any(|line| {
+                        line.stream == OutputStream::Stdout && line.text == "live stdout"
+                    })
+                    && view.lines.iter().any(|line| {
+                        line.stream == OutputStream::Stderr && line.text == "live stderr"
+                    })
+            });
+            if visible || Instant::now() >= deadline {
+                return visible;
+            }
+            thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn drains_high_volume_and_preserves_only_the_stderr_diagnostic_tail() {
+        let mut command = fixture_command();
+        command.arg("--nocapture").env(LIVE_MODE, "volume");
+        let log = OutputLog::new();
+        let output = live_output(command, &AtomicBool::new(false), &log, LiveStdout::Human)
+            .unwrap()
+            .unwrap();
+        assert!(!output.status.success());
+        assert_eq!(
+            output.stderr.len(),
+            DIAGNOSTIC_LIMIT + DIAGNOSTIC_OMISSION.len()
+        );
+        assert!(output.stderr.starts_with(DIAGNOSTIC_OMISSION));
+        assert!(output.stderr.ends_with(b"diagnostic tail\n"));
+        assert!(
+            !output
+                .stderr
+                .windows(11)
+                .any(|window| window == b"stdout only")
+        );
+        log.read(|view| {
+            assert!(view.omitted_lines > 0);
+            assert!(view.lines.len() <= 2000);
+            assert!(view.lines.iter().map(|line| line.text.len()).sum::<usize>() <= 256 * 1024);
+        });
+    }
+
+    #[test]
+    fn inherited_pipes_do_not_hold_up_the_completed_attempt() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut command = fixture_command();
+        command
+            .arg("--nocapture")
+            .env(LIVE_MODE, "descendant")
+            .env(FIXTURE_ADDRESS, listener.local_addr().unwrap().to_string());
+        let log = OutputLog::new();
+        let (send, receive) = mpsc::channel();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                send.send(live_output(
+                    command,
+                    &AtomicBool::new(false),
+                    &log,
+                    LiveStdout::Human,
+                ))
+                .unwrap();
+            });
+            let mut connection = accept_fixture(&listener).unwrap();
+            let result = receive.recv_timeout(Duration::from_secs(5));
+            // Always release the descendant before asserting, including upon timeout.
+            let _ = connection.write_all(b"1");
+            assert!(result.unwrap().unwrap().unwrap().status.success());
+        });
+    }
+
     pub(in crate::adapters) fn accept_fixture(listener: &TcpListener) -> io::Result<TcpStream> {
         let deadline = Instant::now() + Duration::from_secs(10);
 
@@ -309,6 +644,10 @@ pub(super) mod tests {
     #[test]
     #[ignore = "spawned by the process-tree cancellation test"]
     fn process_tree_fixture() {
+        if let Ok(mode) = env::var(LIVE_MODE) {
+            live_fixture(&mode);
+            return;
+        }
         let Some(address) = env::var_os(FIXTURE_ADDRESS) else {
             return;
         };
@@ -329,6 +668,55 @@ pub(super) mod tests {
         } else {
             let mut child = fixture_command().env(FIXTURE_LEAF, "1").spawn().unwrap();
             assert!(child.wait().unwrap().success());
+        }
+    }
+    #[expect(
+        clippy::zombie_processes,
+        reason = "The fixture must exit with a descendant that still owns both pipes"
+    )]
+    fn live_fixture(mode: &str) {
+        match mode {
+            "volume" => {
+                let chunk = [b'e'; 4096];
+                for _ in 0..128 {
+                    io::stdout().write_all(b"stdout only\n").unwrap();
+                    io::stdout().write_all(&chunk).unwrap();
+                    io::stderr().write_all(&chunk).unwrap();
+                }
+                eprintln!("diagnostic tail");
+                std::process::exit(1);
+            }
+            "descendant" => {
+                let _ = fixture_command()
+                    .arg("--nocapture")
+                    .env(LIVE_MODE, "inherited")
+                    .stdout(Stdio::inherit())
+                    .stderr(Stdio::inherit())
+                    .spawn()
+                    .unwrap();
+            }
+            "wait" | "inherited" => {
+                if mode == "wait" {
+                    assert!(env::var_os("SESSION_ID").is_none());
+                    assert!(env::var_os("AOC_TOOLKIT_RUNNER_EXECUTION_REPORT_FILE").is_none());
+                    assert_eq!(env::var("CARGO_TERM_COLOR").unwrap(), "never");
+                    assert_eq!(io::stdin().read(&mut [0]).unwrap(), 0);
+                    print!("live stdout");
+                    io::stdout().flush().unwrap();
+                    eprint!("live stderr");
+                    io::stderr().flush().unwrap();
+                    // Separate subsequent libtest output from the partial line checked by the parent.
+                }
+                let mut socket = TcpStream::connect(env::var(FIXTURE_ADDRESS).unwrap()).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap();
+                let _ = socket.read(&mut [0]);
+                if mode == "inherited" {
+                    println!("late descendant output");
+                }
+            }
+            _ => panic!("unexpected fixture mode"),
         }
     }
 }

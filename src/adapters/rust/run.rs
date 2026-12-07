@@ -5,10 +5,10 @@ use std::sync::atomic::AtomicBool;
 
 use crate::adapters::RunnerReports;
 use crate::adapters::process::{
-    output_cancellable, private_tempdir, read_optional_report, scrub_runner_env, wait_cancellable,
-    wait_with_diagnostics,
+    LiveStdout, live_output, output_cancellable, private_tempdir, read_optional_report,
+    scrub_runner_env, wait_cancellable, wait_with_diagnostics,
 };
-use crate::application::run::RunOptions;
+use crate::application::{output::OutputLog, run::RunOptions};
 use crate::project::Project;
 
 pub(super) fn cargo_command(project: &Project) -> Command {
@@ -71,10 +71,14 @@ pub(crate) fn plan_cancellable(
     project: &Project,
     options: &RunOptions,
     cancelled: &AtomicBool,
+    log: Option<&OutputLog>,
 ) -> io::Result<Option<Output>> {
     let mut command = command(project, options);
     command.arg("--plan");
-    output_cancellable(command, cancelled)
+    match log {
+        Some(log) => live_output(command, cancelled, log, LiveStdout::Machine),
+        None => output_cancellable(command, cancelled),
+    }
 }
 
 pub(crate) fn registry_cancellable(
@@ -108,6 +112,7 @@ pub(crate) fn run_with_report(
     cancelled: Option<&AtomicBool>,
     include_answers: bool,
     capture: bool,
+    log: Option<&OutputLog>,
 ) -> io::Result<Option<RunnerReports>> {
     let directory = private_tempdir()?;
     let progress_path = directory.path().join("progress.json");
@@ -122,21 +127,34 @@ pub(crate) fn run_with_report(
         command.env("AOC_TOOLKIT_RUNNER_INCLUDE_ANSWERS", "1");
     }
 
-    let (status, stderr) = match cancelled {
-        Some(cancelled) if capture => {
+    let uncancelled = AtomicBool::new(false);
+    let (status, stderr) = match (log, cancelled) {
+        (Some(log), cancelled) => {
+            let Some(output) = live_output(
+                command,
+                cancelled.unwrap_or(&uncancelled),
+                log,
+                LiveStdout::Human,
+            )?
+            else {
+                return Ok(None);
+            };
+            (output.status, output.stderr)
+        }
+        (None, Some(cancelled)) if capture => {
             command.stdout(Stdio::null());
             let Some(result) = wait_with_diagnostics(command, cancelled)? else {
                 return Ok(None);
             };
             result
         }
-        Some(cancelled) => {
+        (None, Some(cancelled)) => {
             let Some(status) = wait_cancellable(command, cancelled)? else {
                 return Ok(None);
             };
             (status, Vec::new())
         }
-        None => (command.status()?, Vec::new()),
+        (None, None) => (command.status()?, Vec::new()),
     };
 
     Ok(Some(RunnerReports {
@@ -155,12 +173,20 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
+    use crate::application::output::OutputStream;
 
     // A std-only stand-in for a solver project: no real puzzle, input, or answer.
     const FAKE_RUNNER: &str = r#"
 use std::{env, fs, path::PathBuf, process, thread, time::Duration};
 
 fn main() {
+    assert!(env::var_os("SESSION_ID").is_none());
+    assert!(env::var_os("AOC_TOOLKIT_RUNNER_BENCHMARK_REPORT_FILE").is_none());
+    if env::args().any(|arg| arg == "--plan") {
+        println!("synthetic-machine-plan");
+        eprintln!("synthetic planning diagnostic");
+        return;
+    }
     let input = PathBuf::from(env::args_os().last().unwrap());
     let report = PathBuf::from(env::var_os("AOC_TOOLKIT_RUNNER_EXECUTION_REPORT_FILE").unwrap());
     fs::write(&report, "synthetic-answer").unwrap();
@@ -175,9 +201,17 @@ fn main() {
     fs::rename(input.join("report-dir.tmp"), input.join("report-dir")).unwrap();
     match fs::read_to_string(input.join("mode")).unwrap().as_str() {
         "abort" => process::abort(),
-        "hang" => loop {
-            thread::sleep(Duration::from_secs(1));
-        },
+        "success" => {
+            println!("synthetic solver stdout");
+            eprintln!("synthetic solver stderr");
+        }
+        "panic" => panic!("synthetic solver panic"),
+        "hang" => {
+            eprintln!("synthetic pending output");
+            loop {
+                thread::sleep(Duration::from_secs(1));
+            }
+        }
         _ => {
             eprintln!("synthetic solver diagnostic");
             process::exit(1);
@@ -190,10 +224,8 @@ fn main() {
         PathBuf::from(fs::read_to_string(input.join("report-dir")).unwrap())
     }
 
-    #[test]
-    fn runner_reports_stay_private_and_are_removed_after_failure_and_cancellation() {
-        let temporary = tempfile::tempdir().unwrap();
-        let root = temporary.path().join("project");
+    fn fake_project(directory: &Path) -> Project {
+        let root = directory.join("project");
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(
             root.join("Cargo.toml"),
@@ -202,14 +234,20 @@ fn main() {
         )
         .unwrap();
         fs::write(root.join("src/main.rs"), FAKE_RUNNER).unwrap();
-        let project = Project {
+        Project {
             root,
             config: toml::from_str(
                 "schema_version = 1\n[project]\nlanguage = \"rust\"\nsolutions = \"src\"\n\
                  [runner]\nmanifest = \"Cargo.toml\"\nprofile = \"dev\"\n",
             )
             .unwrap(),
-        };
+        }
+    }
+
+    #[test]
+    fn runner_reports_stay_private_and_are_removed_after_failure_and_cancellation() {
+        let temporary = tempfile::tempdir().unwrap();
+        let project = fake_project(temporary.path());
         let input = temporary.path().join("inputs").join("90123456");
         fs::create_dir_all(&input).unwrap();
         let options = RunOptions {
@@ -218,12 +256,12 @@ fn main() {
             part: None,
             all: true,
         };
-        let run = |cancelled: &AtomicBool| {
-            run_with_report(&project, &options, &input, Some(cancelled), true, true).unwrap()
+        let run = |cancelled: &AtomicBool, log: Option<&OutputLog>| {
+            run_with_report(&project, &options, &input, Some(cancelled), true, true, log).unwrap()
         };
 
         fs::write(input.join("mode"), "fail").unwrap();
-        let reports = run(&AtomicBool::new(false)).expect("not cancelled");
+        let reports = run(&AtomicBool::new(false), None).expect("not cancelled");
         let diagnostics = String::from_utf8_lossy(&reports.stderr);
         assert!(!reports.status.success());
         assert!(
@@ -238,7 +276,7 @@ fn main() {
         );
 
         fs::write(input.join("mode"), "abort").unwrap();
-        let reports = run(&AtomicBool::new(false)).expect("not cancelled");
+        let reports = run(&AtomicBool::new(false), None).expect("not cancelled");
         let diagnostics = String::from_utf8_lossy(&reports.stderr);
         // Nothing echoes the runner's arguments, which include the account cache path.
         assert!(!reports.status.success());
@@ -248,16 +286,124 @@ fn main() {
         fs::remove_file(input.join("report-dir")).unwrap();
         fs::write(input.join("mode"), "hang").unwrap();
         let cancelled = AtomicBool::new(false);
+        let live = OutputLog::new();
         let result = std::thread::scope(|scope| {
-            let worker = scope.spawn(|| run(&cancelled));
+            let worker = scope.spawn(|| run(&cancelled, Some(&live)));
             let deadline = Instant::now() + Duration::from_secs(120);
-            while !input.join("report-dir").exists() && Instant::now() < deadline {
+            let pending = || {
+                live.read(|view| {
+                    view.lines
+                        .iter()
+                        .any(|line| line.text == "synthetic pending output")
+                })
+            };
+            while !pending() && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(20));
             }
+            let saw_output = pending();
             cancelled.store(true, Ordering::Relaxed);
-            worker.join().unwrap()
+            (worker.join().unwrap(), saw_output)
         });
-        assert!(result.is_none(), "expected a cancelled run");
+        assert!(result.0.is_none(), "expected a cancelled run");
+        assert!(result.1, "expected output from the running solver");
         assert!(!report_directory(&input).exists());
+    }
+
+    #[test]
+    fn live_runner_keeps_machine_data_separate_from_success_panic_and_compiler_output() {
+        let temporary = tempfile::tempdir().unwrap();
+        let project = fake_project(temporary.path());
+        let input = temporary.path().join("inputs");
+        fs::create_dir(&input).unwrap();
+        let options = RunOptions {
+            year: None,
+            day: None,
+            part: None,
+            all: true,
+        };
+        let run = |log: &OutputLog| {
+            run_with_report(
+                &project,
+                &options,
+                &input,
+                Some(&AtomicBool::new(false)),
+                true,
+                true,
+                Some(log),
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let live = OutputLog::new();
+        let plan = plan_cancellable(&project, &options, &AtomicBool::new(false), Some(&live))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&plan.stdout).trim_end(),
+            "synthetic-machine-plan"
+        );
+        assert_eq!(plan.stderr.as_slice(), b"");
+
+        fs::write(input.join("mode"), "success").unwrap();
+        let reports = run(&live);
+        assert!(reports.status.success());
+        assert_eq!(reports.stderr.as_slice(), b"");
+        assert_eq!(
+            reports.execution.as_deref(),
+            Some(b"synthetic-answer".as_slice())
+        );
+        assert!(!report_directory(&input).exists());
+        live.read(|view| {
+            assert_eq!(
+                view.lines
+                    .iter()
+                    .filter(|line| line.stream == OutputStream::Stderr)
+                    .map(|line| line.text.as_str())
+                    .collect::<Vec<_>>(),
+                ["synthetic planning diagnostic", "synthetic solver stderr"]
+            );
+            assert_eq!(
+                view.lines
+                    .iter()
+                    .filter(|line| line.stream == OutputStream::Stdout)
+                    .map(|line| line.text.as_str())
+                    .collect::<Vec<_>>(),
+                ["synthetic solver stdout"]
+            );
+        });
+
+        let live = OutputLog::new();
+        fs::write(input.join("mode"), "panic").unwrap();
+        let reports = run(&live);
+        assert!(!reports.status.success());
+        assert!(String::from_utf8_lossy(&reports.stderr).contains("synthetic solver panic"));
+        live.read(|view| {
+            assert!(
+                view.lines
+                    .iter()
+                    .any(|line| line.text.contains("synthetic solver panic"))
+            );
+        });
+        assert!(!report_directory(&input).exists());
+
+        fs::write(
+            project.root.join("src/main.rs"),
+            "compile_error!(\"synthetic compiler diagnostic\");",
+        )
+        .unwrap();
+        let live = OutputLog::new();
+        let plan = plan_cancellable(&project, &options, &AtomicBool::new(false), Some(&live))
+            .unwrap()
+            .unwrap();
+        assert!(!plan.status.success());
+        assert!(String::from_utf8_lossy(&plan.stderr).contains("synthetic compiler diagnostic"));
+        live.read(|view| {
+            assert!(
+                view.lines
+                    .iter()
+                    .any(|line| line.stream == OutputStream::Stderr
+                        && line.text.contains("synthetic compiler diagnostic"))
+            );
+        });
     }
 }

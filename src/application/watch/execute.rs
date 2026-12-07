@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::WatchError;
 use crate::adapters;
+use crate::application::output::{OutputLog, OutputStatus};
 use crate::application::run::{
     self, RunError, RunExecution, RunOptions, decode_plan, prepare_inputs,
 };
@@ -34,11 +35,21 @@ pub(crate) fn execute(
     input_dir: Option<&Path>,
     capture: bool,
     cancelled: &AtomicBool,
+    log: Option<&OutputLog>,
 ) -> Outcome {
-    if let Err(outcome) = check_project(project, cancelled) {
-        return outcome;
+    let outcome = match check_project(project, cancelled) {
+        Ok(()) => execute_target(project, target, input_dir, capture, cancelled, log),
+        Err(outcome) => outcome,
+    };
+    if let Some(log) = log {
+        log.finish(match &outcome {
+            Outcome::Ran(execution) if execution.status.success() => OutputStatus::Finished,
+            Outcome::Tested(report) if report.is_success() => OutputStatus::Finished,
+            Outcome::Cancelled => OutputStatus::Cancelled,
+            _ => OutputStatus::Failed,
+        });
     }
-    execute_target(project, target, input_dir, capture, cancelled)
+    outcome
 }
 
 fn check_project(project: &Project, cancelled: &AtomicBool) -> Result<(), Outcome> {
@@ -59,12 +70,13 @@ fn execute_target(
     input_dir: Option<&Path>,
     capture: bool,
     cancelled: &AtomicBool,
+    log: Option<&OutputLog>,
 ) -> Outcome {
     if cancelled.load(Ordering::Relaxed) {
         return Outcome::Cancelled;
     }
     match target.operation {
-        Operation::Test => match testing::execute(project, &target.options(), cancelled) {
+        Operation::Test => match testing::execute(project, &target.options(), cancelled, log) {
             Ok(report) => Outcome::Tested(report),
             Err(TestError::Cancelled) => Outcome::Cancelled,
             Err(error) => Outcome::Failed(error.to_string()),
@@ -95,6 +107,7 @@ fn execute_target(
                 Some(cancelled),
                 capture,
                 capture,
+                log,
             ) {
                 Ok(execution) => Outcome::Ran(execution),
                 Err(RunError::Cancelled) => Outcome::Cancelled,
@@ -201,7 +214,7 @@ impl Session {
             part: self.options.part,
         };
         let input_dir = self.account.as_ref().map(|(path, _)| path.as_path());
-        execute_target(project, target, input_dir, false, cancelled)
+        execute_target(project, target, input_dir, false, cancelled, None)
     }
 
     fn pin(
@@ -284,6 +297,7 @@ profile = "release"
                 input_dir,
                 true,
                 &AtomicBool::new(false),
+                None,
             ))
         };
         assert!(run(Some(&inputs)).contains("aoc fetch -y 2025 -d 3"));
@@ -307,7 +321,7 @@ profile = "release"
         let project = project(&directory.path().join("project"));
         let config = project.root.join("aoc.toml");
         let cancelled = AtomicBool::new(false);
-        let run = || diagnostic(execute(&project, RUN, None, true, &cancelled));
+        let run = || diagnostic(execute(&project, RUN, None, true, &cancelled, None));
 
         fs::write(&config, format!("# Comment\n\n{CONFIG}")).unwrap();
         assert!(run().contains("No verified account input cache"));

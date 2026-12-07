@@ -3,7 +3,10 @@ use std::io;
 use std::process::{Command, Output};
 use std::sync::atomic::AtomicBool;
 
-use crate::adapters::process::{output_cancellable, scrub_runner_env};
+use crate::adapters::process::{
+    LiveStdout, live_output, live_output_observing, output_cancellable, scrub_runner_env,
+};
+use crate::application::output::OutputLog;
 use crate::application::testing::{DayTestReport, TestCounts};
 use crate::project::Project;
 
@@ -61,6 +64,7 @@ pub(crate) fn test_day(
     day: usize,
     part: Option<u8>,
     cancelled: &AtomicBool,
+    log: Option<&OutputLog>,
 ) -> io::Result<Option<DayTestReport>> {
     let module = day_module(year, day);
     let mut run = command(project);
@@ -69,11 +73,16 @@ pub(crate) fn test_day(
         // neither task_10 nor a different day's tests are selected.
         let mut list = command(project);
         list.arg(&module).arg("--list");
-        let Some(output) = output_cancellable(list, cancelled)? else {
+        let output = match log {
+            Some(log) => live_output(list, cancelled, log, LiveStdout::Machine)?,
+            None => output_cancellable(list, cancelled)?,
+        };
+        let Some(output) = output else {
             return Ok(None);
         };
         if !output.status.success() {
-            return Ok(Some(report(year, day, &output)));
+            let counts = counts(&String::from_utf8_lossy(&output.stdout));
+            return Ok(Some(report(year, day, &output, counts)));
         }
         let names = discover_part_tests(&String::from_utf8_lossy(&output.stdout), &module, part);
         if names.is_empty() {
@@ -92,10 +101,23 @@ pub(crate) fn test_day(
     } else {
         run.arg(&module);
     }
-    let Some(output) = output_cancellable(run, cancelled)? else {
-        return Ok(None);
+    let (output, counts) = if let Some(log) = log {
+        run.arg("--nocapture");
+        let Some((output, mut summaries)) =
+            live_output_observing(run, cancelled, log, LiveStdout::Human, Summaries::push)?
+        else {
+            return Ok(None);
+        };
+        summaries.end_line();
+        (output, summaries.counts)
+    } else {
+        let Some(output) = output_cancellable(run, cancelled)? else {
+            return Ok(None);
+        };
+        let counts = counts(&String::from_utf8_lossy(&output.stdout));
+        (output, counts)
     };
-    let mut report = report(year, day, &output);
+    let mut report = report(year, day, &output, counts);
     if report.process_success
         && report.counts.passed == 0
         && report.counts.failed == 0
@@ -109,9 +131,8 @@ pub(crate) fn test_day(
     Ok(Some(report))
 }
 
-fn report(year: usize, day: usize, output: &Output) -> DayTestReport {
+fn report(year: usize, day: usize, output: &Output, counts: TestCounts) -> DayTestReport {
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let counts = counts(&stdout);
     let diagnostics = format!("{stdout}{}", String::from_utf8_lossy(&output.stderr));
     DayTestReport {
         year,
@@ -149,6 +170,62 @@ fn counts(stdout: &str) -> TestCounts {
     result
 }
 
+#[derive(Default)]
+struct Summaries {
+    line: Vec<u8>,
+    counts: TestCounts,
+}
+
+impl Summaries {
+    fn push(&mut self, bytes: &[u8]) {
+        // Retain a bounded suffix of each line independently of the diagnostics tail.
+        // Uncaptured tests can put arbitrary text before the harness summary.
+        for chunk in bytes.split_inclusive(|&byte| byte == b'\n') {
+            const LIMIT: usize = 512;
+            let chunk = &chunk[chunk.len().saturating_sub(LIMIT)..];
+            let omit = (self.line.len() + chunk.len()).saturating_sub(LIMIT);
+            self.line.drain(..omit);
+            self.line.extend_from_slice(chunk);
+            if chunk.ends_with(b"\n") {
+                self.end_line();
+            }
+        }
+    }
+
+    fn end_line(&mut self) {
+        let line = String::from_utf8_lossy(&self.line);
+        if let Some((_, summary)) = line.rsplit_once("test result: ")
+            && let Some(counts) = harness_counts(summary)
+        {
+            self.counts.passed = self.counts.passed.saturating_add(counts.passed);
+            self.counts.failed = self.counts.failed.saturating_add(counts.failed);
+            self.counts.ignored = self.counts.ignored.saturating_add(counts.ignored);
+        }
+        self.line.clear();
+    }
+}
+
+fn harness_counts(summary: &str) -> Option<TestCounts> {
+    let summary = summary
+        .strip_prefix("ok. ")
+        .or_else(|| summary.strip_prefix("FAILED. "))?;
+    let mut fields = summary.split("; ");
+    let mut number = |name| -> Option<usize> { fields.next()?.strip_suffix(name)?.parse().ok() };
+    let counts = TestCounts {
+        passed: number(" passed")?,
+        failed: number(" failed")?,
+        ignored: number(" ignored")?,
+    };
+    number(" measured")?;
+    fields
+        .next()?
+        .trim_end()
+        .strip_suffix(" filtered out")?
+        .parse::<usize>()
+        .ok()?;
+    Some(counts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,10 +255,7 @@ mod tests {
         assert_eq!(names.len(), 2);
     }
 
-    #[test]
-    fn native_test_execution_filters_parts_and_days() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
+    fn synthetic_test_project(root: &std::path::Path) -> Project {
         std::fs::create_dir(root.join("src")).unwrap();
         std::fs::write(
             root.join("Cargo.toml"),
@@ -197,7 +271,9 @@ mod registry {
         mod day1 {
             mod tests {
                 #[test]
-                fn task1() {}
+                fn task1() {
+                    print!("synthetic passing output without a newline");
+                }
 
                 #[test]
                 fn task_1() {}
@@ -240,11 +316,17 @@ profile = "release"
 "#,
         )
         .unwrap();
-        let project = Project {
+        Project {
             root: root.to_path_buf(),
             config,
-        };
-        let report = test_day(&project, 2026, 1, Some(1), &AtomicBool::new(false))
+        }
+    }
+
+    #[test]
+    fn native_test_execution_filters_parts_and_days() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = synthetic_test_project(directory.path());
+        let report = test_day(&project, 2026, 1, Some(1), &AtomicBool::new(false), None)
             .unwrap()
             .unwrap();
         assert!(report.process_success, "{}", report.diagnostics);
@@ -256,12 +338,56 @@ profile = "release"
             ),
             (2, 0, 1)
         );
-        let report = test_day(&project, 2026, 1, Some(2), &AtomicBool::new(false))
-            .unwrap()
-            .unwrap();
+        assert!(!report.diagnostics.contains("synthetic passing output"));
+        let live = OutputLog::new();
+        let report = test_day(
+            &project,
+            2026,
+            1,
+            Some(1),
+            &AtomicBool::new(false),
+            Some(&live),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(report.process_success, "{}", report.diagnostics);
+        assert_eq!(
+            (
+                report.counts.passed,
+                report.counts.failed,
+                report.counts.ignored
+            ),
+            (2, 0, 1)
+        );
+        live.read(|view| {
+            assert!(
+                view.lines
+                    .iter()
+                    .any(|line| line.text.contains("synthetic passing output"))
+            );
+            assert!(!view.lines.iter().any(|line| line.text.contains(": test")));
+        });
+        let live = OutputLog::new();
+        let report = test_day(
+            &project,
+            2026,
+            1,
+            Some(2),
+            &AtomicBool::new(false),
+            Some(&live),
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(report.counts.failed, 1);
         assert_eq!(report.counts.passed, 0);
-        let report = test_day(&project, 2026, 1, None, &AtomicBool::new(false))
+        live.read(|view| {
+            assert!(
+                view.lines
+                    .iter()
+                    .any(|line| line.text.contains("synthetic failure"))
+            );
+        });
+        let report = test_day(&project, 2026, 1, None, &AtomicBool::new(false), None)
             .unwrap()
             .unwrap();
         assert!(!report.process_success);
@@ -276,12 +402,34 @@ profile = "release"
         assert!(report.diagnostics.contains("synthetic failure"));
         assert!(!report.diagnostics.contains("wrong day"));
 
-        let report = test_day(&project, 2026, 2, Some(1), &AtomicBool::new(false))
+        let report = test_day(&project, 2026, 2, Some(1), &AtomicBool::new(false), None)
             .unwrap()
             .unwrap();
         assert!(report.process_success);
         assert_eq!(report.counts.passed, 0);
         assert!(report.diagnostics.contains("No tests found for part 1"));
+    }
+
+    #[test]
+    fn live_summaries_survive_interleaving_and_large_diagnostics() {
+        let mut summaries = Summaries::default();
+        summaries.push(b"prefix test result: fake. 99 passed; 0 failed; 0 ignored\n");
+        summaries.push(&vec![b'x'; 40 * 1024]);
+        summaries.push(b"test res");
+        summaries.push(b"ult: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 1 filtered out; finished in 0.00s\n");
+        summaries.push(&vec![b'x'; 40 * 1024]);
+        summaries.push(
+            b"\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out",
+        );
+        summaries.end_line();
+        assert_eq!(
+            (
+                summaries.counts.passed,
+                summaries.counts.failed,
+                summaries.counts.ignored
+            ),
+            (2, 1, 1)
+        );
     }
 
     #[test]
