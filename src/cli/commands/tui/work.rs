@@ -108,7 +108,43 @@ pub(super) enum Request {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Operation {
+    Run,
+    Test,
+}
+
+/// A repeatable solver action: what a rerun repeats, independent of its outcome.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Target {
+    pub operation: Operation,
+    pub puzzle: Puzzle,
+    pub part: Option<u8>,
+}
+
+impl From<Target> for Request {
+    fn from(target: Target) -> Self {
+        match target.operation {
+            Operation::Run => Self::Run(target.puzzle, target.part),
+            Operation::Test => Self::Test(target.puzzle, target.part),
+        }
+    }
+}
+
 impl Request {
+    pub(super) fn target(&self) -> Option<Target> {
+        let (operation, puzzle, part) = match *self {
+            Self::Run(puzzle, part) => (Operation::Run, puzzle, part),
+            Self::Test(puzzle, part) => (Operation::Test, puzzle, part),
+            _ => return None,
+        };
+        Some(Target {
+            operation,
+            puzzle,
+            part,
+        })
+    }
+
     pub(super) fn label(&self) -> &'static str {
         match self {
             Self::Load => "Loading project registry…",
@@ -170,7 +206,7 @@ impl Request {
                         report,
                     }),
                     Err(testing::TestError::Cancelled) => Ok(Update::Cancelled),
-                    Err(error) => Err(message(error)),
+                    Err(error) => Err(error.to_string()),
                 }
             }
             Self::Create((year, day)) => {
@@ -309,7 +345,7 @@ impl Request {
         let execution = match run::execute_for_tui(project, &options, cancelled) {
             Ok(execution) => execution,
             Err(run::RunError::Cancelled) => return Ok(Update::Cancelled),
-            Err(error) => return Err(message(error)),
+            Err(error) => return Err(error.to_string()),
         };
 
         let warning = execution.progress_report.as_ref().and_then(|report| {
@@ -332,6 +368,7 @@ impl Request {
         };
         Ok(Update::Ran {
             puzzle,
+            part,
             execution,
             local,
             account: Account::load(),
@@ -350,6 +387,7 @@ pub(super) enum Update {
     },
     Ran {
         puzzle: Puzzle,
+        part: Option<u8>,
         execution: RunExecution,
         local: Option<LocalProgress>,
         account: Account,
@@ -377,6 +415,10 @@ pub(super) enum Update {
     Synced(Account, String),
     Notice(&'static str),
     Cancelled,
+    Failed {
+        target: Target,
+        error: String,
+    },
 }
 
 pub(super) struct Task {
@@ -424,9 +466,19 @@ impl Task {
     }
 
     pub fn finish(self) -> Result<Update, String> {
-        self.handle
+        let result = self
+            .handle
             .join()
-            .map_err(|_| "Background task failed".to_owned())?
+            .unwrap_or_else(|_| Err("Background task failed".to_owned()));
+        match (result, self.request) {
+            (Err(error), Request::Benchmark(_)) => Ok(Update::BenchmarkFailed(error)),
+            (Ok(Update::Cancelled), Request::Load) => Ok(Update::Notice("Cancelled · u Reload")),
+            (Err(error), request) => match request.target() {
+                Some(target) => Ok(Update::Failed { target, error }),
+                None => Err(error),
+            },
+            (result, _) => result,
+        }
     }
 }
 
@@ -449,4 +501,56 @@ fn message(error: impl std::fmt::Display) -> String {
         .chars()
         .map(|ch| if ch.is_control() { ' ' } else { ch })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::benchmark_history::RecordMode;
+    use crate::cli::commands::tui::picker::Picker;
+    use crossterm::event::{KeyCode, KeyEvent};
+
+    fn task(
+        request: Request,
+        job: impl FnOnce() -> Result<Update, String> + Send + 'static,
+    ) -> Task {
+        let (_, updates) = mpsc::channel();
+        Task {
+            request,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            updates,
+            handle: thread::spawn(job),
+        }
+    }
+
+    #[test]
+    fn run_worker_panic_opens_retryable_diagnostics() {
+        let mut picker = Picker::new(false);
+        let request = Request::Run((2025, 12), Some(2));
+        picker.started(&request);
+        picker.apply(task(request, || panic!("synthetic worker panic")).finish());
+        assert!(picker.result_view.is_some());
+        assert!(matches!(
+            picker.handle_key(KeyEvent::from(KeyCode::Char('R')), false),
+            Some(Request::Run((2025, 12), Some(2)))
+        ));
+    }
+
+    #[test]
+    fn benchmark_worker_panic_releases_workspace_for_retry() {
+        let mut picker = Picker::new(true);
+        let config = BenchmarkTaskRequest {
+            puzzle: (2025, 1),
+            part: Some(2),
+            iterations: 3,
+            warmup: 1,
+            record: RecordMode::Skip,
+        };
+        let request = Request::Benchmark(config);
+        picker.started(&request);
+        assert!(picker.benchmark.in_flight.is_some());
+        picker.apply(task(request, || panic!("synthetic worker panic")).finish());
+        assert!(picker.benchmark.in_flight.is_none());
+        assert_eq!(picker.benchmark.last_config, Some(config));
+    }
 }

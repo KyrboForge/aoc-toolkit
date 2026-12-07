@@ -12,6 +12,7 @@ use super::{
     components::{execution_part, panel, part_badge},
     picker::{Picker, ResultView},
     theme::Theme,
+    work::Operation,
 };
 
 pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView, area: Rect) {
@@ -22,6 +23,23 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
             " Registry diagnostics ".to_owned(),
             plain_lines(picker.registry_diagnostics.as_deref().unwrap_or_default()),
         ),
+        ResultView::Failure(target) => {
+            let Some(error) = picker.failures.get(&target) else {
+                return;
+            };
+            let (year, day) = target.puzzle;
+            let part = target
+                .part
+                .map_or_else(String::new, |part| format!("Part {part}{sep}"));
+            let operation = match target.operation {
+                Operation::Run => "Run",
+                Operation::Test => "Test",
+            };
+            (
+                format!(" {year} / Day {day:02}{sep}{part}{operation} failed "),
+                plain_lines(error),
+            )
+        }
         ResultView::Test(puzzle, part) => {
             let Some(report) = picker.tests.get(&(puzzle, part)) else {
                 return;
@@ -36,7 +54,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
             )
         }
         ResultView::Run(puzzle) => {
-            let Some(run) = picker.recent.get(&puzzle) else {
+            let Some((_, run)) = picker.recent.get(&puzzle) else {
                 return;
             };
             let (year, day) = puzzle;

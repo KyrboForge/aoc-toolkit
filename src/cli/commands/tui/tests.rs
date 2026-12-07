@@ -453,6 +453,7 @@ fn show_solver_result(picker: &mut Picker, version: u8, answers: [Option<&str>; 
     .unwrap();
     picker.apply(Ok(Update::Ran {
         puzzle: (2025, 12),
+        part: None,
         execution: RunExecution {
             status: ExitStatus::default(),
             diagnostics: String::new(),
@@ -535,6 +536,7 @@ fn ascii_result_preserves_unicode_panic_diagnostics() {
     let panic = "thread 'fixture' panicked: źródło · … → ★";
     picker.apply(Ok(Update::Ran {
         puzzle: (2025, 12),
+        part: None,
         execution: RunExecution {
             status: ExitStatus::default(),
             diagnostics: panic.into(),
@@ -694,3 +696,5 @@ fn test_action_matches_day_and_part_and_can_repeat_report() {
     ));
     assert!(Request::Test((2025, 12), Some(2)).can_cancel());
 }
+
+mod lifecycle;

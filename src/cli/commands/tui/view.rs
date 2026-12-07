@@ -215,7 +215,7 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
             "n  Create solver    o  Open puzzle\n",
             "f  Fetch input    F  Force refresh input\n",
             "Tab  Dashboard / puzzles    t  Latest puzzle (dashboard)\n",
-            "R  Rerun last solver    d  Result or diagnostics\n",
+            "R  Rerun last run or test    d  Result or diagnostics\n",
             "c  Copy answer    1 / 2  Copy a specific part\n",
             "u  Reload project    s  Sync verified stars\n",
             "Benchmark workspace:\n",
@@ -337,10 +337,14 @@ fn append_context_actions(
     {
         actions.push(if narrow { "b Bench" } else { "b Benchmark" });
     }
-    if task.is_none()
-        && (picker.last_run.is_some() || matches!(picker.result_view, Some(ResultView::Test(..))))
-    {
-        actions.push("R Rerun");
+    if task.is_none() {
+        match picker.result_view {
+            Some(ResultView::Failure(_)) => actions.push("R Retry"),
+            Some(ResultView::Registry) => actions.push("R Reload"),
+            Some(_) => actions.push("R Rerun"),
+            None if picker.last_target.is_some() => actions.push("R Rerun"),
+            None => {}
+        }
     }
     if task.is_none()
         && let Some((part, _)) = picker.copy_target(KeyCode::Char('c'))
@@ -357,14 +361,11 @@ fn append_context_actions(
         }
     }
     let result_puzzle = if picker.is_dashboard() {
-        picker.last_run.map(|(puzzle, _)| puzzle)
+        picker.last_target.map(|target| target.puzzle)
     } else {
         picker.puzzle()
     };
-    if picker.result_view.is_none()
-        && (result_puzzle.is_some_and(|puzzle| picker.recent.contains_key(&puzzle))
-            || picker.registry_diagnostics.is_some())
-    {
+    if picker.result_view.is_none() && picker.result_for(result_puzzle).is_some() {
         actions.push("d Result");
     }
 }
@@ -464,7 +465,7 @@ fn draw_parts(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
         return;
     };
     let puzzle = (picker.year, day.day);
-    let recent_run = picker.recent.get(&puzzle);
+    let recent_run = picker.recent.get(&puzzle).map(|(_, run)| run);
     let lines = [
         part_line(picker, puzzle, 1, day.part_one, recent_run),
         part_line(picker, puzzle, 2, day.part_two, recent_run),
