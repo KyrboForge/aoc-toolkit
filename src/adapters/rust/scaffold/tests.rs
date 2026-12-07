@@ -39,6 +39,24 @@ fn creates_complete_project_plan() {
 }
 
 #[test]
+fn scaffold_and_migration_use_the_same_privacy_patterns() {
+    let plan = build_init_plan(&options()).unwrap();
+    let ignore = plan
+        .files()
+        .iter()
+        .find(|file| file.path == Path::new(".gitignore"))
+        .unwrap();
+    let patterns: Vec<_> = ignore
+        .content
+        .lines()
+        .skip_while(|line| *line != "# Advent of Code privacy")
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .collect();
+    assert_eq!(patterns, crate::application::privacy::GITIGNORE_PATTERNS);
+}
+
+#[test]
 fn generates_valid_project_configuration() {
     let plan = build_init_plan(&options()).unwrap();
 

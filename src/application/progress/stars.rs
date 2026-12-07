@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::ClientError;
 use crate::application::calendar::CalendarDate;
 use crate::client::cache;
+use crate::client::error::redact_cache_paths;
 
 const SCHEMA_VERSION: u32 = 1;
 
@@ -109,7 +110,10 @@ pub enum StarStoreError {
     #[error(transparent)]
     Cache(#[from] ClientError),
 
-    #[error("Cannot read star snapshot at {path}: {source}")]
+    #[error(
+        "Cannot read star snapshot at {}: {source}",
+        redact_cache_paths(&.path.to_string_lossy())
+    )]
     Read {
         path: PathBuf,
         #[source]
@@ -205,6 +209,22 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{StarSnapshot, StarStore, StarStoreError, VerifiedStar};
+
+    #[test]
+    fn read_error_redacts_account_id() {
+        let directory = tempdir().unwrap();
+        let store = StarStore {
+            root: directory.path().join("stars"),
+        };
+        let account = NonZeroU64::new(90_123_456).unwrap();
+        fs::create_dir_all(store.snapshot_path(account, 2025)).unwrap();
+        let rendered = store.load(account, 2025).unwrap_err().to_string();
+        assert!(
+            rendered.starts_with("Cannot read star snapshot"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("90123456"), "{rendered}");
+    }
 
     #[test]
     fn distinguishes_earned_missing_and_unknown_stars() {

@@ -5,6 +5,7 @@ pub(crate) mod benchmark_history;
 pub mod browser;
 pub mod error;
 pub mod fetch;
+pub mod privacy;
 pub mod progress;
 pub mod scaffold;
 pub mod setup;

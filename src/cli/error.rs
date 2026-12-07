@@ -5,6 +5,7 @@ use crate::application::benchmark::BenchmarkError;
 use crate::application::fetch::FetchError;
 use crate::application::init::InitError;
 use crate::application::new::NewError;
+use crate::application::privacy::PrivacyError;
 use crate::application::progress::{LocalProgressStoreError, ReadmeWriteError, StarSyncError};
 use crate::application::run::RunError;
 use crate::benchmark::history::{HistoryQueryError, RunId};
@@ -65,6 +66,15 @@ pub enum CliError {
 
     #[error(transparent)]
     New(#[from] NewError),
+
+    #[error(transparent)]
+    Privacy(#[from] PrivacyError),
+
+    #[error("Cannot read Git pre-push input: {0}")]
+    PrivacyStdin(#[source] std::io::Error),
+
+    #[error("Run `git init` in the generated project, then `aoc privacy install-hooks`")]
+    InitPrivacyRepository,
 
     #[error("Cannot read session from terminal: {0}")]
     ReadSession(#[source] std::io::Error),

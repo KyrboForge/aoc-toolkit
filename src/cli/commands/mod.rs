@@ -4,6 +4,7 @@ pub mod browser;
 pub mod fetch;
 pub mod init;
 pub mod new;
+pub mod privacy;
 pub mod progress;
 pub mod run;
 pub mod setup;

@@ -3,8 +3,10 @@ use std::path::{self, PathBuf};
 use clap::{Args, ValueEnum};
 
 use crate::application::init::{self, InitOptions};
+use crate::application::privacy::PrivacyError;
+use crate::cli::commands::privacy;
 use crate::cli::error::CliError;
-use crate::cli::output::scaffold::print_init_report;
+use crate::cli::output::scaffold::{print_init_report, print_privacy_hint};
 use crate::project::Language;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -33,6 +35,10 @@ pub struct InitArgs {
     /// Project programming language
     #[arg(short, long, value_enum, default_value = "rust")]
     language: LanguageArg,
+
+    /// Install Git privacy hooks after scaffolding
+    #[arg(long)]
+    privacy_hooks: bool,
 }
 
 pub(crate) fn execute(args: InitArgs) -> Result<(), CliError> {
@@ -58,6 +64,14 @@ pub(crate) fn execute(args: InitArgs) -> Result<(), CliError> {
     })?;
 
     print_init_report(&report);
+    if args.privacy_hooks {
+        privacy::install(&report.root, false).map_err(|error| match error {
+            PrivacyError::NotRepository => CliError::InitPrivacyRepository,
+            error => error.into(),
+        })?;
+    } else {
+        print_privacy_hint();
+    }
 
     Ok(())
 }
@@ -68,5 +82,6 @@ pub(crate) fn execute_current() -> Result<(), CliError> {
         destination: PathBuf::from("."),
         name: None,
         language: LanguageArg::Rust,
+        privacy_hooks: false,
     })
 }

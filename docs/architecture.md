@@ -2,6 +2,8 @@
 
 The project is a single Cargo package, `aoc-toolkit`, with library `aoc_toolkit` and global executable `aoc`. Internal Rust modules and additive Cargo features separate responsibilities. The core-only build must not require external dependencies.
 
+See [privacy safeguards](privacy.md) for local audits, hooks and diagnostic redaction.
+
 - `core`: Rust solver contracts, registry and execution primitives; always available.
 - `benchmark`: shared benchmark options, integer-nanosecond statistics and versioned report validation; gated on `any(feature = "runner", feature = "cli")` so core-only builds remain dependency-free.
 - `benchmark/history`: answer-free benchmark history domain (run records, atomic local store, comparison, noise band and trend series); gated on `cli` with zero new dependencies, and independent of the runner, client and presentation.
