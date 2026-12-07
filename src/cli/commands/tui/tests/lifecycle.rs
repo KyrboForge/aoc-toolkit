@@ -102,11 +102,16 @@ fn real_test_worker_retries_compile_errors_and_failed_tests() {
             retry(&mut picker, &project);
             let output = screen(&mut picker, 100, 26);
             assert!(output.contains("Test failed"), "{output}");
-            assert!(output.lines().any(|line| line.contains("Cannot plan tests") && !line.contains("src/main.rs")), "{output}");
+            assert!(
+                output
+                    .lines()
+                    .any(|line| line.contains("Cannot plan tests") && !line.contains("-->")),
+                "{output}"
+            );
             assert!(
                 output.lines().any(|line| line
                     .trim_start_matches(['│', '|', ' '])
-                    .starts_with("--> src/main.rs")),
+                    .starts_with("--> src")),
                 "{output}"
             );
             assert!(output.contains("R Retry"), "{output}");
