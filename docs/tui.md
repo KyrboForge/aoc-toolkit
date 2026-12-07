@@ -37,6 +37,9 @@ A file change cancels a stale watched execution and starts a fresh one. It never
 cancels an action you started yourself; the watched execution waits for it to
 finish. Only starting a watch may download a missing input. Watch mode is not
 available in demo mode or from the benchmark screen. The
+Restart `aoc` to apply changes to settings in `aoc.toml`. Watch mode
+compares files larger than 64 MiB by size and modification time.
+
 [README](../README.md#watch-mode) lists ignored paths and platform limits.
 
 ## Calendar legend

@@ -1,12 +1,16 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use crate::project::ReadmeSettings;
 
-/// Content hashes of every file that can trigger a rerun.
+/// Fingerprints for files that can trigger a rerun.
 pub(crate) type Snapshot = BTreeMap<PathBuf, u64>;
+
+const SNAPSHOT_BUFFER_SIZE: usize = 64 * 1024;
+const CONTENT_LIMIT: u64 = 64 * 1024 * 1024;
 
 /// Decides which paths of a project matter, for both events and snapshots.
 pub(crate) struct Filter {
@@ -113,6 +117,7 @@ impl Filter {
     pub(crate) fn snapshot(&self) -> Snapshot {
         let mut snapshot = Snapshot::new();
         let mut directories = vec![self.root.clone()];
+        let mut buffer = vec![0; SNAPSHOT_BUFFER_SIZE];
         while let Some(directory) = directories.pop() {
             let Ok(entries) = fs::read_dir(directory) else {
                 continue;
@@ -132,10 +137,9 @@ impl Filter {
                 } else if kind.is_symlink() {
                     fs::read_link(&path).ok().hash(&mut hasher);
                 } else if kind.is_file() {
-                    let Ok(content) = fs::read(&path) else {
+                    if hash_file(&path, &mut buffer, &mut hasher).is_err() {
                         continue;
-                    };
-                    content.hash(&mut hasher);
+                    }
                 } else {
                     continue;
                 }
@@ -153,6 +157,28 @@ fn resolve(path: &Path) -> PathBuf {
             (Some(parent), Some(name)) => resolve(parent).join(name),
             _ => path.to_path_buf(),
         })
+}
+
+fn hash_file(path: &Path, buffer: &mut [u8], hasher: &mut DefaultHasher) -> std::io::Result<()> {
+    let mut file = fs::File::open(path)?;
+    let metadata = file.metadata()?;
+    let len = metadata.len();
+    len.hash(hasher);
+    if len > CONTENT_LIMIT {
+        metadata.modified()?.hash(hasher);
+        return Ok(());
+    }
+
+    // Fill each chunk completely so short reads cannot affect the fingerprint.
+    // Stop at the initial length even if another process keeps appending.
+    let mut remaining = usize::try_from(len).map_err(std::io::Error::other)?;
+    while remaining > 0 {
+        let count = remaining.min(buffer.len());
+        file.read_exact(&mut buffer[..count])?;
+        hasher.write(&buffer[..count]);
+        remaining -= count;
+    }
+    Ok(())
 }
 
 fn ignored_name(name: &str) -> bool {
@@ -287,5 +313,35 @@ mod tests {
         write(&outside, "lib.rs", "new content outside project");
         assert_eq!(filter.snapshot(), before);
         assert!(filter.ignores(&root.join("linked-dir/lib.rs")));
+    }
+
+    #[test]
+    fn snapshot_uses_size_and_mtime_above_the_content_limit() {
+        use std::io::Write as _;
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let path = root.join("large.bin");
+        let mut file = fs::File::create(path).unwrap();
+        let limit = 64 * 1024 * 1024;
+        file.set_len(limit + 1).unwrap();
+        let modified = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        file.set_modified(modified).unwrap();
+        let filter = Filter::new(root.to_path_buf(), &ReadmeSettings::default());
+        let before = filter.snapshot();
+        assert_eq!(before.len(), 1);
+
+        file.write_all(b"synthetic edit").unwrap();
+        file.set_modified(modified).unwrap();
+        assert_eq!(filter.snapshot(), before);
+
+        file.set_modified(modified + Duration::from_secs(5))
+            .unwrap();
+        assert_ne!(filter.snapshot(), before);
+        file.set_modified(modified).unwrap();
+        file.set_len(limit + 2).unwrap();
+        file.set_modified(modified).unwrap();
+        assert_ne!(filter.snapshot(), before);
     }
 }

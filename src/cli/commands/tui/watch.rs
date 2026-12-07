@@ -28,19 +28,27 @@ pub(super) struct MonitorTask {
 
 impl MonitorTask {
     pub(super) fn spawn(mut source: impl ChangeSource + Send + 'static) -> io::Result<Self> {
-        let (send, changes) = mpsc::channel();
+        let (send, changes) = mpsc::sync_channel(1);
         let (stop, shutdown) = mpsc::channel();
         let handle = thread::Builder::new()
             .name("aoc-tui-watch".into())
             .spawn(move || {
+                let mut pending = Changes::default();
                 while let Err(mpsc::RecvTimeoutError::Timeout) =
                     shutdown.recv_timeout(Duration::from_millis(25))
                 {
-                    let changes = poll_source(&mut source);
-                    if (changes.changed || !changes.warnings.is_empty())
-                        && send.send(changes).is_err()
-                    {
-                        break;
+                    let mut changes = poll_source(&mut source);
+                    pending.changed |= changes.changed;
+                    if let Some(warning) = changes.warnings.pop() {
+                        pending.warnings.clear();
+                        pending.warnings.push(warning);
+                    }
+                    if pending.changed || !pending.warnings.is_empty() {
+                        match send.try_send(std::mem::take(&mut pending)) {
+                            Ok(()) => {}
+                            Err(mpsc::TrySendError::Full(changes)) => pending = changes,
+                            Err(mpsc::TrySendError::Disconnected(_)) => break,
+                        }
                     }
                 }
             })?;

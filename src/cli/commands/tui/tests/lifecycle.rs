@@ -265,14 +265,13 @@ fn fixture(root: &Path) -> Arc<Project> {
         "[package]\nname = 'synthetic-tui-fixture'\nversion = '0.1.0'\nedition = '2024'\n",
     )
     .unwrap();
-    Arc::new(Project {
-        root: root.to_path_buf(),
-        config: toml::from_str(
-            "schema_version = 1\n[project]\nlanguage = 'rust'\nsolutions = 'src'\n\
-             [runner]\nmanifest = 'Cargo.toml'\nprofile = 'dev'\n",
-        )
-        .unwrap(),
-    })
+    fs::write(
+        root.join("aoc.toml"),
+        "schema_version = 1\n[project]\nlanguage = 'rust'\nsolutions = 'src'\n\
+         [runner]\nmanifest = 'Cargo.toml'\nprofile = 'dev'\n",
+    )
+    .unwrap();
+    Arc::new(Project::discover(root).unwrap())
 }
 
 fn execute(picker: &mut Picker, project: &Arc<Project>, request: &Request) {

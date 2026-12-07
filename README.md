@@ -153,6 +153,8 @@ aoc watch --year 2023 --day 1 --test       # Run the solver's tests instead
 
 Only startup may fetch a missing input. Later runs use the cache and never contact Advent of Code; if the input is missing, run `aoc fetch` for that day. Local progress is recorded, stars are not synced.
 
+Restart `aoc` to apply changes to settings in `aoc.toml`. Files larger than 64 MiB are compared by size and modification time.
+
 Ignored: `target/` and directories containing `CACHEDIR.TAG`, `.git`, `.aoc-toolkit`, `.env*`, `Cargo.lock`, the managed progress README, an `AOC_TOOLKIT_CACHE_DIR` inside the project, `puzzle.md`/`puzzle.html`/`puzzle.txt` and editor temporary files.
 
 Limitations:

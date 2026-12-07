@@ -19,6 +19,10 @@ impl Debounce {
         self.deadline = Some(now + self.quiet);
     }
 
+    pub(crate) fn record_if_idle(&mut self, now: Instant) {
+        self.deadline.get_or_insert(now + self.quiet);
+    }
+
     /// Returns `true` once per burst, after it has settled.
     pub(crate) fn settled(&mut self, now: Instant) -> bool {
         let settled = self.deadline.is_some_and(|deadline| now >= deadline);

@@ -22,6 +22,61 @@ const RUN: Target = Target {
 };
 const WAIT: Duration = Duration::from_secs(5);
 
+#[test]
+fn slow_consumer_gets_a_coalesced_change_after_the_queue_fills() {
+    struct Burst {
+        tick: u32,
+        polled: mpsc::Sender<u32>,
+        resume: mpsc::Receiver<()>,
+    }
+
+    impl ChangeSource for Burst {
+        fn poll(&mut self) -> Changes {
+            self.tick += 1;
+            let _ = self.polled.send(self.tick);
+            match self.tick {
+                1 => Changes {
+                    warnings: vec!["first".into()],
+                    ..Changes::default()
+                },
+                2 => Changes {
+                    changed: true,
+                    ..Changes::default()
+                },
+                3 => Changes {
+                    warnings: vec!["latest".into()],
+                    ..Changes::default()
+                },
+                4 => {
+                    self.resume.recv_timeout(WAIT).unwrap();
+                    Changes::default()
+                }
+                _ => Changes::default(),
+            }
+        }
+
+        fn mark(&mut self) {}
+    }
+
+    let (polled, ticks) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let monitor = MonitorTask::spawn(Burst {
+        tick: 0,
+        polled,
+        resume,
+    })
+    .unwrap();
+    while ticks.recv_timeout(WAIT).unwrap() < 4 {}
+    let queued: Vec<_> = monitor.changes.try_iter().collect();
+    release.send(()).unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].warnings, ["first"]);
+    let pending = monitor.changes.recv_timeout(WAIT).unwrap();
+    assert!(pending.changed);
+    assert_eq!(pending.warnings, ["latest"]);
+    monitor.finish();
+}
+
 #[derive(Default)]
 struct Source {
     next: Changes,

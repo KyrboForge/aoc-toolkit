@@ -1,5 +1,9 @@
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 use std::time::{Duration, Instant};
 
 use notify::event::ModifyKind;
@@ -11,6 +15,22 @@ use super::{ChangeSource, WatchError};
 use crate::project::Project;
 
 const QUIET: Duration = Duration::from_millis(300);
+const EVENT_CAPACITY: usize = 1024;
+
+fn event_channel(
+    overflow: Arc<AtomicBool>,
+) -> (
+    impl notify::EventHandler,
+    mpsc::Receiver<notify::Result<notify::Event>>,
+) {
+    let (sender, events) = mpsc::sync_channel(EVENT_CAPACITY);
+    let handler = move |event| {
+        if matches!(sender.try_send(event), Err(mpsc::TrySendError::Full(_))) {
+            overflow.store(true, Ordering::Relaxed);
+        }
+    };
+    (handler, events)
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct Changes {
@@ -24,7 +44,9 @@ pub(crate) struct Monitor {
     filter: Filter,
     watcher: RecommendedWatcher,
     events: mpsc::Receiver<notify::Result<notify::Event>>,
+    overflow: Arc<AtomicBool>,
     disconnected: bool,
+    rewatch: bool,
     debounce: Debounce,
     baseline: Snapshot,
 }
@@ -34,9 +56,10 @@ impl Monitor {
     /// output at the root is never registered.
     pub(crate) fn new(project: &Project) -> Result<Self, WatchError> {
         let root = project.root.canonicalize().map_err(notify::Error::io)?;
-        let (sender, events) = mpsc::channel();
+        let overflow = Arc::new(AtomicBool::new(false));
+        let (handler, events) = event_channel(Arc::clone(&overflow));
         let mut watcher =
-            RecommendedWatcher::new(sender, Config::default().with_follow_symlinks(false))?;
+            RecommendedWatcher::new(handler, Config::default().with_follow_symlinks(false))?;
         watcher.watch(&root, RecursiveMode::NonRecursive)?;
         let mut filter = Filter::new(root, &project.config.progress.readme);
         if let Ok(cache) = crate::client::cache::root() {
@@ -46,7 +69,9 @@ impl Monitor {
             filter,
             watcher,
             events,
+            overflow,
             disconnected: false,
+            rewatch: false,
             debounce: Debounce::new(QUIET),
             baseline: Snapshot::new(),
         };
@@ -121,7 +146,7 @@ impl Monitor {
     fn poll_at(&mut self, now: Instant) -> Changes {
         let mut changes = Changes::default();
         // Limit each drain so continuous writes leave time for cancellation.
-        for _ in 0..1024 {
+        for _ in 0..EVENT_CAPACITY {
             let wake = match self.events.try_recv() {
                 Ok(Ok(event)) => self.accept(&event, &mut changes.warnings),
                 Ok(Err(error)) => {
@@ -135,10 +160,6 @@ impl Monitor {
                             .push("File watcher disconnected".to_owned());
                         self.disconnected = true;
                     }
-                    // shortcut: an edit reverted within the quiet period is missed even if the
-                    // build read it, queue on writes if that happens without causing loops.
-                    changes.changed =
-                        self.debounce.settled(now) && self.filter.snapshot() != self.baseline;
                     break;
                 }
             };
@@ -146,6 +167,19 @@ impl Monitor {
                 self.debounce.record(now);
             }
         }
+        if self.overflow.swap(false, Ordering::Relaxed) {
+            // Dropped events may all be from ignored paths.
+            self.rewatch = true;
+            self.debounce.record_if_idle(now);
+        }
+        let settled = self.debounce.settled(now);
+        // At most once per quiet period, and before the snapshot covers the gap.
+        if settled && std::mem::take(&mut self.rewatch) {
+            self.repair_watches(&mut changes.warnings);
+        }
+        // shortcut: an edit reverted within the quiet period is missed even if the
+        // build read it, queue on writes if that happens without causing loops.
+        changes.changed = settled && self.filter.snapshot() != self.baseline;
         changes
     }
 }
@@ -166,6 +200,7 @@ mod tests {
     use std::thread;
 
     use super::*;
+    use notify::{Event, EventHandler};
 
     fn project(root: &Path) -> Project {
         let config = toml::from_str(
@@ -177,6 +212,53 @@ mod tests {
             root: root.to_path_buf(),
             config,
         }
+    }
+
+    #[test]
+    fn overflowing_notifications_rescan_without_delaying_a_pending_check() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let mut monitor = Monitor::new(&project(&root)).unwrap();
+        let (mut handler, events) = event_channel(Arc::clone(&monitor.overflow));
+        monitor.events = events;
+        let flood = |handler: &mut dyn EventHandler| {
+            for _ in 0..EVENT_CAPACITY * 2 {
+                handler.handle_event(Ok(Event::new(EventKind::Any).add_path(root.join(".git"))));
+            }
+        };
+        let now = Instant::now();
+
+        flood(&mut handler);
+        let source = root.join("lib.rs");
+        fs::write(&source, "synthetic edit").unwrap();
+        handler.handle_event(Ok(Event::new(EventKind::Any).add_path(source)));
+        assert!(!monitor.poll_at(now).changed);
+        assert_eq!(
+            monitor.events.try_recv().unwrap_err(),
+            mpsc::TryRecvError::Empty
+        );
+
+        flood(&mut handler);
+        assert!(monitor.poll_at(now + QUIET).changed);
+    }
+
+    #[test]
+    fn a_full_drain_of_ignored_events_does_not_starve_a_pending_check() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let mut monitor = Monitor::new(&project(&root)).unwrap();
+        let (mut handler, events) = event_channel(Arc::clone(&monitor.overflow));
+        monitor.events = events;
+        let now = Instant::now();
+        let source = root.join("lib.rs");
+        fs::write(&source, "synthetic edit").unwrap();
+        handler.handle_event(Ok(Event::new(EventKind::Any).add_path(source)));
+        assert!(!monitor.poll_at(now).changed);
+
+        for _ in 0..EVENT_CAPACITY {
+            handler.handle_event(Ok(Event::new(EventKind::Any).add_path(root.join(".git"))));
+        }
+        assert!(monitor.poll_at(now + QUIET).changed);
     }
 
     fn wait_for_change(monitor: &mut Monitor) {

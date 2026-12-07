@@ -27,7 +27,33 @@ pub(crate) enum Outcome {
 /// Runs or tests one resolved puzzle with cached input only. `input_dir` is the
 /// account directory captured earlier; tests do not need it. With `capture` the
 /// runner reports answers and diagnostics instead of using the terminal.
+#[cfg(any(feature = "tui", test))]
 pub(crate) fn execute(
+    project: &Project,
+    target: Target,
+    input_dir: Option<&Path>,
+    capture: bool,
+    cancelled: &AtomicBool,
+) -> Outcome {
+    if let Err(outcome) = check_project(project, cancelled) {
+        return outcome;
+    }
+    execute_target(project, target, input_dir, capture, cancelled)
+}
+
+fn check_project(project: &Project, cancelled: &AtomicBool) -> Result<(), Outcome> {
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(Outcome::Cancelled);
+    }
+    let message = "aoc.toml changed. Stop watching and restart `aoc` to apply the change.";
+    match Project::discover(&project.root) {
+        Ok(current) if current.root == project.root && current.config == project.config => Ok(()),
+        Ok(_) => Err(Outcome::Failed(message.to_owned())),
+        Err(error) => Err(Outcome::Failed(format!("{message}\n{error}"))),
+    }
+}
+
+fn execute_target(
     project: &Project,
     target: Target,
     input_dir: Option<&Path>,
@@ -162,6 +188,9 @@ impl Session {
     }
 
     pub(crate) fn execute(&mut self, project: &Project, cancelled: &AtomicBool) -> Outcome {
+        if let Err(outcome) = check_project(project, cancelled) {
+            return outcome;
+        }
         let puzzle = match self.pin(project, cancelled) {
             Ok(puzzle) => puzzle,
             Err(outcome) => return outcome,
@@ -172,7 +201,7 @@ impl Session {
             part: self.options.part,
         };
         let input_dir = self.account.as_ref().map(|(path, _)| path.as_path());
-        execute(project, target, input_dir, false, cancelled)
+        execute_target(project, target, input_dir, false, cancelled)
     }
 
     fn pin(
@@ -206,52 +235,134 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
-    fn nowhere(root: &Path) -> Project {
-        let config = toml::from_str(
-            "schema_version = 1\n[project]\nlanguage = \"rust\"\nsolutions = \"src\"\n\
-             [runner]\nmanifest = \"Cargo.toml\"\nprofile = \"release\"\n",
-        )
-        .unwrap();
-        Project {
-            root: root.join("nonexistent-project"),
-            config,
+    const CONFIG: &str = r#"schema_version = 1
+[project]
+language = "rust"
+solutions = "src"
+[runner]
+manifest = "Cargo.toml"
+profile = "release"
+"#;
+    const RUN: Target = Target {
+        operation: Operation::Run,
+        puzzle: (2025, 3),
+        part: None,
+    };
+
+    fn project(root: &Path) -> Project {
+        fs::create_dir(root).unwrap();
+        fs::write(root.join("aoc.toml"), CONFIG).unwrap();
+        Project::discover(root).unwrap()
+    }
+
+    fn diagnostic(outcome: Outcome) -> String {
+        match outcome {
+            Outcome::Failed(message) => message,
+            _ => panic!("expected diagnostic"),
         }
+    }
+
+    fn assert_restart(message: &str) {
+        assert!(message.contains("aoc.toml changed"), "{message}");
+        assert!(message.contains("restart `aoc`"), "{message}");
     }
 
     #[test]
     fn missing_or_blank_input_is_a_diagnostic_without_starting_the_runner() {
-        // The project does not exist, so reaching the runner would fail differently.
+        // The project has no runner manifest, so starting Cargo would fail differently.
         let directory = tempfile::tempdir().unwrap();
-        let project = nowhere(directory.path());
+        let project = project(&directory.path().join("project"));
         let inputs = directory.path().join("inputs");
-        let target = Target {
-            operation: Operation::Run,
-            puzzle: (2025, 3),
-            part: None,
+        let run = |input_dir: Option<&Path>| {
+            diagnostic(execute(
+                &project,
+                RUN,
+                input_dir,
+                true,
+                &AtomicBool::new(false),
+            ))
         };
-        let diagnostic = |input_dir: Option<&Path>| match execute(
-            &project,
-            target,
-            input_dir,
-            true,
-            &AtomicBool::new(false),
-        ) {
-            Outcome::Failed(message) => message,
-            _ => panic!("expected a diagnostic"),
-        };
+        assert!(run(Some(&inputs)).contains("aoc fetch -y 2025 -d 3"));
+        fs::create_dir_all(inputs.join("2025")).unwrap();
+        fs::write(inputs.join("2025/3.txt"), " \n").unwrap();
+        assert!(run(Some(&inputs)).contains("No cached input"));
+        assert!(run(None).contains("No verified account input cache"));
 
-        assert!(diagnostic(Some(&inputs)).contains("aoc fetch -y 2025 -d 3"));
-        std::fs::create_dir_all(inputs.join("2025")).unwrap();
-        std::fs::write(inputs.join("2025/3.txt"), " \n").unwrap();
-        assert!(diagnostic(Some(&inputs)).contains("No cached input"));
-        assert!(diagnostic(None).contains("No verified account input cache"));
         // Nothing was downloaded, locked or otherwise written.
         assert_eq!(
-            std::fs::read_to_string(inputs.join("2025/3.txt")).unwrap(),
+            fs::read_to_string(inputs.join("2025/3.txt")).unwrap(),
             " \n"
         );
-        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
+        assert_eq!(fs::read_dir(&project.root).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn watched_execution_rejects_configuration_changes_until_reverted() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = project(&directory.path().join("project"));
+        let config = project.root.join("aoc.toml");
+        let cancelled = AtomicBool::new(false);
+        let run = || diagnostic(execute(&project, RUN, None, true, &cancelled));
+
+        fs::write(&config, format!("# Comment\n\n{CONFIG}")).unwrap();
+        assert!(run().contains("No verified account input cache"));
+
+        fs::write(&config, CONFIG.replace("release", "dev")).unwrap();
+        assert_restart(&run());
+
+        fs::write(&config, "invalid = [").unwrap();
+        let message = run();
+        assert_restart(&message);
+        assert!(message.contains("Invalid configuration"), "{message}");
+
+        fs::write(
+            &config,
+            CONFIG.replace("schema_version = 1", "schema_version = 2"),
+        )
+        .unwrap();
+        let message = run();
+        assert_restart(&message);
+        assert!(
+            message.contains("Unsupported configuration schema version"),
+            "{message}"
+        );
+
+        fs::remove_file(&config).unwrap();
+        assert_restart(&run());
+        fs::write(directory.path().join("aoc.toml"), CONFIG).unwrap();
+        assert_restart(&run());
+
+        fs::write(&config, CONFIG).unwrap();
+        assert!(run().contains("No verified account input cache"));
+    }
+
+    #[test]
+    fn cli_checks_configuration_before_planning_an_unresolved_target() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = project(&directory.path().join("project"));
+        let cancelled = AtomicBool::new(false);
+        let mut session = Session {
+            operation: Operation::Test,
+            options: RunOptions {
+                year: Some(2025),
+                day: None,
+                part: None,
+                all: false,
+            },
+            account: None,
+            initial_failure: None,
+        };
+        fs::write(
+            project.root.join("aoc.toml"),
+            CONFIG.replace("release", "dev"),
+        )
+        .unwrap();
+        assert_restart(&diagnostic(session.execute(&project, &cancelled)));
+        assert_eq!(session.puzzle(), None);
     }
 }

@@ -82,6 +82,8 @@ waits for the worker.
 
 Only one execution runs at a time. A change during a run cancels it, with a per-run flag separate from shutdown, so a hanging solver cannot block its own fix. Only session preparation may acquire input; every later execution reads the cache directory captured then and never touches credentials or HTTP. Ignore rules and platform limits are listed in the README.
 
+Before each watched execution, the toolkit checks that the project root and validated `aoc.toml` settings still match the loaded project. Restart `aoc` to apply settings changes. Snapshots compare files larger than 64 MiB by size and modification time.
+
 ## Rust managed registries
 
 Both frontends use the same Rust scaffold plan. When adding a solver, the
