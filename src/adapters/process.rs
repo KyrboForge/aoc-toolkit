@@ -262,7 +262,11 @@ pub(super) mod tests {
 
         loop {
             match listener.accept() {
-                Ok((stream, _)) => return Ok(stream),
+                Ok((stream, _)) => {
+                    // BSD/macOS accepted sockets inherit the listener's non-blocking mode.
+                    stream.set_nonblocking(false)?;
+                    return Ok(stream);
+                }
                 Err(error)
                     if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
                 {

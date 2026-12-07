@@ -16,6 +16,7 @@ use super::{
     components::{Size, badge, execution_part, panel, progress_bar, stat_card},
     picker::Picker,
     theme::Theme,
+    work::{Operation, Target},
 };
 
 struct Metrics {
@@ -289,7 +290,12 @@ fn activity_lines(picker: &Picker, latest: Option<&ProgressDay>, width: u16) -> 
         },
     );
     let mut lines = vec![Line::from(badge(latest, theme.info))];
-    let Some(((year, day), part)) = picker.last_run else {
+    let Some(Target {
+        operation,
+        puzzle: (year, day),
+        part,
+    }) = picker.last_target
+    else {
         lines.push(Line::styled(
             theme.chrome(if width < 35 {
                 "Last run · None"
@@ -302,14 +308,20 @@ fn activity_lines(picker: &Picker, latest: Option<&ProgressDay>, width: u16) -> 
     };
     let selection = part.map_or_else(|| "Both parts".into(), |part| format!("Part {part}"));
     let sep = theme.icons.separator;
+    let verb = match operation {
+        Operation::Run => "Last run",
+        Operation::Test => "Last test",
+    };
     let last = if width < 38 {
         let part = part.map_or_else(|| "P1+2".into(), |part| format!("P{part}"));
-        format!("Last run{sep}{year}-{day:02} {part}")
+        format!("{verb}{sep}{year}-{day:02} {part}")
     } else {
-        format!("Last run{sep}{year} / Day {day:02}{sep}{selection}")
+        format!("{verb}{sep}{year} / Day {day:02}{sep}{selection}")
     };
     lines.push(Line::from(badge(last, theme.accent)));
-    if let Some(run) = picker.recent.get(&(year, day)) {
+    if operation == Operation::Run
+        && let Some((_, run)) = picker.recent.get(&(year, day))
+    {
         let times = [1, 2].into_iter().filter_map(|part| {
             let duration = execution_part(run, part)?.duration.as_ref()?;
             Some((part, Duration::new(duration.seconds, duration.nanoseconds)))

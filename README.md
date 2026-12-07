@@ -199,14 +199,14 @@ and the selected puzzle's input cache status.
 | ↑ / ↓ | Select a day or part |
 | Enter / Esc | Open day details / return to the day list |
 | r / Enter in details | Run both parts from the day list, or the selected part in details |
-| R / d | Rerun the same day and parts as the last attempt / reopen the result or diagnostics |
+| R / d | Rerun the shown result, or else the last run or test (same day and parts) / reopen the result or diagnostics |
 | f / F | Fetch the selected unlocked puzzle's input / force refresh from Advent of Code |
 | c / 1 / 2 | Copy the selected available answer / copy a specific part from the result view |
 | n, then y | Create and register a solver for an unlocked day |
 | o | Open the selected puzzle in the browser |
 | u / s | Reload local project data / refresh verified stars for the year |
 | b | Open the benchmark workspace for the selected puzzle (dashboard, day list, parts, result) |
-| x | Cancel registry loading or solver execution |
+| x | Cancel registry loading, solver execution or tests |
 | ? / q | Show help / quit |
 
 Registry loading and solver runs use the configured local Cargo runner and run
