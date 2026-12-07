@@ -31,8 +31,6 @@ client = [
     "dep:keyring",
     "dep:dirs",
     "dep:sha2",
-    "dep:hmac",
-    "dep:getrandom",
     "dep:hex",
     "dep:scraper",
     "dep:serde",
@@ -59,7 +57,9 @@ cli = [
     "dep:webbrowser",
     "dep:serde_json",
     "dep:process-wrap",
-    "dep:ctrlc"
+    "dep:ctrlc",
+    "dep:hmac",
+    "dep:getrandom"
 ]
 
 [dependencies]
