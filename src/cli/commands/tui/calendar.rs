@@ -198,10 +198,10 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, area: Rect, tile_heig
             ],
             _ => {
                 let tone = local.style;
-                let local = if usize::from(tile.width) >= label.len() + 2 {
+                let local = if usize::from(tile.width) >= local.width() + label.len() + 3 {
                     Line::from(vec![local, Span::styled(format!(" {label}"), tone)])
                 } else {
-                    Line::styled(label, tone)
+                    Line::from(local)
                 };
                 vec![Line::from(number), Line::from_iter(stars), local]
             }

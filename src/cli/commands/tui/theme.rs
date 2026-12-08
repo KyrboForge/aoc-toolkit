@@ -2,7 +2,6 @@ use std::{borrow::Cow, time::Duration};
 
 use ratatui::{
     Frame,
-    layout::Rect,
     style::{Color, Modifier, Style},
     symbols::border,
 };
@@ -294,26 +293,6 @@ impl Theme {
             text.replace('µ', "u")
         } else {
             text
-        }
-    }
-
-    pub fn ascii_plot(self, frame: &mut Frame<'_>, area: Rect) {
-        if !self.ascii {
-            return;
-        }
-        let buffer = frame.buffer_mut();
-        for row in area.rows() {
-            for column in row.columns() {
-                let cell = &mut buffer[(column.x, row.y)];
-                let symbol = match cell.symbol().chars().next() {
-                    Some('─') => '-',
-                    Some('│') => '|',
-                    Some('└') => '+',
-                    Some('▀'..='▟' | '\u{2800}'..='\u{28ff}') => '#',
-                    _ => continue,
-                };
-                cell.set_char(symbol);
-            }
         }
     }
 }

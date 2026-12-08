@@ -5,12 +5,12 @@ use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
     text::{Line, Span},
-    widgets::{Clear, List, ListState, Paragraph},
+    widgets::{Clear, Paragraph, Wrap},
 };
 
 use super::{
     actions::{self, Action},
-    components::panel,
+    components::{dialog_area, filled_panel, table_header, take_top},
     mouse::{self, Hit},
     picker::{Overlay, Picker},
     work::Task,
@@ -102,56 +102,130 @@ pub(super) fn draw(
 ) {
     let theme = picker.theme;
     let rows = matching(picker, task, &palette.query);
-    let width = area.width.min(64);
-    let height = u16::try_from(rows.len().max(1))
-        .unwrap_or(u16::MAX)
-        .saturating_add(3)
-        .min(area.height);
-    let area = Rect::new(area.x + (area.width - width) / 2, area.y, width, height);
+    let selected = palette.selected.min(rows.len().saturating_sub(1));
+    let reason = rows.get(selected).and_then(|action| action.unavailable);
+    let roomy = area.height >= 36 && area.width >= 64;
+    let pitch = if roomy { 2 } else { 1 };
+    let count = u16::try_from(rows.len().clamp(1, if roomy { 10 } else { 15 })).unwrap_or(10);
+    let extent = count * pitch + if roomy { 8 } else { 5 };
+    let area = dialog_area(area, 76, extent);
     frame.render_widget(Clear, area);
-    frame.buffer_mut().set_style(area, theme.base);
-    let block = panel(theme, " Actions ", true);
-    let inner = block.inner(area);
+    let block = filled_panel(theme, " Command palette ", true);
+    let mut inner = block.inner(area);
     frame.render_widget(block, area);
-    let [query, list] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
-    frame.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled("Filter: ", theme.muted),
-            Span::raw(palette.query.as_str()),
-            Span::styled("_", theme.accent),
-        ])),
-        query,
+
+    if roomy {
+        take_top(&mut inner, 1);
+    }
+    let field = take_top(&mut inner, if roomy { 3 } else { 1 });
+    frame.buffer_mut().set_style(field, theme.surfaces.elevated);
+    let center = Rect::new(
+        field.x,
+        field.y + field.height / 2,
+        field.width,
+        field.height.min(1),
     );
+    let [query_area, close_area] =
+        Layout::horizontal([Constraint::Fill(1), Constraint::Length(11)]).areas(center);
+    let query = Line::from(vec![
+        Span::styled(" Search actions: ", theme.text().bold()),
+        Span::raw(palette.query.as_str()),
+        Span::styled("_", theme.accent),
+    ]);
+    // Keep the end of the search visible when the query fills the field.
+    let scroll = u16::try_from(query.width().saturating_sub(usize::from(query_area.width)))
+        .unwrap_or(u16::MAX);
+    frame.render_widget(Paragraph::new(query).scroll((0, scroll)), query_area);
+    let close = Span::styled(
+        " Esc Close ",
+        theme.surfaces.shell.patch(theme.muted).bold(),
+    );
+    frame.render_widget(Line::from(close), close_area);
+
+    if roomy {
+        take_top(&mut inner, 1);
+    }
+    if inner.height >= 4 {
+        frame.render_widget(
+            table_header(theme, Line::raw(" CONTEXTUAL ACTIONS")),
+            take_top(&mut inner, 1),
+        );
+    }
     if rows.is_empty() {
-        frame.render_widget(Paragraph::new("No matching action"), list);
+        frame.render_widget(Paragraph::new(" No matching action"), inner);
         return;
     }
-    let mut state = ListState::default().with_selected(Some(palette.selected.min(rows.len() - 1)));
-    let items = rows.iter().map(|action| {
-        let name = format!("{:<6} ", action.key_name());
-        match action.unavailable {
-            None => Line::from(vec![
-                Span::styled(name, theme.key_hint),
-                Span::raw(action.label),
-            ]),
-            Some(reason) => Line::styled(
-                format!("{name}{} (unavailable: {reason})", action.label),
-                theme.muted,
-            ),
+    if let Some(reason) = reason {
+        let detail = Paragraph::new(Line::styled(
+            format!("Unavailable: {reason}"),
+            theme.warning,
+        ))
+        .wrap(Wrap { trim: true });
+        let height = u16::try_from(detail.line_count(inner.width))
+            .unwrap_or(u16::MAX)
+            .min(inner.height.saturating_sub(pitch));
+        inner.height -= height;
+        frame.render_widget(
+            detail,
+            Rect::new(inner.x, inner.bottom(), inner.width, height),
+        );
+    }
+    let count = usize::from(inner.height / pitch);
+    let offset = (selected + 1).saturating_sub(count);
+    for (index, action) in rows.iter().enumerate().skip(offset).take(count) {
+        let row = take_top(&mut inner, pitch);
+        draw_row(frame, theme, row, action, index == selected);
+        if action.unavailable.is_none() && mouse::clickable(action.key) {
+            picker.mouse.region(row, Hit::Palette(index));
         }
-    });
-    frame.render_stateful_widget(
-        List::new(items)
-            .highlight_symbol(theme.icons.highlight)
-            .highlight_style(theme.selection),
-        list,
-        &mut state,
+    }
+}
+
+fn draw_row(
+    frame: &mut Frame<'_>,
+    theme: super::theme::Theme,
+    row: Rect,
+    action: &Action,
+    selected: bool,
+) {
+    if selected {
+        frame.buffer_mut().set_style(row, theme.selection);
+    }
+    let shortcut = if action.key == KeyCode::Enter {
+        "Enter".to_owned()
+    } else {
+        action.key_name()
+    };
+    let tone = if action.unavailable.is_some() {
+        theme.muted
+    } else {
+        theme.text()
+    };
+    let chip = Span::styled(
+        format!(" {shortcut} "),
+        theme.surfaces.elevated.patch(tone).bold(),
     );
-    picker
-        .mouse
-        .rows(list, state.offset(), rows.len(), |index| {
-            let action = &rows[index];
-            (action.unavailable.is_none() && mouse::clickable(action.key))
-                .then_some(Hit::Palette(index))
-        });
+    let chip_width = u16::try_from(chip.width()).unwrap_or_default();
+    let line = Rect::new(row.x, row.y, row.width, 1);
+    let [label_area, shortcut_area] =
+        Layout::horizontal([Constraint::Fill(1), Constraint::Length(chip_width)]).areas(line);
+    let marker = if selected {
+        theme.icons.highlight
+    } else {
+        "  "
+    };
+    let mut label = Line::from(vec![Span::raw(marker), Span::styled(action.label, tone)]);
+    if let Some(reason) = action.unavailable {
+        let inline = format!("  ! {reason}");
+        if label.width() + Span::raw(inline.as_str()).width() <= usize::from(label_area.width) {
+            label.push_span(Span::styled(inline, theme.muted));
+        } else if row.height > 1 {
+            frame.render_widget(
+                Line::styled(format!("  {reason}"), theme.muted),
+                Rect::new(row.x, row.y + 1, row.width, 1),
+            );
+        }
+    }
+    frame.render_widget(label, label_area);
+    frame.render_widget(Line::from(chip), shortcut_area);
 }

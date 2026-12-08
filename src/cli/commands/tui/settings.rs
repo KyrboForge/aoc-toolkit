@@ -11,13 +11,14 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
-    text::Line,
-    widgets::{List, ListState, Paragraph, Wrap},
+    style::Style,
+    text::{Line, Span},
+    widgets::{Paragraph, Wrap},
 };
 use serde::{Deserialize, Serialize};
 
 use super::{
-    components::panel,
+    components::{dialog_area, filled_panel, table_selected, take_top},
     mouse::Hit,
     picker::{Overlay, Picker},
     theme::Theme,
@@ -200,32 +201,16 @@ impl Settings {
         }
     }
 
-    fn rows(&self) -> [String; ROWS] {
+    fn values(&self) -> [(&'static str, bool); ROWS] {
         let on = |value| if value { "on" } else { "off" };
-        let note = |overridden| {
-            if overridden {
-                "  (environment wins)"
-            } else {
-                ""
-            }
-        };
         [
-            format!(
-                "Theme           {}{}",
-                self.saved.theme.name(),
-                note(self.theme_override())
-            ),
-            format!(
-                "Icons           {}{}",
-                self.saved.icons.name(),
-                note(self.icon_override())
-            ),
-            format!(
-                "Reduced motion  {}{}",
+            (self.saved.theme.name(), self.theme_override()),
+            (self.saved.icons.name(), self.icon_override()),
+            (
                 on(self.saved.reduced_motion),
-                note(self.motion_override().is_some())
+                self.motion_override().is_some(),
             ),
-            format!("Mouse           {}", on(self.saved.mouse)),
+            (on(self.saved.mouse), false),
         ]
     }
 }
@@ -283,36 +268,174 @@ impl Picker {
 
 pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, row: usize, area: Rect) {
     let theme = picker.theme;
-    let block = panel(theme, " Settings ", true);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let [list, notes] = Layout::vertical([Constraint::Length(4), Constraint::Min(0)]).areas(inner);
-    let mut state = ListState::default().with_selected(Some(row));
-    frame.render_stateful_widget(
-        List::new(picker.settings.rows())
-            .highlight_symbol(theme.icons.highlight)
-            .highlight_style(theme.selection),
-        list,
-        &mut state,
+    let wide = area.width >= 72 && area.height >= 15;
+    let step = if wide {
+        2 + u16::from(area.height >= 19)
+    } else {
+        1
+    };
+    let area = dialog_area(
+        area,
+        if wide { 116 } else { 64 },
+        if wide { 21 } else { 13 },
     );
-    picker
-        .mouse
-        .rows(list, state.offset(), ROWS, |row| Some(Hit::Setting(row)));
-    let mut lines = vec![Line::default()];
+    let config_rows = if wide {
+        5
+    } else {
+        area.height.saturating_sub(6)
+    };
+    let [content, notes] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(config_rows)]).areas(area);
+    let list = if wide {
+        let [list, preview] = Layout::horizontal([Constraint::Fill(3), Constraint::Fill(2)])
+            .spacing(2)
+            .areas(content);
+        draw_preview(frame, theme, preview);
+        list
+    } else {
+        content
+    };
+
+    draw_preferences(frame, picker, row, list, step);
+
+    let block = filled_panel(theme, " Configuration ", false);
+    let inner = if notes.height >= 4 {
+        block.inner(notes)
+    } else {
+        notes
+    };
+    if notes.height >= 4 {
+        frame.render_widget(block, notes);
+    }
+    let mut lines = Vec::new();
     if let Some(warning) = &picker.settings.warning {
         lines.push(Line::styled(warning.as_str(), theme.warning));
-        lines.push(Line::styled(
-            "Changing a setting replaces the file.",
-            theme.muted,
-        ));
     }
     lines.push(Line::styled(
-        if picker.demo {
-            "Demo mode: changes last for this session only."
-        } else {
-            "Saved for your user, not in the project."
-        },
+        "Environment overrides saved preferences.",
         theme.muted,
     ));
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), notes);
+    lines.push(Line::styled(
+        if picker.demo {
+            "Demo mode: changes affect this session only."
+        } else {
+            "Saved per user. Changes apply immediately."
+        },
+        theme.info,
+    ));
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+}
+
+fn draw_preferences(frame: &mut Frame<'_>, picker: &Picker, row: usize, list: Rect, step: u16) {
+    let theme = picker.theme;
+    let block = filled_panel(theme, " Settings ", true);
+    let mut list_rows = block.inner(list);
+    frame.render_widget(block, list);
+    let count = usize::from(list_rows.height / step).min(ROWS);
+    let offset = (row + 1).saturating_sub(count);
+    let labels = ["Theme", "Icons", "Reduced motion", "Mouse"];
+    let details = [
+        "Choose the colour palette",
+        "Choose Unicode or ASCII symbols",
+        "Skip non-essential visual effects",
+        "Click safe actions and select rows",
+    ];
+    for (index, (value, overridden)) in picker
+        .settings
+        .values()
+        .into_iter()
+        .enumerate()
+        .skip(offset)
+        .take(count)
+    {
+        let selected = row == index;
+        let item = take_top(&mut list_rows, step);
+        if selected {
+            frame.buffer_mut().set_style(item, theme.selection);
+        }
+        let marker = if selected {
+            theme.icons.highlight
+        } else {
+            "  "
+        };
+        let mut line = Line::from(vec![
+            Span::styled(marker, theme.accent),
+            Span::styled(
+                if step > 1 {
+                    format!("{:<16}", labels[index])
+                } else {
+                    format!("{} ", labels[index])
+                },
+                theme.text().bold(),
+            ),
+            preference_chip(theme, index, value),
+        ]);
+        if overridden {
+            line.push_span(Span::styled(" (environment wins)", theme.warning));
+        }
+        if selected {
+            line = table_selected(theme, line);
+        }
+        let mut text = vec![line];
+        if step > 1 {
+            text.push(Line::styled(format!("  {}", details[index]), theme.muted));
+        }
+        frame.render_widget(Paragraph::new(text), item);
+        picker.mouse.region(item, Hit::Setting(index));
+    }
+}
+
+fn preference_chip(theme: Theme, index: usize, value: &str) -> Span<'static> {
+    let (label, style) = if index < 2 {
+        let (left, right) = if theme.is_ascii() {
+            ("<", ">")
+        } else {
+            ("◀", "▶")
+        };
+        (
+            format!(" {left} {value} {right} "),
+            theme.surfaces.success_fill,
+        )
+    } else {
+        let on = value == "on";
+        let dot = match (theme.is_ascii(), on) {
+            (true, true) => "*",
+            (true, false) => "o",
+            (false, true) => "●",
+            (false, false) => "○",
+        };
+        let style = if on {
+            theme.surfaces.success_fill
+        } else {
+            theme.surfaces.elevated.patch(theme.muted)
+        };
+        (format!(" {dot} {value} "), style)
+    };
+    Span::styled(label, style.bold())
+}
+
+fn draw_preview(frame: &mut Frame<'_>, theme: Theme, area: Rect) {
+    let block = filled_panel(theme, " Theme preview ", false);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let lines = [
+        (theme.icons.earned, "Verified star", theme.star),
+        (theme.icons.ran, "Run successful", theme.success),
+        (theme.icons.busy, "Running / info", theme.info),
+        (theme.icons.registered, "Focus / selection", theme.accent),
+        (theme.icons.panicked, "Failure", theme.error),
+        ("!", "Stale / warning", theme.warning),
+    ]
+    .into_iter()
+    .map(|(icon, label, style)| {
+        let swatch = style
+            .fg
+            .map_or_else(Style::new, |color| Style::new().bg(color));
+        Line::from(vec![
+            Span::styled("   ", swatch),
+            Span::styled(format!("  {icon}  {label}"), style.bold()),
+        ])
+    })
+    .collect::<Vec<_>>();
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }

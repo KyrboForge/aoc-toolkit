@@ -1,3 +1,5 @@
+use ratatui::{Terminal, backend::TestBackend};
+
 use crate::application::output::{OutputStatus, OutputStream};
 
 use super::super::{handle_task_key, work::tests::task};
@@ -5,6 +7,46 @@ use super::{KeyCode, Request, Theme, Update, loaded_picker, press, screen, show_
 
 const RUN: Request = Request::Run((2025, 12), None);
 const CONSOLE: KeyCode = KeyCode::Char('l');
+
+#[test]
+fn narrow_console_keeps_execution_and_full_width_output_rows_visible() {
+    let mut picker = loaded_picker();
+    picker.theme = Theme::default();
+    let active = task(RUN, |_| Ok(Update::Cancelled));
+    let log = active.output.clone().unwrap();
+    log.push(OutputStream::Stdout, b"synthetic stdout\n");
+    log.push(OutputStream::Stderr, b"synthetic stderr\n");
+    picker.task_started(&active);
+    press(&mut picker, CONSOLE);
+
+    let mut terminal = Terminal::new(TestBackend::new(50, 20)).unwrap();
+    terminal
+        .draw(|frame| super::super::view::draw(frame, &mut picker, Some(&active)))
+        .unwrap();
+    let rows = terminal.backend().buffer().content.chunks(50);
+    let mut text = String::new();
+    let mut row_colors = Vec::new();
+    for row in rows {
+        let line: String = row.iter().map(ratatui::buffer::Cell::symbol).collect();
+        if line.contains("synthetic ") {
+            assert_eq!(row[6].bg, row[47].bg, "{line}");
+            row_colors.push(row[47].bg);
+        }
+        text.push_str(&line);
+    }
+    for label in [
+        "EXECUTION / LIVE CONSOLE",
+        " OUTPUT ",
+        "Running",
+        "out synthetic stdout",
+        "err synthetic stderr",
+    ] {
+        assert!(text.contains(label), "{label}: {text}");
+    }
+    assert_eq!(row_colors.len(), 2);
+    assert_ne!(row_colors[0], row_colors[1]);
+    picker.finish_task(active);
+}
 
 #[test]
 fn rerun_replaces_only_the_attempt_and_survives_worker_panic() {

@@ -255,22 +255,44 @@ fn clicks_during_a_task_leave_it_and_its_target_alone() {
 }
 
 #[test]
+fn benchmark_run_chip_dispatches_the_same_request_as_enter() {
+    for (width, height) in [(50, 20), (100, 30)] {
+        let mut picker = loaded_picker();
+        press(&mut picker, KeyCode::Char('b'));
+        let frame = screen(&mut picker, width, height);
+        assert!(matches!(
+            click(&mut picker, None, find(&frame, "Run benchmark")),
+            Some(Request::Benchmark(_))
+        ));
+    }
+}
+
+#[test]
 fn palette_rows_run_like_enter_and_cover_what_is_below() {
     let mut picker = loaded_picker();
-    press(&mut picker, KeyCode::Char(':'));
-    let frame = screen(&mut picker, 100, 40);
-    assert!(
-        hits(&picker)
-            .iter()
-            .all(|hit| matches!(hit, Hit::Palette(_) | Hit::Key(KeyCode::Esc))),
-        "{:?}",
-        hits(&picker)
-    );
-    assert!(matches!(
-        click(&mut picker, None, find(&frame, "Run native tests")),
-        Some(Request::Test((2025, 12), _))
-    ));
-    assert!(picker.overlay.is_none());
+    for (width, height) in [(50, 20), (100, 40)] {
+        press(&mut picker, KeyCode::Char(':'));
+        let frame = screen(&mut picker, width, height);
+        assert!(
+            frame
+                .lines()
+                .any(|line| line.contains("Search actions:") && line.contains("Esc Close")),
+            "{frame}"
+        );
+        assert!(frame.contains("nothing to cancel"), "{frame}");
+        assert!(
+            hits(&picker)
+                .iter()
+                .all(|hit| matches!(hit, Hit::Palette(_) | Hit::Key(KeyCode::Esc))),
+            "{:?}",
+            hits(&picker)
+        );
+        assert!(matches!(
+            click(&mut picker, None, find(&frame, "Run native tests")),
+            Some(Request::Test((2025, 12), _))
+        ));
+        assert!(picker.overlay.is_none());
+    }
 }
 
 #[test]
@@ -278,7 +300,7 @@ fn settings_rows_change_and_turning_mouse_off_stops_input() {
     let mut picker = loaded_picker();
     press(&mut picker, KeyCode::Char(','));
     let frame = screen(&mut picker, 80, 24);
-    click(&mut picker, None, find(&frame, "Theme "));
+    click(&mut picker, None, find(&frame, "◀ auto ▶"));
     assert_ne!(picker.settings.saved.theme, ThemeChoice::Auto);
     click(&mut picker, None, find(&frame, "Mouse "));
     assert!(!picker.settings.saved.mouse);

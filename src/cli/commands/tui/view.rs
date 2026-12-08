@@ -150,11 +150,17 @@ fn draw_body(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Task>, bo
         console.draw(theme, frame, body);
     } else if picker.benchmark.open {
         let task_cancelling = task.is_some_and(Task::is_cancelled);
+        let can_start = task.is_none()
+            && picker
+                .benchmark
+                .puzzle
+                .is_some_and(|puzzle| picker.is_puzzle_runnable(puzzle));
         benchmark::view::draw(
             theme,
             frame,
             &mut picker.benchmark,
             task_cancelling,
+            can_start,
             body,
             &picker.mouse,
         );
@@ -459,7 +465,8 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
             "Dashboard PgUp/PgDn Scroll warnings"
         )
     };
-    let block = components::panel(picker.theme, " Keyboard shortcuts ", true);
+    let area = components::dialog_area(area, 82, if picker.demo { 18 } else { 30 });
+    let block = components::filled_panel(picker.theme, " Keyboard shortcuts ", true);
     let inner = block.inner(area);
     let paragraph = wrapped(picker.theme.chrome(help));
     let max_scroll = paragraph
@@ -681,7 +688,16 @@ fn draw_workspace(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Task
     } else if picker.panel == Panel::Days {
         let show_parts = area.width >= 46 && area.height >= 14;
         let height = if show_parts {
-            if area.height >= 20 { 6 } else { 5 }
+            if picker
+                .puzzle()
+                .is_some_and(|puzzle| result::has_attempt(picker, puzzle))
+            {
+                4
+            } else if area.height >= 20 {
+                6
+            } else {
+                5
+            }
         } else {
             area.height
         };
@@ -825,7 +841,8 @@ fn draw_parts(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, mut a
     let show_attempt = result::has_attempt(picker, puzzle);
     let reserve = u16::from(watch.is_some())
         + match area.height {
-            11.. if show_attempt => 5,
+            11.. if show_attempt => 6,
+            10.. if show_attempt => 5,
             9.. if show_attempt => 4,
             _ => 0,
         };

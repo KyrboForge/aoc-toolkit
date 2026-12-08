@@ -24,7 +24,6 @@ use crate::client::submission::SubmissionSession;
 use crate::project::Project;
 
 use super::{
-    components::panel,
     mouse::{Hit, Mouse},
     picker::{Overlay, Picker, Puzzle, ResultView},
     theme::Theme,
@@ -593,11 +592,44 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, dialog: &Dialog, area
         } => " Release submission hold ",
         _ => " Submit answer ",
     };
-    let block = panel(theme, title, true);
+    if let Dialog::Confirm { what, typed } = dialog {
+        return draw_confirmation(frame, theme, title, what, typed, area);
+    }
+    let block = if area.width >= 36 {
+        super::components::filled_panel(theme, title, true)
+    } else {
+        super::components::panel(theme, title, true).style(theme.surfaces.surface)
+    };
+    let area = super::components::dialog_area(area, 78, area.height);
+    let wrapped = |lines: Vec<Line<'static>>| Paragraph::new(lines).wrap(Wrap { trim: true });
+    let message = match dialog {
+        Dialog::Unavailable((year, day)) => Some(wrapped(vec![
+            Line::styled(
+                "Live submission is unavailable in this build.",
+                theme.warning,
+            ),
+            Line::from("Submit in your browser:"),
+            Line::from(format!("https://adventofcode.com/{year}/day/{day}")),
+        ])),
+        Dialog::Message(text) => Some(wrapped(super::result::plain_lines(text))),
+        _ => None,
+    };
+    let content_height = |paragraph: &Paragraph<'_>| {
+        u16::try_from(paragraph.line_count(block.inner(area).width))
+            .unwrap_or(u16::MAX)
+            .saturating_add(2)
+    };
+    let wanted = match dialog {
+        Dialog::Unavailable(_) | Dialog::Message(_) => message.as_ref().map_or(2, content_height),
+        Dialog::Entry { .. } => 8,
+        Dialog::Waiting(_) => 4,
+        Dialog::History(history) => 8 + u16::try_from(history.attempts.len().min(12)).unwrap_or(12),
+        Dialog::Confirm { .. } => unreachable!(),
+    };
+    let area = super::components::dialog_area(area, area.width, wanted);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let sep = theme.icons.separator;
-    let wrapped = |lines: Vec<Line<'static>>| Paragraph::new(lines).wrap(Wrap { trim: true });
     let scroll = |paragraph: Paragraph<'static>| {
         let maximum = paragraph
             .line_count(inner.width)
@@ -611,17 +643,11 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, dialog: &Dialog, area
         paragraph.scroll((offset, 0))
     };
     match dialog {
-        Dialog::Unavailable((year, day)) => frame.render_widget(
-            scroll(wrapped(vec![
-                Line::styled(
-                    "Live submission is unavailable in this build.",
-                    theme.warning,
-                ),
-                Line::from("Submit in your browser:"),
-                Line::from(format!("https://adventofcode.com/{year}/day/{day}")),
-            ])),
-            inner,
-        ),
+        Dialog::Unavailable(_) | Dialog::Message(_) => {
+            if let Some(paragraph) = message {
+                frame.render_widget(scroll(paragraph), inner);
+            }
+        }
         Dialog::Entry {
             puzzle: (year, day),
             part,
@@ -644,13 +670,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, dialog: &Dialog, area
         Dialog::Waiting(label) => {
             frame.render_widget(wrapped(vec![Line::from(theme.chrome(label))]), inner);
         }
-        Dialog::Confirm { what, typed } => {
-            return draw_confirmation(frame, theme, what, typed, inner);
-        }
+        Dialog::Confirm { .. } => unreachable!(),
         Dialog::History(history) => draw_history(frame, theme, history, inner, &picker.mouse),
-        Dialog::Message(text) => {
-            frame.render_widget(scroll(wrapped(super::result::plain_lines(text))), inner);
-        }
     }
     false
 }
@@ -658,6 +679,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, dialog: &Dialog, area
 fn draw_confirmation(
     frame: &mut Frame<'_>,
     theme: Theme,
+    title: &str,
     what: &Confirmation,
     typed: &str,
     area: Rect,
@@ -682,15 +704,27 @@ fn draw_confirmation(
     ];
     // The user's answer is shown as is, also in ASCII themes.
     let answer = Paragraph::new(format!("Answer: {}", answer.as_str())).wrap(Wrap { trim: false });
+    let block = if area.width >= 36 {
+        super::components::filled_panel(theme, title, true)
+    } else {
+        super::components::panel(theme, title, true).style(theme.surfaces.surface)
+    };
+    let width = area.width.min(86);
+    let content_width = block.inner(Rect { width, ..area }).width;
+    let height = answer.line_count(content_width).saturating_add(5);
+    let area =
+        super::components::dialog_area(area, width, u16::try_from(height).unwrap_or(u16::MAX));
+    let area = {
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        inner
+    };
     let fits = head
         .iter()
         .all(|line| line.width() <= usize::from(area.width))
         && answer.line_count(area.width) + 3 <= usize::from(area.height);
     if !fits {
-        frame.render_widget(
-            Paragraph::new(Line::styled(TOO_SMALL, theme.warning)).wrap(Wrap { trim: true }),
-            area,
-        );
+        frame.render_widget(super::components::warning_panel(theme, TOO_SMALL), area);
         return true;
     }
     let [top, body, input] = Layout::vertical([

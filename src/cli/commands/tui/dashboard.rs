@@ -2,8 +2,9 @@ use crossterm::event::KeyCode;
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Margin, Rect},
+    style::Style,
     text::{Line, Span},
-    widgets::{Gauge, Paragraph},
+    widgets::Paragraph,
 };
 
 use crate::application::progress::{
@@ -90,7 +91,7 @@ impl Metrics {
 pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, task: Option<&Task>) {
     let loading = task.is_some();
     let theme = picker.theme;
-    let roomy = area.height >= 29;
+    let spacious_terminal = area.width >= 96 && area.height >= 25 || area.height >= 29;
     let wide = area.width >= 78;
     let compact = area.width < 58 || area.height < 17;
     if area.width >= 36 {
@@ -118,6 +119,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, task:
         frame.render_widget(Line::styled(unlocks, theme.muted).right_aligned(), heading);
     }
     area = draw_warnings(frame, picker, snapshot, area);
+    let roomy = spacious_terminal && area.height >= 23;
+    let tall = roomy && area.height >= 27;
     if picker.days.is_empty() {
         let notice = if loading {
             "Reading configured runner registry"
@@ -127,7 +130,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, task:
         frame.render_widget(warning_panel(theme, notice), area);
         return;
     }
-    if roomy {
+    if tall {
         take_top(&mut area, 1);
     }
     draw_metrics(
@@ -138,8 +141,10 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, task:
             &mut area,
             if compact {
                 2
-            } else if roomy {
+            } else if tall {
                 5
+            } else if roomy {
+                4
             } else {
                 3
             },
@@ -149,7 +154,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, task:
     if roomy {
         take_top(&mut area, 1);
     }
-    let recent = recent_lines(picker, area.width);
+    let recent = recent_lines(picker);
     let recent_rows = u16::try_from(recent.len()).unwrap_or_default();
     let progress_height = if area.height <= 3 && recent_rows == 2 {
         0
@@ -196,7 +201,14 @@ fn draw_sections(
             .areas(area);
         let calendar_height = wanted_calendar(season.width, picker.days.len(), tile_height);
         let selected_height = if roomy { 11 } else { 8 };
-        let reserve = if area.height < 18 { recent_rows } else { 0 };
+        let show_recent_inline = !roomy && area.height < 18 && recent_rows > 0;
+        let reserve = if roomy {
+            5
+        } else if show_recent_inline {
+            recent_rows
+        } else {
+            0
+        };
         let row_height = calendar_height
             .max(selected_height)
             .min(area.height.saturating_sub(reserve));
@@ -220,8 +232,9 @@ fn draw_sections(
             loading,
         );
         let used = row_height.min(area.height);
-        take_top(&mut area, used + u16::from(roomy));
-        if reserve > 0 {
+        let gap = u16::from(roomy && area.height > used + reserve);
+        take_top(&mut area, used + gap);
+        if show_recent_inline {
             frame.render_widget(Paragraph::new(recent), area);
         } else {
             draw_bottom(frame, picker, area, roomy, task);
@@ -354,16 +367,27 @@ fn draw_progress(
         frame.render_widget(Line::styled(caption, theme.star), label);
     }
     if metrics.unknown_stars == 0 {
-        let earned = f64::from(u16::try_from(metrics.stars).unwrap_or_default());
-        let total = f64::from(u16::try_from(2 * metrics.days).unwrap_or(1));
+        let cells = usize::from(area.width);
+        let total = 2 * metrics.days;
+        let filled = (cells * metrics.stars + total / 2) / total;
+        let fill = if theme.is_ascii() {
+            Span::styled("#".repeat(filled), theme.star)
+        } else if let Some(color) = theme
+            .star
+            .fg
+            .filter(|_| theme.surfaces.surface.bg.is_some())
+        {
+            Span::styled(" ".repeat(filled), Style::new().bg(color))
+        } else {
+            Span::styled("█".repeat(filled), theme.star)
+        };
         frame.render_widget(
-            Gauge::default()
-                .ratio(earned / total)
-                .label("")
-                .gauge_style(theme.surfaces.elevated.patch(theme.star)),
+            Line::from(vec![
+                fill,
+                Span::styled(" ".repeat(cells - filled), theme.surfaces.elevated),
+            ]),
             area,
         );
-        theme.ascii_plot(frame, area);
     }
 }
 
@@ -510,13 +534,13 @@ fn draw_bottom(
         .filter(|(target, _)| target.puzzle.0 == picker.year)
         .take(3)
         .map(|(target, outcome)| {
-            let (year, day) = target.puzzle;
-            let part = target
-                .part
-                .map_or_else(|| "P1+2".into(), |part| format!("P{part}"));
             Line::from(vec![
                 Span::styled(
-                    format!("{year}-{day:02} {part}{}", theme.icons.separator),
+                    format!(
+                        "{}{}",
+                        activity_target(*target, picker.year),
+                        theme.icons.separator
+                    ),
                     theme.muted,
                 ),
                 outcome_badge(theme, *outcome),
@@ -524,7 +548,7 @@ fn draw_bottom(
         })
         .collect();
     if lines.is_empty() {
-        lines = recent_lines(picker, area.width);
+        lines = recent_lines(picker);
     }
     if lines.is_empty() {
         lines.push(Line::styled("No executions this session", theme.muted));
@@ -592,28 +616,29 @@ fn draw_bottom(
     }
 }
 
-fn recent_lines(picker: &Picker, width: u16) -> Vec<Line<'static>> {
+fn activity_target(target: super::work::Target, selected_year: usize) -> String {
+    let (year, day) = target.puzzle;
+    let part = target
+        .part
+        .map_or_else(|| "P1+2".into(), |part| format!("P{part}"));
+    if year == selected_year {
+        format!("Day {day:02} / {part}")
+    } else {
+        format!("{year} / Day {day:02} / {part}")
+    }
+}
+
+fn recent_lines(picker: &Picker) -> Vec<Line<'static>> {
     let Some(target) = picker.last_target else {
         return Vec::new();
     };
     let theme = picker.theme;
-    let (year, day) = target.puzzle;
     let action = match target.operation {
         Operation::Run => "Last run",
         Operation::Test => "Last test",
     };
     let sep = theme.icons.separator;
-    let title = if width >= 38 {
-        let part = target
-            .part
-            .map_or_else(|| "Both parts".into(), |part| format!("Part {part}"));
-        format!("{action}{sep}{year} / Day {day:02}{sep}{part}")
-    } else {
-        let part = target
-            .part
-            .map_or_else(|| "P1+2".into(), |part| format!("P{part}"));
-        format!("{action}{sep}{year}-{day:02} {part}")
-    };
+    let title = format!("{}{sep}{action}", activity_target(target, picker.year));
     let mut lines = vec![Line::styled(title, theme.muted)];
     if target.operation == Operation::Run {
         let mut spans = Vec::new();

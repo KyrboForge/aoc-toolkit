@@ -549,6 +549,19 @@ fn result_renders_medians_details_partial_failures_and_recording_variants() {
     assert!(out.contains("No comparable previous run"));
     assert!(!out.contains("min="));
 
+    let wide = screen(&mut picker, 120, 38);
+    for expected in [
+        "BENCHMARK LAB",
+        "P1 PARSE MEDIAN",
+        "12.345 us",
+        "P1 EXEC MEDIAN",
+        "456.789 us",
+        "Part 2  [FAILED]",
+        "No comparable previous run",
+    ] {
+        assert!(wide.contains(expected), "{expected}: {wide}");
+    }
+
     // Toggle details with `d`
     press(&mut picker, KeyCode::Char('d'));
     let detailed = screen(&mut picker, 80, 24);
@@ -680,6 +693,55 @@ fn history_list_empty_state_filter_scroll_and_corrupt_warnings() {
 }
 
 #[test]
+fn run_shows_already_loaded_record_medians_at_both_widths() {
+    let mut picker = loaded_picker_with_history(HistoryPage::default());
+    picker.benchmark.records = trend_workspace(false, false).records;
+    press(&mut picker, KeyCode::Char('b'));
+    for (width, height) in [(50, 20), (120, 38)] {
+        let frame = screen(&mut picker, width, height);
+        for label in [
+            "LATEST RECORDED RUN",
+            "P1 PARSE MEDIAN",
+            "30 ns",
+            "P1 EXEC MEDIAN",
+            "300 ns",
+        ] {
+            assert!(frame.contains(label), "{label}: {frame}");
+        }
+    }
+}
+
+#[test]
+fn narrow_compare_shows_both_parts_without_scrolling() {
+    let mut picker = loaded_picker_with_history(HistoryPage::default());
+    picker.benchmark.records = [("02", 8_000), ("01", 10_000)]
+        .into_iter()
+        .map(|(date, median)| {
+            sample_record(
+                &format!("202612{date}T100000000Z-000000{date}"),
+                &format!("2026-12-{date}T10:00:00.000Z"),
+                2025,
+                12,
+                "release",
+                "linux",
+                "x86_64",
+                vec![
+                    measured_part(2025, 12, 1, median, median * 10),
+                    measured_part(2025, 12, 2, median, median * 3),
+                ],
+            )
+        })
+        .collect();
+    press(&mut picker, KeyCode::Char('b'));
+    press(&mut picker, KeyCode::Char('c'));
+
+    let frame = screen(&mut picker, 50, 20);
+    for label in ["Part 1", "Part 2", "80.000 us", "24.000 us"] {
+        assert!(frame.contains(label), "{label}: {frame}");
+    }
+}
+
+#[test]
 fn unidentified_hardware_shows_caveat_and_no_verdict_at_80x24_and_40x12() {
     let mut picker = loaded_picker_with_history(HistoryPage::default());
     let mut base = sample_record(
@@ -718,6 +780,12 @@ fn unidentified_hardware_shows_caveat_and_no_verdict_at_80x24_and_40x12() {
     assert!(narrow.contains("hardware not identified"));
     assert!(!narrow.contains("▼ faster"));
     assert!(!narrow.contains("▲ slower"));
+    let _ = screen(&mut picker, 50, 20);
+    press(&mut picker, KeyCode::PageDown);
+    let scrolled = screen(&mut picker, 50, 20);
+    assert!(scrolled.contains("80.000 us"), "{scrolled}");
+    assert!(scrolled.contains("no verdict"), "{scrolled}");
+    assert!(!scrolled.contains("▼ faster"));
 }
 
 #[test]
@@ -783,7 +851,7 @@ fn compare_separates_parse_execute_and_requires_confirm_for_cross_env() {
     assert!(cmp_screen.contains("Comparability: With caveats"));
     assert!(cmp_screen.contains("different VCS revision"));
     assert!(cmp_screen.contains("dirty working tree"));
-    assert!(cmp_screen.contains("Parse  :"));
+    assert!(cmp_screen.contains("Parse:"));
     assert!(cmp_screen.contains("Execute:"));
     assert!(cmp_screen.contains("▼ faster"));
 
@@ -802,7 +870,7 @@ fn compare_separates_parse_execute_and_requires_confirm_for_cross_env() {
     press(&mut picker, KeyCode::Char('y'));
     let confirmed_screen = screen(&mut picker, 80, 24);
     assert!(confirmed_screen.contains("CROSS-ENVIRONMENT COMPARISON"));
-    assert!(confirmed_screen.contains("Parse  :"));
+    assert!(confirmed_screen.contains("Parse:"));
     assert!(confirmed_screen.contains("Execute:"));
     assert!(confirmed_screen.contains("— no verdict"));
     assert!(!confirmed_screen.contains("faster"));
@@ -817,6 +885,7 @@ fn render_workspace(ws: &mut BenchmarkWorkspace, w: u16, h: u16) -> String {
                 Theme::default(),
                 frame,
                 ws,
+                false,
                 false,
                 frame.area(),
                 &super::super::mouse::Mouse::default(),
@@ -1072,7 +1141,7 @@ fn trend_plots_stay_ascii_and_colorless_in_ascii_mono_mode() {
         "AOC_THEME" => Some("mono".into()),
         _ => None,
     });
-    // 80x24 draws the line chart with the caveat; 40x12 draws the sparkline.
+    // Both the inline and stacked bars use the same normalized medians.
     for (width, height) in [(80, 24), (40, 12)] {
         let mut workspace = trend_workspace(true, true);
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -1083,6 +1152,7 @@ fn trend_plots_stay_ascii_and_colorless_in_ascii_mono_mode() {
                     frame,
                     &mut workspace,
                     false,
+                    false,
                     frame.area(),
                     &super::super::mouse::Mouse::default(),
                 );
@@ -1091,6 +1161,20 @@ fn trend_plots_stay_ascii_and_colorless_in_ascii_mono_mode() {
         for cell in &terminal.backend().buffer().content {
             assert!(cell.symbol().is_ascii(), "{width}x{height}: {cell:?}");
             assert_eq!(cell.fg, Color::Reset, "{width}x{height}: {cell:?}");
+        }
+        if width == 80 {
+            let lengths: Vec<_> = terminal
+                .backend()
+                .buffer()
+                .content
+                .chunks(usize::from(width))
+                .map(|row| row.iter().filter(|cell| cell.symbol() == "#").count())
+                .filter(|&count| count > 1)
+                .map(|count| count - 1) // Run number prefix.
+                .collect();
+            assert_eq!(lengths.len(), 3);
+            assert_eq!(lengths[0], lengths[2] * 3);
+            assert_eq!(lengths[1], lengths[2] * 2);
         }
     }
 }
@@ -1540,4 +1624,18 @@ fn record_row_fits_at_80x24_and_40x12() {
     for line in narrow.lines() {
         assert_eq!(line.chars().count(), 40);
     }
+}
+
+#[test]
+fn trend_plot_heights_are_proportional_to_actual_medians() {
+    use crate::benchmark::history::TrendPoint;
+
+    let run_id = RunId::parse("20261201T100000000Z-00000001").unwrap();
+    let points = [0, 25, 100].map(|median_ns| TrendPoint {
+        run_id: run_id.clone(),
+        ts: "2026-12-01T10:00:00.000Z".into(),
+        median_ns,
+    });
+    let (_, _, heights) = super::trend::normalize_series(&points);
+    assert_eq!(heights, [0, 250, 1_000]);
 }

@@ -444,7 +444,7 @@ fn dashboard_reruns_the_original_part_after_browsing_elsewhere() {
     press(&mut picker, KeyCode::Tab);
     let output = screen(&mut picker, 60, 20);
     assert!(output.contains("Dashboard"));
-    assert!(output.contains("2025 / Day 12 · Part 2"));
+    assert!(output.contains("Day 12 / P2"));
     assert!(matches!(
         press(&mut picker, KeyCode::Char('R')),
         Some(Request::Run((2025, 12), Some(2)))
@@ -462,7 +462,7 @@ fn dashboard_shows_recent_part_timings_at_the_minimum_size() {
     assert!(press(&mut picker, KeyCode::Tab).is_none());
     for height in 10..=15 {
         let output = screen(&mut picker, 28, height);
-        assert!(output.contains("Last run · 2025-12 P1+2"), "{output}");
+        assert!(output.contains("Day 12 / P1+2 · Last run"), "{output}");
         assert!(output.contains("P1 1.00s · P2 2.00s"), "{output}");
     }
 }

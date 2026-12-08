@@ -1,8 +1,9 @@
+use super::super::components;
 use crate::cli::commands::tui::theme::Theme;
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
-    style::{Modifier, Style, Stylize},
+    style::{Style, Stylize},
     text::{Line, Span},
     widgets::{Paragraph, Wrap},
 };
@@ -12,7 +13,9 @@ use crate::application::benchmark_history::{NotRecordedReason, RecordMode, SkipR
 use crate::benchmark::history::{Comparability, PartBaselineOutcome, PhaseComparison};
 
 const DESCRIPTIVE_NOTE: &str = "Differences are descriptive and not attributable to a code change.";
-use crate::benchmark::{DEFAULT_ITERATIONS, DEFAULT_WARMUP, MAX_ITERATIONS, MAX_WARMUP};
+use crate::benchmark::{
+    DEFAULT_ITERATIONS, DEFAULT_WARMUP, MAX_ITERATIONS, MAX_WARMUP, Statistics,
+};
 use crate::cli::commands::tui::view::panel;
 
 use super::super::mouse::{Hit, Mouse};
@@ -27,6 +30,7 @@ pub(crate) fn draw(
     frame: &mut Frame<'_>,
     workspace: &mut BenchmarkWorkspace,
     task_cancelling: bool,
+    can_start: bool,
     area: Rect,
     mouse: &Mouse,
 ) {
@@ -42,29 +46,7 @@ pub(crate) fn draw(
         return;
     };
 
-    let width = usize::from(area.width);
-    let title = workspace_title(theme, puzzle, workspace.tab, width);
-    if !workspace.is_editing()
-        && workspace.in_flight.is_none()
-        && workspace.warnings_modal.is_none()
-    {
-        for (tab, label, key) in tab_labels(width) {
-            if tab != workspace.tab
-                && let Some(start) = title.find(label)
-            {
-                let x = u16::try_from(Span::raw(&title[..start]).width()).unwrap_or_default();
-                let width = u16::try_from(label.len()).unwrap_or_default();
-                mouse.region(
-                    Rect::new(area.x + 1 + x, area.y, width, 1),
-                    Hit::Key(crossterm::event::KeyCode::Char(key)),
-                );
-            }
-        }
-    }
-    let block = panel(theme, title);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-
+    let inner = draw_workspace_header(theme, frame, workspace, puzzle, area, mouse);
     if inner.is_empty() {
         return;
     }
@@ -75,7 +57,15 @@ pub(crate) fn draw(
     }
 
     if workspace.tab == BenchmarkTab::Run {
-        draw_run_tab(theme, frame, workspace, task_cancelling, inner, mouse);
+        draw_run_tab(
+            theme,
+            frame,
+            workspace,
+            task_cancelling,
+            can_start,
+            inner,
+            mouse,
+        );
         return;
     }
     let Some(inner) = draw_history_window_note(theme, frame, workspace, inner) else {
@@ -107,6 +97,66 @@ pub(crate) fn draw(
             );
         }
     }
+}
+
+fn draw_workspace_header(
+    theme: Theme,
+    frame: &mut Frame<'_>,
+    workspace: &BenchmarkWorkspace,
+    puzzle: (usize, usize),
+    area: Rect,
+    mouse: &Mouse,
+) -> Rect {
+    let width = usize::from(area.width);
+    let rich = area.width >= 64 && area.height >= 15;
+    let can_switch = !workspace.is_editing()
+        && workspace.in_flight.is_none()
+        && workspace.warnings_modal.is_none();
+    let mut inner;
+    if rich {
+        inner = components::shell_content(area);
+        components::take_top(&mut inner, 1);
+        let title = format!("BENCHMARK LAB / {} / Day {:02}", puzzle.0, puzzle.1);
+        frame.render_widget(
+            Line::styled(title, theme.text().bold()),
+            components::take_top(&mut inner, 1),
+        );
+        let chips = tab_labels(width).map(|(tab, name, key)| {
+            let selected = workspace.tab == tab;
+            let name = if tab == BenchmarkTab::Run && workspace.last_result.is_some() {
+                "Results"
+            } else {
+                name
+            };
+            (
+                components::tab_chip(theme, name, selected),
+                (can_switch && !selected).then_some(Hit::Key(crossterm::event::KeyCode::Char(key))),
+            )
+        });
+        let tabs = components::take_top(&mut inner, 1);
+        frame.render_widget(mouse.chips(tabs, chips), tabs);
+        components::take_top(&mut inner, 1);
+    } else {
+        let title = workspace_title(theme, puzzle, workspace.tab, width);
+        if can_switch {
+            for (tab, label, key) in tab_labels(width) {
+                if tab != workspace.tab
+                    && let Some(start) = title.find(label)
+                {
+                    let x = u16::try_from(Span::raw(&title[..start]).width()).unwrap_or_default();
+                    let width = u16::try_from(label.len()).unwrap_or_default();
+                    mouse.region(
+                        Rect::new(area.x + 1 + x, area.y, width, 1),
+                        Hit::Key(crossterm::event::KeyCode::Char(key)),
+                    );
+                }
+            }
+        }
+        let block = panel(theme, title);
+        inner = block.inner(area);
+        frame.render_widget(block, area);
+    }
+    inner
 }
 
 /// Explains what part of the history the History/Compare/Trend tabs cover.
@@ -254,6 +304,7 @@ fn draw_run_tab(
     frame: &mut Frame<'_>,
     workspace: &mut BenchmarkWorkspace,
     task_cancelling: bool,
+    can_start: bool,
     area: Rect,
     mouse: &Mouse,
 ) {
@@ -270,7 +321,7 @@ fn draw_run_tab(
         && (failed || matches!(workspace.run_focus, RunFocus::Part | RunFocus::Result));
 
     if hide_config_for_compact_result {
-        let body_lines = build_run_body_lines(theme, workspace, task_cancelling, width);
+        let body_lines = build_run_body_lines(theme, workspace, task_cancelling, width, false);
         let paragraph = Paragraph::new(body_lines).wrap(Wrap { trim: false });
         let max_scroll = paragraph
             .line_count(area.width)
@@ -288,55 +339,57 @@ fn draw_run_tab(
         && workspace.config.editing.is_none()
         && (failed || matches!(workspace.run_focus, RunFocus::Part | RunFocus::Result));
 
-    let config_lines = if compact_config {
-        vec![compact_config_line(theme, workspace, width)]
-    } else {
-        full_config_lines(theme, workspace, width)
-    };
-
-    let config_height = u16::try_from(config_lines.len()).unwrap_or(4);
-    if !compact_config && !workspace.is_editing() && workspace.in_flight.is_none() {
-        let warmup = 2 + u16::from(workspace.config.iterations_error.is_some());
-        let record = warmup + 1 + u16::from(workspace.config.warmup_error.is_some());
-        for (row, field) in [
-            (0, RunFocus::Part),
-            (1, RunFocus::Iterations),
-            (warmup, RunFocus::Warmup),
-            (record, RunFocus::Record),
-        ] {
-            if row < area.height {
-                mouse.region(
-                    Rect {
-                        y: area.y + row,
-                        height: 1,
-                        ..area
-                    },
-                    Hit::BenchmarkFocus(field),
-                );
-            }
-        }
-    }
-    if area.height <= config_height {
-        frame.render_widget(
-            Paragraph::new(config_lines).wrap(Wrap { trim: false }),
-            area,
-        );
-        return;
-    }
-
-    let [config_area, result_area] =
-        Layout::vertical([Constraint::Length(config_height), Constraint::Min(1)]).areas(area);
-
-    frame.render_widget(
-        Paragraph::new(config_lines).wrap(Wrap { trim: false }),
-        config_area,
+    let mut result_area = draw_run_form(
+        theme,
+        frame,
+        workspace,
+        area,
+        mouse,
+        compact_config,
+        has_output,
     );
-
+    if result_area.height >= 2
+        && can_start
+        && (!has_output || result_area.height >= 17)
+        && workspace.in_flight.is_none()
+        && !workspace.is_editing()
+    {
+        let action = components::action_chip(theme, "Enter", "Run benchmark", true);
+        let row = components::take_top(&mut result_area, 1);
+        frame.render_widget(
+            mouse.chips(
+                row,
+                [(action, Some(Hit::Key(crossterm::event::KeyCode::Enter)))],
+            ),
+            row,
+        );
+    }
+    let metrics_in_cards = result_area.width >= 84
+        && result_area.height >= 12
+        && workspace.in_flight.is_none()
+        && workspace.config.editing.is_none()
+        && matches!(
+            workspace.last_outcome_banner,
+            None | Some(RunOutcomeBanner::Completed)
+        )
+        && !workspace.result_details
+        && workspace
+            .last_result
+            .as_ref()
+            .is_some_and(|result| draw_result_metrics(theme, frame, result, &mut result_area));
+    if workspace.last_result.is_none()
+        && workspace.last_outcome_banner.is_none()
+        && workspace.in_flight.is_none()
+        && !workspace.is_editing()
+    {
+        draw_latest_record(theme, frame, workspace, &mut result_area);
+    }
     let body_lines = build_run_body_lines(
         theme,
         workspace,
         task_cancelling,
         usize::from(result_area.width),
+        metrics_in_cards,
     );
     let paragraph = Paragraph::new(body_lines).wrap(Wrap { trim: false });
     let max_scroll = paragraph
@@ -346,6 +399,52 @@ fn draw_run_tab(
         .result_scroll
         .min(u16::try_from(max_scroll).unwrap_or(u16::MAX));
     frame.render_widget(paragraph.scroll((workspace.result_scroll, 0)), result_area);
+}
+
+fn draw_run_form(
+    theme: Theme,
+    frame: &mut Frame<'_>,
+    workspace: &BenchmarkWorkspace,
+    area: Rect,
+    mouse: &Mouse,
+    compact_config: bool,
+    has_output: bool,
+) -> Rect {
+    let width = usize::from(area.width);
+    let mut result_area = area;
+    if compact_config {
+        let row = components::take_top(&mut result_area, 1);
+        frame.render_widget(compact_config_line(theme, workspace, width), row);
+        if !workspace.is_editing() && workspace.in_flight.is_none() {
+            mouse.region(row, Hit::BenchmarkFocus(RunFocus::Part));
+        }
+    } else {
+        let roomy = area.width >= 64 && area.height >= 15 && (!has_output || area.height >= 23);
+        let config_height = 4
+            + u16::from(workspace.config.iterations_error.is_some())
+            + u16::from(workspace.config.warmup_error.is_some());
+        let form_width = area.width.min(64);
+        let form = Rect::new(area.x, area.y, form_width, area.height);
+        let form = if roomy {
+            let outer = Rect {
+                height: config_height + 2,
+                ..form
+            };
+            let block = components::filled_panel(theme, " RUN OPTIONS ", true);
+            let inner = block.inner(outer);
+            frame.render_widget(block, outer);
+            components::take_top(&mut result_area, outer.height + 1);
+            inner
+        } else {
+            components::take_top(&mut result_area, config_height);
+            Rect {
+                height: config_height.min(form.height),
+                ..form
+            }
+        };
+        draw_run_options(theme, frame, workspace, form, mouse);
+    }
+    result_area
 }
 
 fn compact_config_line(
@@ -371,110 +470,257 @@ fn compact_config_line(
     Line::from(format::truncate_ellipsis(theme, &text, width))
 }
 
-fn full_config_lines(
+fn draw_run_options(
     theme: Theme,
+    frame: &mut Frame<'_>,
     workspace: &BenchmarkWorkspace,
-    width: usize,
-) -> Vec<Line<'static>> {
-    let focus = workspace.run_focus;
-    let editing = workspace.config.editing;
-    let selected_style = Style::new().add_modifier(Modifier::REVERSED);
-
-    let prefix = |field| {
-        if focus == field {
-            theme.icons.highlight
+    mut area: Rect,
+    mouse: &Mouse,
+) {
+    let config = &workspace.config;
+    let (left, right) = if theme.is_ascii() {
+        ("<", ">")
+    } else {
+        ("◀", "▶")
+    };
+    let part = format!("{left} {} {right}", config.part.label());
+    let iter = format!("[{}]", config.iterations_text);
+    let warm = format!("[{}]", config.warmup_text);
+    let record = if workspace.demo || config.record == RecordMode::Skip {
+        "[No]"
+    } else {
+        "[Yes]"
+    };
+    let wide = area.width >= 52;
+    let numeric_hint = |field, text: &str, default, min, max| {
+        if config.editing == Some(field) {
+            "[editing]".to_owned()
+        } else if text.trim().is_empty() {
+            format!("(default {default})")
+        } else if wide {
+            format!("({min}..={max}, e edit)")
         } else {
-            "  "
+            "(e edit)".to_owned()
         }
     };
-    let part_prefix = prefix(RunFocus::Part);
-    let part_hint = theme.chrome(if width < 52 {
-        "(←/→)"
+    let rows = [
+        (
+            RunFocus::Part,
+            "Part:",
+            part.as_str(),
+            theme
+                .chrome(if wide {
+                    "(←/→ or Tab)"
+                } else {
+                    "(←/→)"
+                })
+                .into_owned(),
+            None,
+        ),
+        (
+            RunFocus::Iterations,
+            "Iterations:",
+            iter.as_str(),
+            numeric_hint(
+                ConfigField::Iterations,
+                &config.iterations_text,
+                DEFAULT_ITERATIONS,
+                1,
+                MAX_ITERATIONS,
+            ),
+            config.iterations_error.as_deref(),
+        ),
+        (
+            RunFocus::Warmup,
+            "Warmup:",
+            warm.as_str(),
+            numeric_hint(
+                ConfigField::Warmup,
+                &config.warmup_text,
+                DEFAULT_WARMUP,
+                0,
+                MAX_WARMUP,
+            ),
+            config.warmup_error.as_deref(),
+        ),
+        (
+            RunFocus::Record,
+            "Record:",
+            record,
+            theme
+                .chrome(if workspace.demo {
+                    "(demo: not recorded)"
+                } else if wide {
+                    "(Space/←/→ toggle)"
+                } else {
+                    "(Space/←/→)"
+                })
+                .into_owned(),
+            None,
+        ),
+    ];
+    for (field, label, value, hint, error) in rows {
+        let row = components::take_top(&mut area, 1);
+        let focused = workspace.run_focus == field;
+        if focused {
+            frame.buffer_mut().set_style(row, theme.selection);
+        }
+        frame.render_widget(run_option_line(theme, label, value, &hint, focused), row);
+        if !workspace.is_editing() && workspace.in_flight.is_none() {
+            mouse.region(row, Hit::BenchmarkFocus(field));
+        }
+        if let Some(error) = error {
+            let line = Line::styled(format!("  ! {error}"), theme.warning);
+            frame.render_widget(line, components::take_top(&mut area, 1));
+        }
+    }
+}
+
+fn run_option_line<'a>(
+    theme: Theme,
+    label: &str,
+    value: &'a str,
+    hint: &str,
+    focused: bool,
+) -> Line<'a> {
+    let marker = if focused { theme.icons.highlight } else { "  " };
+    let value_style = if focused {
+        theme.surfaces.info_fill
     } else {
-        "(←/→ or Tab)"
-    });
-    let part_text = format!(
-        "{part_prefix}Part: {} {part_hint}",
-        workspace.config.part.label()
+        theme.surfaces.elevated
+    };
+    Line::from(vec![
+        Span::styled(marker, theme.accent),
+        Span::styled(format!("{label:<12}"), theme.text().bold()),
+        Span::styled(value, value_style.bold()),
+        Span::styled(format!(" {hint}"), theme.muted),
+    ])
+}
+
+fn draw_result_metrics(
+    theme: Theme,
+    frame: &mut Frame<'_>,
+    result: &BenchmarkResultView,
+    area: &mut Rect,
+) -> bool {
+    let [day] = result.days.as_slice() else {
+        return false;
+    };
+    let metrics = day
+        .parts
+        .iter()
+        .filter_map(|part| match part.outcome {
+            super::BenchmarkPartOutcomeView::Completed { parse, execute } => Some([
+                (format!("P{} PARSE MEDIAN", part.part), parse, theme.info),
+                (
+                    format!("P{} EXEC MEDIAN", part.part),
+                    execute,
+                    theme.success,
+                ),
+            ]),
+            super::BenchmarkPartOutcomeView::Failed(_) => None,
+        })
+        .flatten()
+        .collect::<Vec<_>>();
+    if metrics.is_empty() {
+        return false;
+    }
+    components::take_top(area, 1);
+    draw_metric_cards(theme, frame, area, metrics);
+    true
+}
+
+fn draw_latest_record(
+    theme: Theme,
+    frame: &mut Frame<'_>,
+    workspace: &BenchmarkWorkspace,
+    area: &mut Rect,
+) {
+    if area.height < 6 {
+        return;
+    }
+    let Some((year, day)) = workspace.puzzle else {
+        return;
+    };
+    let year = u16::try_from(year).unwrap_or_default();
+    let day = u8::try_from(day).unwrap_or_default();
+    let part = workspace.config.part.as_option_u8();
+    let Some(record) = workspace
+        .records
+        .iter()
+        .filter(|record| {
+            record.parts.iter().any(|entry| {
+                entry.year == year && entry.day == day && part.is_none_or(|part| part == entry.part)
+            })
+        })
+        .max_by(|a, b| a.cmp_chronological(b))
+    else {
+        return;
+    };
+
+    let metrics: Vec<_> = record
+        .parts
+        .iter()
+        .filter(|entry| {
+            entry.year == year && entry.day == day && part.is_none_or(|part| part == entry.part)
+        })
+        .flat_map(|entry| {
+            [
+                ("PARSE", entry.parse.measured(), theme.info),
+                ("EXEC", entry.execute.measured(), theme.success),
+            ]
+            .into_iter()
+            .filter_map(|(phase, stats, tone)| {
+                stats.map(|stats| (format!("P{} {phase} MEDIAN", entry.part), *stats, tone))
+            })
+        })
+        .collect();
+    if metrics.is_empty() {
+        return;
+    }
+    let title = format!(
+        "LATEST RECORDED RUN  {}",
+        format::timestamp_compact(&record.recorded_at)
     );
-    let mut part_line = Line::from(format::truncate_ellipsis(theme, &part_text, width));
-    if focus == RunFocus::Part {
-        part_line = part_line.style(selected_style);
-    }
-
-    let iter_prefix = prefix(RunFocus::Iterations);
-    let iter_val = &workspace.config.iterations_text;
-    let iter_hint = if editing == Some(ConfigField::Iterations) {
-        "[editing]"
-    } else if iter_val.trim().is_empty() {
-        &format!("(default {DEFAULT_ITERATIONS})")
-    } else if width >= 58 {
-        &format!("(1..={MAX_ITERATIONS}, e edit)")
+    components::take_top(area, 1);
+    let heading = components::take_top(area, 1);
+    frame.render_widget(Line::styled(title, theme.muted.bold()), heading);
+    if area.width >= 84 {
+        draw_metric_cards(theme, frame, area, metrics);
     } else {
-        "(e edit)"
-    };
-    let iter_text = format!("{iter_prefix}Iterations: [{iter_val}] {iter_hint}");
-    let mut iter_line = Line::from(format::truncate_ellipsis(theme, &iter_text, width));
-    if focus == RunFocus::Iterations {
-        iter_line = iter_line.style(selected_style);
+        for (label, stats, tone) in metrics {
+            let text = format!(
+                "{label}  {}{}{} samples",
+                format::duration(stats.median_ns),
+                theme.icons.separator,
+                stats.samples
+            );
+            frame.render_widget(Line::styled(text, tone), components::take_top(area, 1));
+        }
     }
+}
 
-    let warm_prefix = prefix(RunFocus::Warmup);
-    let warm_val = &workspace.config.warmup_text;
-    let warm_hint = if editing == Some(ConfigField::Warmup) {
-        "[editing]"
-    } else if warm_val.trim().is_empty() {
-        &format!("(default {DEFAULT_WARMUP})")
-    } else if width >= 58 {
-        &format!("(0..={MAX_WARMUP}, e edit)")
-    } else {
-        "(e edit)"
-    };
-    let warm_text = format!("{warm_prefix}Warmup:     [{warm_val}] {warm_hint}");
-    let mut warm_line = Line::from(format::truncate_ellipsis(theme, &warm_text, width));
-    if focus == RunFocus::Warmup {
-        warm_line = warm_line.style(selected_style);
-    }
-
-    let record_prefix = prefix(RunFocus::Record);
-    let record_text = if workspace.demo {
-        format!("{record_prefix}Record:     [No] (demo: not recorded)")
-    } else {
-        let value = if workspace.config.record == RecordMode::Record {
-            "Yes"
-        } else {
-            "No"
-        };
-        let hint = theme.chrome(if width < 52 {
-            "(Space/←/→)"
-        } else {
-            "(Space/←/→ toggle)"
-        });
-        format!("{record_prefix}Record:     [{value}] {hint}")
-    };
-    let mut record_line = Line::from(format::truncate_ellipsis(theme, &record_text, width));
-    if focus == RunFocus::Record {
-        record_line = record_line.style(selected_style);
-    }
-
-    let mut lines = vec![part_line, iter_line];
-    if let Some(err) = &workspace.config.iterations_error {
-        lines.push(Line::from(format::truncate_ellipsis(
+fn draw_metric_cards(
+    theme: Theme,
+    frame: &mut Frame<'_>,
+    area: &mut Rect,
+    metrics: Vec<(String, Statistics, Style)>,
+) {
+    let cards = components::take_top(area, 4);
+    let columns = Layout::horizontal(vec![Constraint::Fill(1); metrics.len()])
+        .spacing(1)
+        .split(cards);
+    for ((label, stats, tone), &column) in metrics.into_iter().zip(columns.iter()) {
+        components::metric_card(
+            frame,
+            column,
             theme,
-            &format!("  ! {err}"),
-            width,
-        )));
+            label.into(),
+            format::duration(stats.median_ns),
+            format!("{} samples", stats.samples),
+            tone,
+        );
     }
-    lines.push(warm_line);
-    if let Some(err) = &workspace.config.warmup_error {
-        lines.push(Line::from(format::truncate_ellipsis(
-            theme,
-            &format!("  ! {err}"),
-            width,
-        )));
-    }
-    lines.push(record_line);
-    lines
 }
 
 fn build_run_body_lines(
@@ -482,6 +728,7 @@ fn build_run_body_lines(
     workspace: &BenchmarkWorkspace,
     task_cancelling: bool,
     width: usize,
+    metrics_in_cards: bool,
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
 
@@ -527,17 +774,14 @@ fn build_run_body_lines(
     }
 
     if let Some(result) = &workspace.last_result {
-        lines.extend(result_lines(theme, result, workspace.result_details, width));
-    } else if workspace.last_outcome_banner.is_none() {
-        lines.push(Line::default());
-        let action = if workspace.demo {
-            "Press Enter or s to run synthetic demo benchmark."
-        } else {
-            "Press Enter or s to run benchmark (defaults: 100 iters, 10 warmup)."
-        };
-        lines.push(Line::from(format::truncate_ellipsis(theme, action, width)));
+        lines.extend(result_lines(
+            theme,
+            result,
+            workspace.result_details,
+            width,
+            metrics_in_cards,
+        ));
     }
-
     lines
 }
 
@@ -546,6 +790,7 @@ fn result_lines(
     result: &BenchmarkResultView,
     show_details: bool,
     width: usize,
+    metrics_in_cards: bool,
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     lines.push(
@@ -562,7 +807,14 @@ fn result_lines(
         width,
     )));
 
-    append_result_days(theme, &mut lines, result, show_details, width);
+    append_result_days(
+        theme,
+        &mut lines,
+        result,
+        show_details,
+        width,
+        metrics_in_cards,
+    );
     append_result_comparison(theme, &mut lines, result, width);
 
     if show_details && !result.diagnostics.trim().is_empty() {
@@ -585,6 +837,7 @@ fn append_result_days(
     result: &BenchmarkResultView,
     show_details: bool,
     width: usize,
+    metrics_in_cards: bool,
 ) {
     for day in &result.days {
         if let Some(failure) = day.input_failure {
@@ -600,8 +853,10 @@ fn append_result_days(
             match &part.outcome {
                 super::BenchmarkPartOutcomeView::Completed { parse, execute } => {
                     lines.push(Line::from(format!("Part {}  [OK]", part.part)).bold());
-                    append_phase_stats(theme, lines, "Parse  ", *parse, show_details, width);
-                    append_phase_stats(theme, lines, "Execute", *execute, show_details, width);
+                    if !metrics_in_cards {
+                        append_phase_stats(theme, lines, "Parse  ", *parse, show_details, width);
+                        append_phase_stats(theme, lines, "Execute", *execute, show_details, width);
+                    }
                 }
                 super::BenchmarkPartOutcomeView::Failed(failure) => {
                     let msg = format!(

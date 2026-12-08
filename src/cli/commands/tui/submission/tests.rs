@@ -703,3 +703,16 @@ fn submission_worker_reloads_verified_star_and_updates_configured_readme() {
     assert!(readme.starts_with("Project introduction\n") && readme.ends_with("Project notes\n"));
     assert!(!readme.contains("Old progress") && !readme.contains(ANSWER));
 }
+
+#[test]
+fn confirmation_shows_full_details_at_50_columns() {
+    let world = World::new();
+    let mut picker = solved();
+    confirming(&world, &mut picker);
+    let display = screen(&mut picker, 50, 20);
+    for expected in ["Account ", "Day 12", "Part 1", "Answer:", "Type yes"] {
+        assert!(display.contains(expected), "{expected}: {display}");
+    }
+    text(&mut picker, "yes");
+    assert!(send(&mut picker, KeyCode::Enter).is_some());
+}

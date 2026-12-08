@@ -211,7 +211,7 @@ fn dashboard_shows_recent_executions_and_warnings() {
         for expected in [
             "! synthetic project warning",
             "! Star confirmations",
-            "2025-12 P1 · Cancelled",
+            "Day 12 / P1 · Cancelled",
         ] {
             assert!(frame.contains(expected), "{expected}: {frame}");
         }
@@ -394,5 +394,60 @@ fn long_stale_answer_has_a_scrollable_detail_and_copies_exactly() {
     assert!(
         bottom.contains("last line with trailing spaces  "),
         "{bottom}"
+    );
+}
+
+#[test]
+fn narrow_workspace_keeps_diagnostics_and_recovery_with_retained_answers() {
+    let mut picker = loaded_picker();
+    show_solver_result(&mut picker, 2, [Some("retained answer"), None]);
+    press(&mut picker, KeyCode::Esc);
+    let failed = task(Request::Run((2025, 12), Some(1)), |_| {
+        Err("synthetic run error".into())
+    });
+    picker.task_started(&failed);
+    picker.finish_task(failed);
+    press(&mut picker, KeyCode::Esc);
+    let frame = screen(&mut picker, 50, 20);
+    for expected in [
+        "retained answer",
+        "STALE",
+        "synthetic run error",
+        "Logs",
+        "Retry",
+    ] {
+        assert!(frame.contains(expected), "{expected}: {frame}");
+    }
+}
+
+#[test]
+fn standard_dashboard_fits_three_row_tiles_and_recent_activity() {
+    use super::super::{mouse::Hit, view};
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let mut picker = Picker::new(true);
+    press(&mut picker, KeyCode::Tab);
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal
+        .draw(|frame| view::draw(frame, &mut picker, None))
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    let activity = buffer
+        .content
+        .chunks_exact(usize::from(buffer.area.width))
+        .any(|row| {
+            row.iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect::<String>()
+                .contains("Day 07 / P2 · Ran OK")
+        });
+    assert!(activity, "recent activity must fit below the calendar");
+    assert!(
+        picker
+            .mouse
+            .hits
+            .borrow()
+            .iter()
+            .any(|(area, hit)| { matches!(hit, Hit::Day(_)) && area.height == 3 })
     );
 }

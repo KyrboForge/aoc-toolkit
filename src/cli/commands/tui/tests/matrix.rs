@@ -24,7 +24,7 @@ fn every_screen_draws_at_every_size_in_every_theme() {
         (&[KeyCode::Char('l')], "Console"),
         (&[KeyCode::Char(',')], "Settings"),
         (&[KeyCode::Char('a')], "Support"),
-        (&[KeyCode::Char(':')], "Actions"),
+        (&[KeyCode::Char(':')], "Command palette"),
         (&[KeyCode::Char('?')], "Keyboard shortcuts"),
         (&[KeyCode::Char('b')], "Bench"),
         (&[KeyCode::Char('S')], "Submit answer"),
@@ -40,7 +40,12 @@ fn every_screen_draws_at_every_size_in_every_theme() {
             }
             for (width, height) in [(28, 10), (80, 24), (140, 40)] {
                 let frame = screen(&mut picker, width, height);
-                assert!(frame.contains(title), "{title} {width}x{height}: {frame}");
+                let heading = if title == "Console" && width >= 80 {
+                    "LIVE CONSOLE"
+                } else {
+                    title
+                };
+                assert!(frame.contains(heading), "{title} {width}x{height}: {frame}");
                 assert!(!ascii || frame.is_ascii(), "{title}: {frame}");
             }
         }

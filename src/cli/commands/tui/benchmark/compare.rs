@@ -1,18 +1,19 @@
 use crate::cli::commands::tui::theme::Theme;
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{Constraint, Layout, Rect},
     style::Stylize,
-    text::Line,
+    text::{Line, Span},
     widgets::{Paragraph, Wrap},
 };
 
 use crate::benchmark::history::{
-    BenchmarkRecord, Comparability, ComparePolicy, Comparison, HistoryFilter, Metadata,
+    BenchmarkRecord, Change, Comparability, ComparePolicy, Comparison, HistoryFilter, Metadata,
     PartBaselineOutcome, PhaseComparison, Reason, RunId, compare_scoped, select_baselines,
 };
 use crate::cli::commands::tui::picker::Puzzle;
 
+use super::super::components;
 use super::format;
 use super::history::HistoryPartFilter;
 
@@ -189,24 +190,22 @@ pub(crate) fn draw(
         return;
     }
     let runs = puzzle_runs_newest_first(records, puzzle);
-    let width = usize::from(area.width);
-
+    let mut area = area;
     let lines = if runs.is_empty() {
         vec![
             Line::from("No benchmarks recorded for this puzzle yet."),
-            Line::from("Action: [s] Start a benchmark"),
+            Line::from("Action: [s] Start benchmark"),
         ]
     } else if runs.len() == 1 {
         vec![
             Line::from("Only 1 benchmark recorded for this puzzle."),
-            Line::from("Record a second run or run again with [s] to compare."),
+            Line::from("Record a second run or run again [s] to compare."),
         ]
     } else if let Some(resolved) = resolve_comparison(records, puzzle, state) {
-        build_comparison_lines(theme, &resolved, state, width)
+        comparison_lines(theme, frame, &resolved, state, &mut area)
     } else {
         vec![Line::from("Unable to resolve baseline and target runs.")]
     };
-
     let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
     let max_scroll = paragraph
         .line_count(area.width)
@@ -217,157 +216,209 @@ pub(crate) fn draw(
     frame.render_widget(paragraph.scroll((state.scroll, 0)), area);
 }
 
-fn build_comparison_lines(
+fn comparison_lines(
     theme: Theme,
+    frame: &mut Frame<'_>,
     resolved: &ResolvedComparison<'_>,
     state: &CompareViewState,
-    width: usize,
+    area: &mut Rect,
 ) -> Vec<Line<'static>> {
+    let scope = Line::styled(
+        format!(
+            "Scope: {} {}",
+            state.part_filter.label(),
+            theme.chrome("(Tab part · ←/→ cycle baseline)")
+        ),
+        theme.muted,
+    );
+    let narrow = area.width < 76;
+    let rich = !narrow && area.height >= 14;
+    // Small views lead with the verdicts; identity details follow below the fold.
+    let compact = narrow || area.height < 10;
+    let cards = [("Baseline", resolved.baseline), ("Target", resolved.target)];
     let mut lines = Vec::new();
-    append_header_lines(theme, &mut lines, resolved, state, width);
-    append_comparability_lines(theme, &mut lines, resolved, width);
-    if width >= 52 {
-        lines.push(Line::default());
+    let mut metadata = Vec::new();
+    if rich {
+        frame.render_widget(scope, components::take_top(area, 1));
+        let pair = components::take_top(area, 4);
+        let columns = Layout::horizontal([Constraint::Fill(1); 2])
+            .spacing(2)
+            .split(pair);
+        for ((label, record), &column) in cards.into_iter().zip(columns.iter()) {
+            let block = components::filled_panel(
+                theme,
+                format!(" {} ", label.to_uppercase()),
+                label == "Target",
+            );
+            let inner = block.inner(column);
+            let mut record = record_lines(theme, "", record);
+            for line in &mut record {
+                *line = Line::styled(
+                    format::truncate_ellipsis(theme, &line.to_string(), usize::from(inner.width)),
+                    line.style,
+                );
+            }
+            frame.render_widget(Paragraph::new(record.to_vec()).block(block), column);
+        }
+        components::take_top(area, 1);
+    } else if compact {
+        lines.push(Line::styled(
+            format!(
+                "{} -> {}",
+                format::short_run_id(&resolved.baseline.run_id),
+                format::short_run_id(&resolved.target.run_id),
+            ),
+            theme.surfaces.elevated.bold(),
+        ));
+        for (label, record) in cards {
+            let [_, environment] = record_lines(theme, label, record);
+            metadata.push(Line::from(format!("{label}: {environment}")));
+        }
+        metadata.push(Line::from(format!("Scope: {}", state.part_filter.label())));
+    } else {
+        for (label, record) in cards {
+            lines.extend(record_lines(theme, label, record));
+        }
+        lines.push(scope);
     }
-    append_parts_lines(theme, &mut lines, resolved, width);
+
+    let caveats = comparability_lines(theme, resolved);
+    let warning = !matches!(
+        &resolved.comparison.comparability,
+        Comparability::Comparable
+    );
+    let panel = components::warning_panel(theme, caveats.clone());
+    let panel_height = u16::try_from(panel.line_count(area.width)).unwrap_or(u16::MAX);
+    if rich && warning && panel_height + 5 <= area.height {
+        frame.render_widget(panel, components::take_top(area, panel_height));
+        components::take_top(area, 1);
+    } else {
+        let tone = if warning {
+            theme.surfaces.warning_fill
+        } else {
+            theme.success
+        };
+        lines.extend(caveats.into_iter().map(|line| line.style(tone)));
+    }
+
+    append_parts_lines(theme, &mut lines, &mut metadata, resolved, area.width);
+    lines.extend(metadata);
     if state.show_details {
-        append_detail_lines(theme, &mut lines, resolved, width);
+        append_detail_lines(theme, &mut lines, resolved);
     }
     lines
 }
 
-fn append_header_lines(
-    theme: Theme,
-    lines: &mut Vec<Line<'static>>,
-    resolved: &ResolvedComparison<'_>,
-    state: &CompareViewState,
-    width: usize,
-) {
-    if width < 52 {
-        lines.push(Line::from(format::truncate_ellipsis(
-            theme,
-            &format!(
-                "{} -> {} ({})",
-                format::short_run_id(&resolved.baseline.run_id),
-                format::short_run_id(&resolved.target.run_id),
-                state.part_filter.label()
+fn record_lines(theme: Theme, label: &str, record: &BenchmarkRecord) -> [Line<'static>; 2] {
+    let id = format::short_run_id(&record.run_id);
+    let identity = if label.is_empty() {
+        id
+    } else {
+        format!("{label}: {id}")
+    };
+    [
+        Line::styled(identity, theme.surfaces.elevated.bold()),
+        Line::styled(
+            format!(
+                "{}{sep}{}{sep}{}/{}",
+                format::timestamp_tight(&record.recorded_at),
+                format::sanitize_single_line(&record.profile),
+                format::sanitize_single_line(&record.environment.os),
+                format::sanitize_single_line(&record.environment.arch),
+                sep = theme.icons.separator,
             ),
-            width,
-        )));
-        return;
-    }
-
-    let base_line = format!(
-        "Baseline: {} ({}, {}, {}/{})",
-        format::short_run_id(&resolved.baseline.run_id),
-        format::timestamp_tight(&resolved.baseline.recorded_at),
-        format::sanitize_single_line(&resolved.baseline.profile),
-        format::sanitize_single_line(&resolved.baseline.environment.os),
-        format::sanitize_single_line(&resolved.baseline.environment.arch),
-    );
-    let tgt_line = format!(
-        "Target:   {} ({}, {}, {}/{})",
-        format::short_run_id(&resolved.target.run_id),
-        format::timestamp_tight(&resolved.target.recorded_at),
-        format::sanitize_single_line(&resolved.target.profile),
-        format::sanitize_single_line(&resolved.target.environment.os),
-        format::sanitize_single_line(&resolved.target.environment.arch),
-    );
-    lines.push(Line::from(format::truncate_ellipsis(
-        theme, &base_line, width,
-    )));
-    lines.push(Line::from(format::truncate_ellipsis(
-        theme, &tgt_line, width,
-    )));
-    lines.push(Line::from(format::truncate_ellipsis(
-        theme,
-        &format!(
-            "Scope: {}  {}",
-            state.part_filter.label(),
-            theme.chrome("(Tab part · ←/→ cycle baseline)")
+            theme.muted,
         ),
-        width,
-    )));
+    ]
 }
 
-fn append_comparability_lines(
-    theme: Theme,
-    lines: &mut Vec<Line<'static>>,
-    resolved: &ResolvedComparison<'_>,
-    width: usize,
-) {
+fn comparability_lines(theme: Theme, resolved: &ResolvedComparison<'_>) -> Vec<Line<'static>> {
     let cmp = &resolved.comparison;
-    match &cmp.comparability {
-        Comparability::Comparable => {
-            lines.push(Line::from("Comparability: Comparable").bold());
-        }
+    let mut lines = match &cmp.comparability {
+        Comparability::Comparable => vec![Line::from("Comparability: Comparable").bold()],
         Comparability::WithCaveats(caveats) => {
-            lines.push(
-                Line::from(format!("Comparability: With caveats ({})", caveats.len())).bold(),
+            let mut lines =
+                vec![Line::from(format!("Comparability: With caveats ({})", caveats.len())).bold()];
+            lines.extend(
+                caveats
+                    .iter()
+                    .map(|caveat| Line::from(format!(" ! {caveat}"))),
             );
-            for caveat in caveats {
-                lines.push(Line::from(format::truncate_ellipsis(
-                    theme,
-                    &format!("  ! {caveat}"),
-                    width,
-                )));
-            }
+            lines
         }
         Comparability::NotValid(reasons) => {
-            lines.push(Line::from("Comparability: Not valid").bold());
-            for reason in reasons {
-                lines.push(Line::from(format::truncate_ellipsis(
-                    theme,
-                    &format!("  x {reason}"),
-                    width,
-                )));
-            }
+            let mut lines = vec![Line::from("Comparability: Not valid").bold()];
+            lines.extend(
+                reasons
+                    .iter()
+                    .map(|reason| Line::from(format!(" x {reason}"))),
+            );
+            lines
         }
-    }
-
+    };
     if cmp.cross_environment_caveat {
         lines.push(
-            Line::from(format::truncate_ellipsis(
-                theme,
-                &theme.chrome("! CROSS-ENVIRONMENT COMPARISON: raw deltas only — NO verdict"),
-                width,
-            ))
+            Line::from(
+                theme.chrome("! CROSS-ENVIRONMENT COMPARISON: raw deltas only — NO verdict"),
+            )
             .bold(),
         );
     } else if resolved.needs_cross_env_confirm {
-        lines.push(
-            Line::from(format::truncate_ellipsis(
-                theme,
-                "[y] Confirm cross-environment raw comparison (no verdict)",
-                width,
-            ))
-            .bold(),
-        );
+        lines.push(Line::from("[y] Confirm cross-environment raw comparison (no verdict)").bold());
+    } else if !cmp.comparability.verdicts_allowed() {
+        lines.push(Line::raw("No performance verdict").bold());
     }
+    lines
 }
 
 fn append_parts_lines(
     theme: Theme,
     lines: &mut Vec<Line<'static>>,
+    full: &mut Vec<Line<'static>>,
     resolved: &ResolvedComparison<'_>,
-    width: usize,
+    width: u16,
 ) {
     let cmp = &resolved.comparison;
     if cmp.parts.is_empty() {
-        if resolved.needs_cross_env_confirm {
-            lines.push(Line::from(
-                "Measurements hidden until cross-environment comparison is confirmed [y].",
-            ));
+        lines.push(Line::from(if resolved.needs_cross_env_confirm {
+            "Measurements hidden until cross-environment comparison is confirmed [y]."
         } else {
-            lines.push(Line::from("No matching parts for the selected filter."));
-        }
+            "No matching parts for the selected filter."
+        }));
         return;
     }
-
+    let aligned = width >= 76;
     for part in &cmp.parts {
-        lines.push(Line::from(format!("Part {}", part.part)).bold());
-        lines.push(phase_line(theme, "Parse  ", &part.parse, width));
-        lines.push(phase_line(theme, "Execute", &part.execute, width));
+        let heading = if aligned {
+            format!(
+                "{:<10}{:>14}{:>14}  DELTA",
+                format!("Part {}", part.part),
+                "BASELINE",
+                "TARGET"
+            )
+        } else {
+            format!("Part {}", part.part)
+        };
+        lines.push(components::table_header(theme, Line::from(heading)));
+        for (label, phase) in [("Parse:", &part.parse), ("Execute:", &part.execute)] {
+            append_phase(theme, lines, label, phase, aligned);
+            if let PhaseComparison::Measured {
+                baseline_median_ns,
+                target_median_ns,
+                delta_ns,
+                ..
+            } = phase
+                && !aligned
+            {
+                full.push(Line::raw(format!(
+                    "P{} {label} {} -> {} {}",
+                    part.part,
+                    format::duration(*baseline_median_ns),
+                    format::duration(*target_median_ns),
+                    format::signed_delta(*delta_ns),
+                )));
+            }
+        }
     }
 }
 
@@ -375,65 +426,85 @@ fn append_detail_lines(
     theme: Theme,
     lines: &mut Vec<Line<'static>>,
     resolved: &ResolvedComparison<'_>,
-    width: usize,
 ) {
     lines.push(Line::default());
-    lines.push(Line::from("Comparison details").bold());
-    lines.push(Line::from(format::truncate_ellipsis(
+    lines.push(components::table_header(
         theme,
-        &format!(
-            "  Iterations: {} vs {}{}Warmup: {} vs {}",
-            resolved.baseline.selection.iterations,
-            resolved.target.selection.iterations,
-            theme.icons.separator,
-            resolved.baseline.selection.warmup,
-            resolved.target.selection.warmup,
-        ),
-        width,
+        Line::raw("Comparison details"),
+    ));
+    lines.push(Line::from(format!(
+        "Iterations: {} -> {}{sep}Warmup: {} -> {}",
+        resolved.baseline.selection.iterations,
+        resolved.target.selection.iterations,
+        resolved.baseline.selection.warmup,
+        resolved.target.selection.warmup,
+        sep = theme.icons.separator,
     )));
-    lines.push(Line::from(format::truncate_ellipsis(
-        theme,
-        &format!(
-            "  Runtime: {} vs {}",
-            metadata_label(&resolved.baseline.runtime),
-            metadata_label(&resolved.target.runtime),
-        ),
-        width,
+    lines.push(Line::from(format!(
+        "Runtime: {} -> {}",
+        metadata_label(&resolved.baseline.runtime),
+        metadata_label(&resolved.target.runtime),
     )));
-    lines.push(Line::from(format::truncate_ellipsis(
-        theme,
-        &format!(
-            "  Hardware: {} vs {}",
-            metadata_label(&resolved.baseline.environment.hardware),
-            metadata_label(&resolved.target.environment.hardware),
-        ),
-        width,
+    lines.push(Line::from(format!(
+        "Hardware: {} -> {}",
+        metadata_label(&resolved.baseline.environment.hardware),
+        metadata_label(&resolved.target.environment.hardware),
     )));
 }
 
-fn phase_line(theme: Theme, label: &str, phase: &PhaseComparison, width: usize) -> Line<'static> {
-    let text = match phase {
-        PhaseComparison::Measured {
-            baseline_median_ns,
-            target_median_ns,
-            delta_ns,
-            percent,
-            verdict,
-        } => {
-            let base = format::duration(*baseline_median_ns);
-            let tgt = format::duration(*target_median_ns);
-            let delta = format::signed_delta(*delta_ns);
-            let pct = format::percent_label(*percent);
-            let v = format::verdict_label(theme, *verdict);
-            if width < 52 {
-                format!("  {label}: {tgt} ({pct}) {v}")
-            } else {
-                format!("  {label}: {base} -> {tgt}  ({delta}, {pct})  {v}")
-            }
+fn append_phase(
+    theme: Theme,
+    lines: &mut Vec<Line<'static>>,
+    label: &str,
+    phase: &PhaseComparison,
+    aligned: bool,
+) {
+    let PhaseComparison::Measured {
+        baseline_median_ns,
+        target_median_ns,
+        delta_ns,
+        percent,
+        verdict,
+    } = phase
+    else {
+        if let PhaseComparison::Excluded { reason } = phase {
+            lines.push(Line::styled(
+                format!(" {label} Excluded ({reason})"),
+                theme.muted,
+            ));
         }
-        PhaseComparison::Excluded { reason } => format!("  {label}: Excluded ({reason})"),
+        return;
     };
-    Line::from(format::truncate_ellipsis(theme, &text, width))
+    let (baseline, target) = (
+        format::duration(*baseline_median_ns),
+        format::duration(*target_median_ns),
+    );
+    let percent = format::percent_label(*percent);
+    let tone = match verdict {
+        Some(Change::Faster) => theme.surfaces.success_fill,
+        Some(Change::Slower) => theme.surfaces.warning_fill,
+        Some(Change::Similar) => theme.surfaces.info_fill,
+        None => theme.surfaces.elevated.patch(theme.muted),
+    };
+    let badge = Span::styled(
+        format!(" {} ", format::verdict_label(theme, *verdict)),
+        tone.bold(),
+    );
+    if aligned {
+        let delta = format::signed_delta(*delta_ns);
+        lines.push(Line::from(vec![
+            Span::raw(format!("{label:<10}{baseline:>14}{target:>14}  ")),
+            Span::styled(format!("{delta:>13} {percent:>8}"), theme.info),
+            Span::raw(" "),
+            badge,
+        ]));
+    } else {
+        lines.push(Line::from(vec![
+            Span::raw(format!("{label:<9} {target} ")),
+            Span::styled(format!("{percent} "), theme.info),
+            badge,
+        ]));
+    }
 }
 
 fn metadata_label(meta: &Metadata<String>) -> String {

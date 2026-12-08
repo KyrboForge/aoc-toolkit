@@ -138,6 +138,17 @@ pub(super) fn warning_panel<'a>(theme: Theme, lines: impl Into<Text<'a>>) -> Par
         .style(theme.surfaces.warning_fill)
 }
 
+pub(super) fn dialog_area(area: Rect, width: u16, height: u16) -> Rect {
+    let width = width.min(area.width);
+    let height = height.min(area.height);
+    Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    )
+}
+
 pub(super) fn shell_content(area: Rect) -> Rect {
     if area.width >= 80 {
         area.inner(Margin::new(2, 0))

@@ -84,7 +84,7 @@ fn palette_lists_unavailable_actions_without_running_them() {
     type_text(&mut picker, None, "fetch");
     let frame = screen(&mut picker, 80, 20);
     assert!(
-        frame.contains("Fetch input (unavailable: demo mode)"),
+        frame.contains("Fetch input") && frame.contains("Unavailable: demo mode"),
         "{frame}"
     );
     assert!(request(send(&mut picker, None, KeyCode::Enter)).is_none());
@@ -121,7 +121,11 @@ fn settings_are_saved_and_environment_wins() {
     press(&mut picker, KeyCode::Right);
     press(&mut picker, KeyCode::Tab);
     press(&mut picker, KeyCode::Left);
-    assert!(screen(&mut picker, 80, 20).contains("Icons           ascii"));
+    assert!(
+        screen(&mut picker, 80, 20)
+            .lines()
+            .any(|line| line.contains("Icons") && line.contains("< ascii >"))
+    );
     assert!(screen(&mut picker, 80, 20).is_ascii());
     press(&mut picker, KeyCode::Esc);
     assert!(picker.overlay.is_none());
@@ -240,4 +244,42 @@ fn two_instances_do_not_overwrite_each_others_preferences() {
     let saved = Settings::load(Some(path), BTreeMap::new(), true).saved;
     assert_eq!(saved.theme, ThemeChoice::Terminal);
     assert_eq!(saved.icons, IconChoice::Ascii);
+}
+
+#[test]
+fn palette_keeps_the_disabled_reason_and_shortcut_in_view_at_50_columns() {
+    let mut picker = Picker::new(true);
+    send(&mut picker, None, control('k'));
+    type_text(&mut picker, None, "fetch input");
+    let frame = screen(&mut picker, 50, 20);
+    for expected in ["Search actions:", "Fetch input", "Unavailable: demo mode"] {
+        assert!(frame.contains(expected), "{expected}: {frame}");
+    }
+    assert!(
+        frame.lines().any(|line| line.contains("Fetch input")
+            && line.trim_end_matches([' ', '│', '|']).ends_with(" f")),
+        "{frame}"
+    );
+    assert!(request(send(&mut picker, None, KeyCode::Enter)).is_none());
+}
+
+#[test]
+fn settings_and_support_keep_controls_visible_at_50_columns() {
+    let mut picker = loaded_picker();
+    press(&mut picker, KeyCode::Char(','));
+    let frame = screen(&mut picker, 50, 20);
+    for expected in ["Theme", "Icons", "Reduced motion", "Mouse", "Environment"] {
+        assert!(frame.contains(expected), "{expected}: {frame}");
+    }
+    press(&mut picker, KeyCode::Esc);
+    press(&mut picker, KeyCode::Char('a'));
+    let frame = screen(&mut picker, 50, 20);
+    for expected in [
+        "Eric Wastl",
+        "Support Eric",
+        "Official sponsors",
+        "Visit Advent of Code",
+    ] {
+        assert!(frame.contains(expected), "{expected}: {frame}");
+    }
 }
