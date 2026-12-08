@@ -75,7 +75,8 @@ Upgrading `aoc` does not change the files or hooks already in your repository. N
 - **Hooks are bypassable**: `git commit --no-verify` and `git push --no-verify` skip local hooks. Passing hooks is not proof that a repository has no leaks.
 - **Partial or edited copies**: modified, reformatted, or truncated puzzle prose and personal puzzle answers are not reliably detected.
 - **Short inputs**: embedded fingerprint scanning skips cached inputs shorter than 32 bytes (exact whole-file fingerprints still apply).
-- **Commit messages are not scanned**: do not paste answers, tokens, or puzzle text into commit messages.
+- **Commit and tag messages are not scanned**: do not paste answers, tokens, or puzzle text into them.
+- **Encodings**: content is read as UTF-8 or ASCII bytes, or as UTF-16 when the file starts with a byte-order mark. UTF-16 without a mark, other encodings, and archives or other compressed files are not decoded.
 - **CI has no local input cache**: input fingerprints are derived only from inputs cached on the current machine, so CI runs path, puzzle-marker, and token-shape rules only.
 - **Not a general secret scanner**: `aoc privacy` targets AoC artifacts and session tokens rather than arbitrary third-party API keys.
 - **Local output is not covered**: `aoc run` prints answers, and a solver panic or `stderr` output can show input fragments. Do not redirect that output into tracked files or paste it into public issues. The TUI passes answers through a temporary report that is removed after success, failure, and cancellation. A killed `aoc` process can leave it in the OS temporary directory; on Unix the report directory is readable only by your account, and on Windows it relies on the permissions of your temporary directory. `aoc run` and benchmark reports carry statuses and timings, not answers or inputs.
@@ -130,9 +131,7 @@ jobs:
           persist-credentials: false
       - name: Install aoc-toolkit
         run: >-
-          cargo install aoc-toolkit
-          --git https://github.com/KyrboForge/aoc-toolkit
-          --rev 3fe8920958c2e7155b4d2ca9303154ee4ab4f4a4
+          cargo install aoc-toolkit --version 0.1.0-beta.1
           --locked --no-default-features --features cli
       - name: Run privacy audit
         run: aoc privacy audit
@@ -140,7 +139,7 @@ jobs:
 
 The workflow needs no secrets: do not give it `SESSION_ID`.
 
-- **Pinned revision**: the commit above contains `aoc privacy`; releases up to `0.1.0-alpha.5` do not. Once a later release includes it, you can replace `--git` and `--rev` with `--version <release>`.
+- **Pinned version**: `0.1.0-beta.1` is the first release with `aoc privacy`, and it does not read UTF-16 files. Raise the version when you upgrade.
 - **Scope in CI**: CI runners have no local AoC input cache, so CI enforces path, puzzle-marker, and token-shape checks, not local input-fingerprint matching.
 - **Current files only**: this audits tracked files in the checked-out commit, not earlier history.
 
@@ -158,6 +157,8 @@ Confirm CI is green on the release commit. Tests use synthetic data and temporar
 | Real commits and local pushes are blocked | `hooks_block_real_commit_and_local_push` |
 | No files are deleted or unstaged; example paths are kept | `gitignore_appends_missing_defaults_and_leaves_index_and_files_in_place`, `example_paths_exempt_only_path_rules_in_staged_and_outgoing_content` |
 | Scaffold and migration ignore the same paths | `scaffold_and_migration_use_the_same_privacy_patterns` |
+| Generated agent guidance keeps its privacy rules | `tests/cli_init.rs` |
+| UTF-16 files with a byte-order mark are read | `detects_bom_marked_utf16_content_without_printing_it` in `tests/privacy.rs` |
 | Run reports are removed after failure and cancellation, and owner-only on Unix | `runner_reports_stay_private_and_are_removed_after_failure_and_cancellation` |
 | Account identifiers are redacted from rendered errors | `io_display_redacts_*`, `read_error_redacts_account_id`, `pending_store_and_errors_redact_paths_and_account_ids` |
 | Demo sources hold no private-data shapes, and demo sandboxes are isolated | `demo_files_contain_no_private_data_shapes`, `sandbox_is_deterministic_isolated_and_shows_every_state` |
@@ -169,7 +170,7 @@ Some hook-chaining, symlink, and permission tests run on Unix only.
 
 Recheck when these areas change.
 
-- Generated `AGENTS.md`, `CLAUDE.md`, and `README.md` carry the no-solving and privacy rules.
+- Generated `README.md` carries its Privacy section, and `AGENTS.md` keeps its no-solving rules (tests check only its privacy heading and the `CLAUDE.md` include).
 - The CLI and generated runner print error messages, not their `Debug` form.
 - Stored benchmark records contain no inputs or answers and live under the ignored `.aoc-toolkit/`.
 - The browser extension's native host only answers a ping.

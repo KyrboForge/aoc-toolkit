@@ -176,6 +176,40 @@ fn scans_the_inherited_index_from_a_subdirectory() {
 }
 
 #[test]
+fn detects_bom_marked_utf16_content_without_printing_it() {
+    let repo = Repo::new();
+    let input = "synthetic input with a snowman ☃";
+    let inputs = repo.cache.join("inputs/90123456/2025");
+    fs::create_dir_all(&inputs).unwrap();
+    fs::write(inputs.join("1.txt"), input).unwrap();
+    let session = "b".repeat(72);
+    let credential = format!("SESSION_ID={session}");
+    let prose = "<article class=\"day-desc\">synthetic</article>";
+
+    for (bom, encode) in [
+        ([0xff, 0xfe], u16::to_le_bytes as fn(u16) -> [u8; 2]),
+        ([0xfe, 0xff], u16::to_be_bytes),
+    ] {
+        for (path, content) in [
+            ("cached.dat", input),
+            ("credential.dat", credential.as_str()),
+            ("article.dat", prose),
+        ] {
+            let mut bytes = bom.to_vec();
+            bytes.extend(content.encode_utf16().flat_map(encode));
+            fs::write(repo.root.join(path), bytes).unwrap();
+        }
+        repo.git(&["add", "."]);
+        let output = repo.privacy(&["audit", "--staged"]);
+        findings(&output, &["cached.dat", "credential.dat", "article.dat"]);
+        let report = diagnostic(&output);
+        for hidden in [input, session.as_str(), prose] {
+            assert!(!report.contains(hidden), "{report}");
+        }
+    }
+}
+
+#[test]
 fn detects_full_cached_inputs_credentials_and_prose_without_printing_them() {
     let repo = Repo::new();
     let account = "90123456";

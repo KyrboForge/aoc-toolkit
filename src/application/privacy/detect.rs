@@ -109,6 +109,8 @@ impl Detector {
     }
 
     pub fn content_rules(&self, blob: &[u8]) -> Vec<Rule> {
+        let decoded = decode_utf16_blob(blob);
+        let blob = decoded.as_ref().map_or(blob, String::as_bytes);
         let mut rules = Vec::new();
         if self.matches_input(blob) {
             rules.push(Rule::CachedInput);
@@ -163,6 +165,20 @@ impl Detector {
         }
         false
     }
+}
+
+fn decode_utf16_blob(blob: &[u8]) -> Option<String> {
+    let (decode, bytes): (fn([u8; 2]) -> u16, _) = match blob {
+        [0xff, 0xfe, bytes @ ..] => (u16::from_le_bytes, bytes),
+        [0xfe, 0xff, bytes @ ..] => (u16::from_be_bytes, bytes),
+        _ => return None,
+    };
+    let units = bytes.as_chunks::<2>().0.iter().copied().map(decode);
+    Some(
+        char::decode_utf16(units)
+            .map(|character| character.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect(),
+    )
 }
 
 fn entries(path: &Path) -> io::Result<Option<fs::ReadDir>> {
