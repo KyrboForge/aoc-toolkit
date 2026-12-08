@@ -83,7 +83,6 @@ impl Console {
             components::take_top(&mut area, 1);
         }
         let split = area.width >= 36 && area.height >= 9;
-        let (header, inner) = console_panels(theme, frame, area, split, roomy);
         let Some((target, Some(log))) = &self.selection else {
             let lines = if let Some(target) = self.target() {
                 vec![
@@ -93,6 +92,7 @@ impl Console {
             } else {
                 vec![Line::raw("No execution output yet.")]
             };
+            let (header, inner) = console_panels(theme, frame, area, split, roomy, 2);
             frame.render_widget(Paragraph::new(lines), header.unwrap_or(inner));
             return;
         };
@@ -107,16 +107,7 @@ impl Console {
             }
             (output.attempt, output.status, output.elapsed)
         });
-        let mut inner = inner;
-        let header = header.unwrap_or_else(|| components::take_top(&mut inner, 2));
-        frame.buffer_mut().set_style(header, theme.surfaces.shell);
-        let columns = if split {
-            components::take_top(&mut inner, 1)
-        } else {
-            Rect::default()
-        };
-        let marker = components::take_top(&mut inner, u16::from(view.omission.is_some()));
-        let body = inner;
+        let content_width = area.width.saturating_sub(if split { 4 } else { 2 });
         let [target, meta] = heading(
             theme,
             *target,
@@ -124,18 +115,26 @@ impl Console {
             status,
             elapsed,
             self.anchor.is_none(),
-            header.width,
+            content_width,
         );
-        if header.width >= 76 && target.width() + meta.width() + 2 <= usize::from(header.width) {
-            let row = Rect {
-                height: 1,
-                ..header
-            };
-            frame.render_widget(target, row);
-            frame.render_widget(meta.right_aligned(), row);
+        let single_row =
+            content_width >= 76 && target.width() + meta.width() + 2 <= usize::from(content_width);
+        let rows = if single_row { 1 } else { 2 };
+        let (header, mut inner) = console_panels(theme, frame, area, split, roomy, rows);
+        let header = header.unwrap_or_else(|| components::take_top(&mut inner, rows));
+        if single_row {
+            frame.render_widget(target, header);
+            frame.render_widget(meta.right_aligned(), header);
         } else {
             frame.render_widget(Paragraph::new(vec![target, meta]), header);
         }
+        let columns = if split {
+            components::take_top(&mut inner, 1)
+        } else {
+            Rect::default()
+        };
+        let marker = components::take_top(&mut inner, u16::from(view.omission.is_some()));
+        let body = inner;
         if split {
             frame.render_widget(
                 components::table_header(theme, Line::raw("TAG MESSAGE")),
@@ -184,6 +183,7 @@ fn console_panels(
     mut area: Rect,
     split: bool,
     roomy: bool,
+    rows: u16,
 ) -> (Option<Rect>, Rect) {
     if !split {
         let block = components::panel(theme, " Console ", true).style(theme.surfaces.surface);
@@ -192,18 +192,17 @@ fn console_panels(
         return (None, inner);
     }
 
-    let execution = components::take_top(&mut area, if roomy { 6 } else { 4 });
+    let execution = components::take_top(&mut area, rows + 2);
     let block = components::filled_panel(theme, " EXECUTION / LIVE CONSOLE ", true);
-    let mut header = block.inner(execution);
+    let header = block.inner(execution);
     frame.render_widget(block, execution);
     if roomy {
-        components::take_top(&mut header, 1);
         components::take_top(&mut area, 1);
     }
     let block = components::filled_panel(theme, " OUTPUT ", false);
     let body = block.inner(area);
     frame.render_widget(block, area);
-    (Some(components::take_top(&mut header, 2)), body)
+    (Some(header), body)
 }
 
 fn target_label(target: Target) -> String {

@@ -451,3 +451,62 @@ fn standard_dashboard_fits_three_row_tiles_and_recent_activity() {
             .any(|(area, hit)| { matches!(hit, Hit::Day(_)) && area.height == 3 })
     );
 }
+
+#[test]
+fn dashboard_counts_only_unlocked_days_and_combines_local_and_verified_completion() {
+    use crate::application::{
+        progress::{DayAvailability, SolverRegistration},
+        run::PartStatus,
+    };
+
+    let mut picker = dashboard();
+    let Some(ProjectData {
+        account: Account::Known { stars, .. },
+        ..
+    }) = &mut picker.data
+    else {
+        panic!("known fixture");
+    };
+    stars.insert(
+        2025,
+        StarSnapshot::new(2025, 1, vec![2, 1, 1, 0, 0, 0]).unwrap(),
+    );
+    for day in &mut picker.days {
+        day.availability = if day.day <= 6 {
+            DayAvailability::Unlocked
+        } else {
+            DayAvailability::Locked
+        };
+        day.registration = if matches!(day.day, 5 | 6 | 8) {
+            SolverRegistration::Unregistered
+        } else {
+            SolverRegistration::Registered
+        };
+        day.part_one = (day.day == 4).then_some(PartStatus::Succeeded);
+        day.part_two = (day.day == 2).then_some(PartStatus::Succeeded);
+    }
+    let wide = screen(&mut picker, 120, 38);
+    let heading = wide
+        .lines()
+        .find(|line| line.contains("ADVENT OF CODE /"))
+        .unwrap();
+    assert!(
+        heading.contains("2 unfinished · 2 unregistered · 6/12 unlocked"),
+        "{wide}"
+    );
+    picker.theme = super::ascii_theme();
+    let compact = screen(&mut picker, 50, 20);
+    assert!(
+        compact
+            .lines()
+            .any(|line| line.contains("Stars") && line.contains("2 unfinished")),
+        "{compact}"
+    );
+    assert!(
+        compact
+            .lines()
+            .any(|line| line.contains("Solvers") && line.contains("2 unregistered")),
+        "{compact}"
+    );
+    assert!(compact.contains("6/12 unlocked"), "{compact}");
+}

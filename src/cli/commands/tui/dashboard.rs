@@ -10,6 +10,7 @@ use ratatui::{
 use crate::application::progress::{
     DayAvailability, ProgressDay, SolverRegistration, StarSnapshot, VerifiedStar,
 };
+use crate::application::run::PartStatus;
 
 use super::{
     calendar,
@@ -31,6 +32,8 @@ struct Metrics {
     ran: usize,
     registered: usize,
     unlocked: usize,
+    unfinished: usize,
+    unregistered: usize,
     days: usize,
 }
 
@@ -44,6 +47,8 @@ impl Metrics {
             ran: 0,
             registered: 0,
             unlocked: 0,
+            unfinished: 0,
+            unregistered: 0,
             days: days.len(),
         };
         for day in days {
@@ -62,7 +67,19 @@ impl Metrics {
             );
             metrics.ran += usize::from(calendar::has_run(day));
             metrics.registered += usize::from(day.registration == SolverRegistration::Registered);
-            metrics.unlocked += usize::from(day.availability == DayAvailability::Unlocked);
+            if day.availability == DayAvailability::Unlocked {
+                metrics.unlocked += 1;
+                if day.registration == SolverRegistration::Registered {
+                    let done = |local, star| {
+                        local == Some(PartStatus::Succeeded) || star == VerifiedStar::Earned
+                    };
+                    metrics.unfinished += usize::from(
+                        !(done(day.part_one, stars[0]) && done(day.part_two, stars[1])),
+                    );
+                } else {
+                    metrics.unregistered += 1;
+                }
+            }
         }
         metrics
     }
@@ -103,21 +120,33 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, task:
     let snapshot = calendar::snapshot(picker, picker.year);
     let metrics = Metrics::new(&picker.days, snapshot);
     let heading = take_top(&mut area, 1);
-    frame.render_widget(
-        Line::styled(
-            if compact {
-                format!("AoC / {}", picker.year)
-            } else {
-                format!("ADVENT OF CODE  /  {}", picker.year)
-            },
-            theme.text().bold(),
-        ),
-        heading,
-    );
+    let title = if compact {
+        format!("AoC / {}", picker.year)
+    } else {
+        format!("ADVENT OF CODE / {}", picker.year)
+    };
+    let mut title = Line::from(Span::styled(title, theme.text().bold()));
     if !picker.days.is_empty() {
         let unlocks = format!("{}/{} unlocked", metrics.unlocked, metrics.days);
-        frame.render_widget(Line::styled(unlocks, theme.muted).right_aligned(), heading);
+        let sep = theme.icons.separator;
+        let counts = format!(
+            "{} unfinished{sep}{} unregistered{sep}{unlocks}",
+            metrics.unfinished, metrics.unregistered
+        );
+        let right = if !compact
+            && title.width() + Span::raw(&counts).width() + 2 <= usize::from(heading.width)
+        {
+            counts
+        } else {
+            unlocks
+        };
+        super::view::append_right(
+            &mut title,
+            Line::from(Span::styled(right, theme.muted)),
+            usize::from(heading.width),
+        );
     }
+    frame.render_widget(title, heading);
     area = draw_warnings(frame, picker, snapshot, area);
     let roomy = spacious_terminal && area.height >= 23;
     let tall = roomy && area.height >= 27;
@@ -285,10 +314,26 @@ fn draw_metrics(frame: &mut Frame<'_>, theme: Theme, metrics: &Metrics, area: Re
             Line::from_iter([
                 Span::styled(format!("Stars {}  ", metrics.star_count()), theme.star),
                 Span::styled(format!("Done {}", metrics.completed_count()), theme.success),
+                Span::styled(
+                    format!(
+                        "{}{n} unfinished",
+                        theme.icons.separator,
+                        n = metrics.unfinished
+                    ),
+                    theme.muted,
+                ),
             ]),
             Line::from_iter([
                 Span::styled(format!("Days run {}  ", metrics.ran), theme.info),
                 Span::styled(format!("Solvers {}", metrics.registered), theme.accent),
+                Span::styled(
+                    format!(
+                        "{}{n} unregistered",
+                        theme.icons.separator,
+                        n = metrics.unregistered
+                    ),
+                    theme.muted,
+                ),
             ]),
         ];
         frame.render_widget(Paragraph::new(lines).style(theme.surfaces.surface), area);
@@ -554,7 +599,10 @@ fn draw_bottom(
         lines.push(Line::styled("No executions this session", theme.muted));
     }
     if let Some(watch) = &picker.watch {
-        lines.insert(0, Line::styled(watch.status(task), theme.success));
+        lines.insert(
+            0,
+            Line::styled(watch.marked_status(theme, task), theme.success),
+        );
     }
     if roomy && activity.height >= 7 {
         lines.insert(0, Line::default());

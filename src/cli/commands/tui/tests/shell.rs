@@ -97,20 +97,21 @@ fn palette_selection_wraps_and_stays_visible_on_small_terminals() {
     picker.theme = ascii_theme();
     send(&mut picker, None, control('k'));
     send(&mut picker, None, KeyCode::BackTab);
+    send(&mut picker, None, KeyCode::BackTab);
     let frame = screen(&mut picker, 28, 10);
     assert!(frame.contains("Support Advent"), "{frame}");
     assert!(frame.is_ascii(), "{frame}");
 }
 
 #[test]
-fn palette_spaces_its_rows_only_on_tall_terminals() {
-    for (width, height, gap) in [(120, 38, 2), (100, 30, 1)] {
+fn palette_uses_single_rows_at_all_sizes() {
+    for (width, height) in [(120, 38), (100, 30)] {
         let mut picker = loaded_picker();
         send(&mut picker, None, control('k'));
         let frame = screen(&mut picker, width, height);
         let row = |label: &str| frame.lines().position(|line| line.contains(label));
         let first = row("Cancel running task").expect("first action");
-        assert_eq!(row("Open day details"), Some(first + gap), "{frame}");
+        assert_eq!(row("Open day details"), Some(first + 1), "{frame}");
     }
 }
 
@@ -294,4 +295,39 @@ fn settings_and_support_keep_controls_visible_at_50_columns() {
     ] {
         assert!(frame.contains(expected), "{expected}: {frame}");
     }
+}
+
+#[test]
+fn palette_selects_first_available_on_open_and_after_query_changes() {
+    let mut picker = loaded_picker();
+    picker.theme = ascii_theme();
+    send(&mut picker, None, control('k'));
+    let opened = screen(&mut picker, 120, 38);
+    assert!(
+        opened.contains("Cancel running task  ! nothing to cancel"),
+        "{opened}"
+    );
+    assert!(opened.contains("> Open day details"), "{opened}");
+
+    type_text(&mut picker, None, "running");
+    let disabled = screen(&mut picker, 50, 20);
+    assert!(disabled.contains("> Cancel running task"), "{disabled}");
+    assert!(
+        disabled.contains("Unavailable: nothing to cancel"),
+        "{disabled}"
+    );
+
+    for _ in 0..4 {
+        send(&mut picker, None, KeyCode::Backspace);
+    }
+    let filtered = screen(&mut picker, 50, 20);
+    assert!(filtered.contains("> Run native tests"), "{filtered}");
+    send(&mut picker, None, KeyCode::Down);
+    send(&mut picker, None, KeyCode::Char(' '));
+    let typed = screen(&mut picker, 50, 20);
+    assert!(typed.contains("> Run native tests"), "{typed}");
+    assert!(matches!(
+        request(send(&mut picker, None, KeyCode::Enter)),
+        Some(Request::Test((2025, 12), _))
+    ));
 }

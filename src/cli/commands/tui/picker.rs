@@ -1418,11 +1418,17 @@ impl Picker {
             Update::BenchmarkPhase(_) => String::new(),
             Update::Benchmarked {
                 puzzle,
+                profile,
                 recorded,
                 saved,
+                history: (page, warning),
             } => {
+                // Results shows the trend and records before any history tab was opened.
+                if !self.benchmark.window.loaded {
+                    self.benchmark.apply_history_page(page, warning, false);
+                }
                 let success = recorded.execution.is_success();
-                let view = BenchmarkResultView::from_recorded(puzzle, &recorded);
+                let view = BenchmarkResultView::from_recorded(puzzle, profile, &recorded);
                 self.benchmark.apply_completed(view, saved.map(|b| *b));
                 if success {
                     format!("Benchmark finished for {} / Day {:02}", puzzle.0, puzzle.1)

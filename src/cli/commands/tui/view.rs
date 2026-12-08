@@ -236,7 +236,7 @@ fn draw_status(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area
         && area.width < 78
         && let Some(watch) = &picker.watch
     {
-        line = Line::styled(watch.status(task), theme.success.bold());
+        line = Line::styled(watch.marked_status(theme, task), theme.success.bold());
     }
     let warning = picker
         .watch
@@ -277,7 +277,7 @@ fn draw_header(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area
     let mut identity = header_identity(picker, content.width);
     if area.height == 1 {
         if let Some(watch) = &picker.watch {
-            identity = Line::styled(watch.status(task), theme.info);
+            identity = Line::styled(watch.marked_status(theme, task), theme.success);
         }
         components::header(frame, area, theme, vec![identity]);
         return;
@@ -421,7 +421,7 @@ fn tab_switches_screen(picker: &Picker) -> bool {
         && !picker.benchmark.open
 }
 
-fn append_right(line: &mut Line<'static>, mut tail: Line<'static>, width: usize) {
+pub(super) fn append_right(line: &mut Line<'static>, mut tail: Line<'static>, width: usize) {
     let padding = width.saturating_sub(line.width() + tail.width());
     line.spans.push(Span::raw(" ".repeat(padding)));
     line.spans.append(&mut tail.spans);
@@ -816,7 +816,10 @@ fn draw_parts(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, mut a
         right.spans.splice(
             0..0,
             [
-                status_chip(theme, Status::Success, "WATCH ON"),
+                Span::styled(
+                    format!(" {} WATCH ON ", theme.icons.watch),
+                    theme.surfaces.success_fill.bold(),
+                ),
                 Span::raw(" "),
             ],
         );
@@ -886,21 +889,36 @@ fn draw_watch_banner(
     task: Option<&Task>,
     banner: Rect,
 ) {
-    let row = Rect {
-        y: banner.y + banner.height / 2,
-        height: u16::from(!banner.is_empty()),
-        ..banner
-    };
+    let status = watch.status(task);
+    let marker_width = Span::raw(theme.icons.watch).width() + 1;
+    let desired_padding = if banner.width >= 60 { 3 } else { 1 };
+    let padding = desired_padding.min(
+        banner
+            .width
+            .saturating_sub(u16::try_from(status.len() + marker_width).unwrap_or(u16::MAX))
+            / 2,
+    );
+    let row = Rect::new(
+        banner.x + padding,
+        banner.y + banner.height / 2,
+        banner.width.saturating_sub(2 * padding),
+        u16::from(!banner.is_empty()),
+    );
     frame
         .buffer_mut()
         .set_style(banner, theme.surfaces.success_fill);
-    let status = watch.status(task);
-    let prefix = if status.len() + "Pinned / ".len() <= usize::from(row.width) {
+    let width = usize::from(row.width);
+    let marker = if status.len() + marker_width <= width {
+        format!("{} ", theme.icons.watch)
+    } else {
+        String::new()
+    };
+    let prefix = if status.len() + marker_width + "Pinned / ".len() <= width {
         "Pinned / "
     } else {
         ""
     };
-    let mut text = Line::styled(format!("{prefix}{status}"), theme.success.bold());
+    let mut text = Line::styled(format!("{marker}{prefix}{status}"), theme.success.bold());
     if let Some(outcome) = watch.last {
         let tail = Line::styled(format!("Last: {outcome}"), theme.success);
         if text.width() + tail.width() + 2 < usize::from(row.width) {

@@ -14,7 +14,8 @@ use crate::application::benchmark::{
     BenchmarkPartOutcome, BenchmarkPartResult, BenchmarkPhase, BenchmarkRequest,
 };
 use crate::application::benchmark_history::{
-    NotRecordedReason, RecordMode, SkipReason, record_benchmark,
+    NotRecordedReason, RecordMode, RecordedBenchmark, RecordingOutcome, SkipReason,
+    record_benchmark,
 };
 use crate::application::progress::{LocalProgress, StarSnapshot};
 use crate::application::run::RunOptions;
@@ -546,7 +547,7 @@ fn result_renders_medians_details_partial_failures_and_recording_variants() {
     assert!(out.contains("Parse   median: 12.345 us"));
     assert!(out.contains("Execute median: 456.789 us"));
     assert!(out.contains("Part 2  [FAILED]  execute panic in measured iteration 7"));
-    assert!(out.contains("No comparable previous run"));
+    assert!(out.contains("No baseline"));
     assert!(!out.contains("min="));
 
     let wide = screen(&mut picker, 120, 38);
@@ -555,9 +556,12 @@ fn result_renders_medians_details_partial_failures_and_recording_variants() {
         "P1 PARSE MEDIAN",
         "12.345 us",
         "P1 EXEC MEDIAN",
+        "P2 PARSE MEDIAN",
+        "P2 EXEC MEDIAN",
+        "Part failed",
         "456.789 us",
         "Part 2  [FAILED]",
-        "No comparable previous run",
+        "No baseline",
     ] {
         assert!(wide.contains(expected), "{expected}: {wide}");
     }
@@ -681,8 +685,8 @@ fn history_list_empty_state_filter_scroll_and_corrupt_warnings() {
     press(&mut picker, KeyCode::Tab);
     let part1_screen = screen(&mut picker, 80, 24);
     assert!(part1_screen.contains("Filter: Part 1 · 1 run"));
-    assert!(part1_screen.contains("P1: 1.000 us"));
-    assert!(!part1_screen.contains("P2: 2.000 us"));
+    assert!(part1_screen.contains("P1 MEDIAN") && part1_screen.contains("1.000 us"));
+    assert!(!part1_screen.contains("P1:") && !part1_screen.contains("2.000 us"));
 
     // Filter back to All parts and scroll
     press(&mut picker, KeyCode::Tab);
@@ -1636,6 +1640,175 @@ fn trend_plot_heights_are_proportional_to_actual_medians() {
         ts: "2026-12-01T10:00:00.000Z".into(),
         median_ns,
     });
-    let (_, _, heights) = super::trend::normalize_series(&points);
+    let (_, _, heights) = super::trend::normalize_series(&points, 1_000);
     assert_eq!(heights, [0, 250, 1_000]);
+}
+
+#[test]
+fn results_panels_show_single_part_and_both_part_measurements_at_120x38() {
+    let mut picker = Picker::new(true);
+    picker.benchmark.open_for((2026, 12), Some(2));
+    let record = picker
+        .benchmark
+        .records
+        .iter_mut()
+        .find(|record| record.run_id.as_str().ends_with("d12a0006"))
+        .unwrap();
+    record.environment.hardware = Metadata::Available("8 logical CPUs".into());
+    press(&mut picker, KeyCode::Enter);
+
+    let wide = screen(&mut picker, 120, 38);
+    for text in [
+        "100 iterations · release",
+        "Iterations [100]",
+        "PARSE MEDIAN",
+        "EXEC MEDIAN",
+        "EXEC Δ",
+        "BASELINE",
+        "EXECUTION TREND · HISTORY",
+        "Part 2 · Median",
+        "Latest",
+        "COMPARISON",
+        "! different hardware metadata",
+        "No performance verdict",
+        "RECENT RECORDS",
+        "COMPARABILITY",
+        "2026/12 P2",
+        "Summary: 1/1 completed",
+        "Recording: Not recorded (demo mode)",
+    ] {
+        assert!(wide.contains(text), "{text}:\n{wide}");
+    }
+    assert!(!wide.contains("RUN OPTIONS"), "{wide}");
+    assert!(
+        !wide.contains("▲ slower") && !wide.contains("▼ faster"),
+        "{wide}"
+    );
+
+    press(&mut picker, KeyCode::Tab);
+    press(&mut picker, KeyCode::Enter);
+    let both = screen(&mut picker, 120, 38);
+    for text in [
+        "P1 PARSE MEDIAN",
+        "P1 EXEC MEDIAN",
+        "P2 PARSE MEDIAN",
+        "P2 EXEC MEDIAN",
+        "Part 1 · Median",
+        "RECENT RECORDS",
+    ] {
+        assert!(both.contains(text), "{text}:\n{both}");
+    }
+}
+
+#[test]
+fn results_fallback_keeps_warnings_and_wrapped_comparison_reachable_at_50x20() {
+    let mut picker = Picker::new(true);
+    picker.benchmark.open_for((2026, 12), Some(2));
+    let record = picker
+        .benchmark
+        .records
+        .iter_mut()
+        .find(|record| record.run_id.as_str().ends_with("d12a0006"))
+        .unwrap();
+    record.environment.hardware = Metadata::Available("8 logical CPUs".into());
+    picker.benchmark.warnings.push(HistoryWarning {
+        file: "synthetic.json".into(),
+        reason: HistoryWarningReason::TooLarge,
+    });
+    press(&mut picker, KeyCode::Enter);
+    let compact = screen(&mut picker, 50, 20);
+    assert!(compact.contains("Summary: 1/1 completed"), "{compact}");
+    assert!(compact.contains("corrupt/unsupported record"), "{compact}");
+    assert!(!compact.contains("RECENT RECORDS"), "{compact}");
+    press(&mut picker, KeyCode::PageDown);
+    let scrolled = screen(&mut picker, 50, 20);
+    assert!(
+        scrolled.contains("! different hardware metadata"),
+        "{scrolled}"
+    );
+    assert!(scrolled.contains("No performance verdict"), "{scrolled}");
+    press(&mut picker, KeyCode::Char('w'));
+    let warnings = screen(&mut picker, 50, 20);
+    assert!(warnings.contains("synthetic.json"), "{warnings}");
+}
+
+#[test]
+fn results_wrap_the_full_no_baseline_reason_in_both_layouts() {
+    use crate::benchmark::history::{NoBaselineReason, PartBaselineOutcome};
+
+    let mut picker = Picker::new(true);
+    picker.benchmark.open_for((2026, 12), Some(2));
+    press(&mut picker, KeyCode::Enter);
+    let result = picker.benchmark.last_result.as_mut().unwrap();
+    result.comparison.as_mut().unwrap()[0].outcome =
+        PartBaselineOutcome::NoBaseline(NoBaselineReason::NoComparableEarlierResult);
+
+    let wide = screen(&mut picker, 120, 38);
+    assert!(
+        wide.contains("COMPARISON") && wide.contains("no baseline:"),
+        "{wide}"
+    );
+    assert!(wide.contains("input identity differ)"), "{wide}");
+    let compact = screen(&mut picker, 50, 20);
+    assert!(compact.contains("no baseline:"), "{compact}");
+    press(&mut picker, KeyCode::PageDown);
+    let scrolled = screen(&mut picker, 50, 20);
+    assert!(scrolled.contains("differ)"), "{scrolled}");
+}
+
+#[test]
+fn completed_run_loads_history_only_when_no_window_is_loaded() {
+    let finished = |id: &str, day_hour: &str| Update::Benchmarked {
+        puzzle: (2025, 12),
+        profile: "release".into(),
+        recorded: RecordedBenchmark {
+            execution: BenchmarkExecution {
+                options: BenchmarkOptions::new(1, 0).unwrap(),
+                status: exit_status(0),
+                diagnostics: String::new(),
+                days: Vec::new(),
+            },
+            recording: RecordingOutcome::Skipped(SkipReason::NoHistory),
+            comparison: None,
+        },
+        saved: None,
+        history: (
+            HistoryPage {
+                records: vec![StoredRecord {
+                    relative_path: PathBuf::from("run.json"),
+                    record: sample_record(
+                        id,
+                        day_hour,
+                        2025,
+                        12,
+                        "release",
+                        "linux",
+                        "x86_64",
+                        vec![measured_part(2025, 12, 1, 1_000, 10_000)],
+                    ),
+                }],
+                ..HistoryPage::default()
+            },
+            None,
+        ),
+    };
+    let mut picker = Picker::new(false);
+
+    picker.apply(Ok(finished(
+        "20261202T010000000Z-aaaa0001",
+        "2026-12-02T01:00:00.000Z",
+    )));
+    assert!(picker.benchmark.window.loaded);
+    assert_eq!(picker.benchmark.records.len(), 1);
+
+    // A loaded window (possibly paged further) is never replaced.
+    picker.apply(Ok(finished(
+        "20261202T020000000Z-aaaa0002",
+        "2026-12-02T02:00:00.000Z",
+    )));
+    assert_eq!(picker.benchmark.records.len(), 1);
+    assert_eq!(
+        picker.benchmark.records[0].run_id.to_string(),
+        "20261202T010000000Z-aaaa0001"
+    );
 }

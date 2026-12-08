@@ -21,12 +21,22 @@ const MAX_QUERY: usize = 32;
 #[derive(Default)]
 pub(super) struct Palette {
     query: String,
-    selected: usize,
+    selected: Option<usize>,
 }
 
 impl Palette {
+    fn selected(&self, rows: &[Action]) -> usize {
+        self.selected
+            .unwrap_or_else(|| {
+                rows.iter()
+                    .position(|action| action.unavailable.is_none())
+                    .unwrap_or(0)
+            })
+            .min(rows.len().saturating_sub(1))
+    }
+
     pub(super) fn select(&mut self, row: usize) {
-        self.selected = row;
+        self.selected = Some(row);
     }
 }
 
@@ -56,7 +66,8 @@ impl Picker {
             return None;
         }
         let rows = matching(self, task, &palette.query);
-        let chosen = rows.get(palette.selected);
+        let selected = palette.selected(&rows);
+        let chosen = rows.get(selected);
         let count = rows.len().max(1);
         let Some(Overlay::Palette(palette)) = &mut self.overlay else {
             return None;
@@ -65,12 +76,13 @@ impl Picker {
             KeyCode::Esc => self.overlay = None,
             KeyCode::Char('k') if control => self.overlay = None,
             KeyCode::Up | KeyCode::BackTab => {
-                palette.selected = (palette.selected + count - 1) % count;
+                palette.select((selected + count - 1) % count);
             }
-            KeyCode::Down | KeyCode::Tab => palette.selected = (palette.selected + 1) % count,
+            KeyCode::Down | KeyCode::Tab => palette.select((selected + 1) % count),
             KeyCode::Backspace => {
-                palette.query.pop();
-                palette.selected = 0;
+                if palette.query.pop().is_some() {
+                    palette.selected = None;
+                }
             }
             KeyCode::Enter => {
                 if let Some(action) = chosen.filter(|action| action.unavailable.is_none()) {
@@ -85,7 +97,7 @@ impl Picker {
                     && palette.query.len() < MAX_QUERY =>
             {
                 palette.query.push(ch);
-                palette.selected = 0;
+                palette.selected = None;
             }
             _ => {}
         }
@@ -102,13 +114,12 @@ pub(super) fn draw(
 ) {
     let theme = picker.theme;
     let rows = matching(picker, task, &palette.query);
-    let selected = palette.selected.min(rows.len().saturating_sub(1));
+    let selected = palette.selected(&rows);
     let reason = rows.get(selected).and_then(|action| action.unavailable);
     // The body is shorter than the terminal: 38 rows leave 35, 30 leave 27.
     let roomy = area.height >= 32 && area.width >= 64;
-    let pitch = if roomy { 2 } else { 1 };
-    let count = u16::try_from(rows.len().clamp(1, if roomy { 10 } else { 15 })).unwrap_or(10);
-    let extent = count * pitch + if roomy { 8 } else { 5 };
+    let count = u16::try_from(rows.len().clamp(1, 18)).unwrap_or(18);
+    let extent = count + if roomy { 8 } else { 4 } + u16::from(reason.is_some());
     let area = dialog_area(area, 76, extent);
     frame.render_widget(Clear, area);
     let block = filled_panel(theme, " Command palette ", true);
@@ -164,17 +175,17 @@ pub(super) fn draw(
         .wrap(Wrap { trim: true });
         let height = u16::try_from(detail.line_count(inner.width))
             .unwrap_or(u16::MAX)
-            .min(inner.height.saturating_sub(pitch));
+            .min(inner.height.saturating_sub(1));
         inner.height -= height;
         frame.render_widget(
             detail,
             Rect::new(inner.x, inner.bottom(), inner.width, height),
         );
     }
-    let count = usize::from(inner.height / pitch);
+    let count = usize::from(inner.height.min(count));
     let offset = (selected + 1).saturating_sub(count);
     for (index, action) in rows.iter().enumerate().skip(offset).take(count) {
-        let row = take_top(&mut inner, pitch);
+        let row = take_top(&mut inner, 1);
         draw_row(frame, theme, row, action, index == selected);
         if action.unavailable.is_none() && mouse::clickable(action.key) {
             picker.mouse.region(row, Hit::Palette(index));
@@ -220,11 +231,8 @@ fn draw_row(
         let inline = format!("  ! {reason}");
         if label.width() + Span::raw(inline.as_str()).width() <= usize::from(label_area.width) {
             label.push_span(Span::styled(inline, theme.muted));
-        } else if row.height > 1 {
-            frame.render_widget(
-                Line::styled(format!("  {reason}"), theme.muted),
-                Rect::new(row.x, row.y + 1, row.width, 1),
-            );
+        } else {
+            label.spans.insert(1, Span::styled("! ", theme.muted));
         }
     }
     frame.render_widget(label, label_area);

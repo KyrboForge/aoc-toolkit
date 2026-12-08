@@ -3,6 +3,7 @@ pub(crate) mod config;
 pub(crate) mod demo;
 pub(crate) mod format;
 pub(crate) mod history;
+mod results;
 pub(crate) mod trend;
 pub(crate) mod view;
 
@@ -85,6 +86,7 @@ pub(crate) struct BenchmarkResultView {
     pub puzzle: Puzzle,
     pub iterations: u32,
     pub warmup: u32,
+    pub profile: String,
     pub days: Vec<BenchmarkDayView>,
     pub summary: BenchmarkSummary,
     pub recording: RecordingStatusView,
@@ -93,7 +95,11 @@ pub(crate) struct BenchmarkResultView {
 }
 
 impl BenchmarkResultView {
-    pub(crate) fn from_recorded(puzzle: Puzzle, recorded: &RecordedBenchmark) -> Self {
+    pub(crate) fn from_recorded(
+        puzzle: Puzzle,
+        profile: String,
+        recorded: &RecordedBenchmark,
+    ) -> Self {
         let execution = &recorded.execution;
         let days = execution
             .days
@@ -148,6 +154,7 @@ impl BenchmarkResultView {
             puzzle,
             iterations: execution.options.iterations(),
             warmup: execution.options.warmup(),
+            profile,
             days,
             summary: execution.summary(),
             recording,
@@ -212,7 +219,7 @@ impl BenchmarkResultView {
             recording: RecordingOutcome::Skipped(SkipReason::NoHistory),
             comparison,
         };
-        let mut view = Self::from_recorded(puzzle, &recorded);
+        let mut view = Self::from_recorded(puzzle, "release".into(), &recorded);
         view.recording = recording;
         view
     }

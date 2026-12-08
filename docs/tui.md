@@ -62,11 +62,12 @@ local execution only; stars come from Advent of Code.
 
 ## Command palette
 
-`Ctrl+K` or `:` opens a list of the current screen's actions. Type to filter,
-Up / Down or Tab / Shift+Tab to select, Enter to run, and Esc or `Ctrl+K` to
-close. An unavailable action stays listed with the reason. A palette entry does
-exactly what its key does. The palette does not open over help, the create
-confirmation or a benchmark field being edited.
+`Ctrl+K` or `:` opens the current screen's actions. Type to filter. Opening the
+palette or changing the query selects the first available match. Unavailable
+actions stay listed with their reasons. Use Up, Down, Tab or Shift+Tab to select,
+Enter to run, and Esc or `Ctrl+K` to close. Each action uses its usual shortcut.
+The palette stays closed over help, create confirmation, and while editing a
+benchmark field.
 
 ## Keyboard shortcuts
 

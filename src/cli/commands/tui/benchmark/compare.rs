@@ -191,6 +191,7 @@ pub(crate) fn draw(
     }
     let runs = puzzle_runs_newest_first(records, puzzle);
     let mut area = area;
+    let mut block = None;
     let lines = if runs.is_empty() {
         vec![
             Line::from("No benchmarks recorded for this puzzle yet."),
@@ -202,14 +203,22 @@ pub(crate) fn draw(
             Line::from("Record a second run or run again [s] to compare."),
         ]
     } else if let Some(resolved) = resolve_comparison(records, puzzle, state) {
-        comparison_lines(theme, frame, &resolved, state, &mut area)
+        let lines = comparison_lines(theme, frame, &resolved, state, &mut area);
+        if area.width >= 80 && area.height >= 8 {
+            block = Some(components::filled_panel(theme, " DELTAS ", false));
+        }
+        lines
     } else {
         vec![Line::from("Unable to resolve baseline and target runs.")]
     };
-    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let inner = block.as_ref().map_or(area, |block| block.inner(area));
+    let mut paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
     let max_scroll = paragraph
-        .line_count(area.width)
-        .saturating_sub(usize::from(area.height));
+        .line_count(inner.width)
+        .saturating_sub(usize::from(inner.height));
+    if let Some(block) = block {
+        paragraph = paragraph.block(block);
+    }
     state.scroll = state
         .scroll
         .min(u16::try_from(max_scroll).unwrap_or(u16::MAX));

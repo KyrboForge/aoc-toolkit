@@ -342,7 +342,7 @@ impl Request {
         };
         match record_benchmark(project, &request, cancelled, &mut on_phase, req.record) {
             Ok(recorded) => {
-                // Load only the new record; the view keeps the rest of its window.
+                // The new record extends a window the view already loaded.
                 let saved = match &recorded.recording {
                     RecordingOutcome::Saved { run_id, .. } => {
                         load_history_record(project, run_id).ok().map(Box::new)
@@ -351,8 +351,10 @@ impl Request {
                 };
                 Ok(Update::Benchmarked {
                     puzzle: req.puzzle,
+                    profile: project.config.runner.profile.clone(),
                     recorded,
                     saved,
+                    history: load_benchmark_history(project, None),
                 })
             }
             Err(BenchmarkError::Cancelled) => Ok(Update::BenchmarkCancelled),
@@ -513,8 +515,11 @@ pub(super) enum Update {
     BenchmarkPhase(BenchmarkPhase),
     Benchmarked {
         puzzle: Puzzle,
+        profile: String,
         recorded: RecordedBenchmark,
         saved: Option<Box<BenchmarkRecord>>,
+        /// First history page, used when no history tab was opened yet.
+        history: (HistoryPage, Option<String>),
     },
     BenchmarkCancelled,
     BenchmarkFailed(String),

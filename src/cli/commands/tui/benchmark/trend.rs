@@ -178,7 +178,11 @@ fn unverified_axes<'a>(
     axes
 }
 
-fn unverified_note(theme: Theme, analysis: &TrendAnalysis<'_>, width: usize) -> Option<String> {
+pub(super) fn unverified_note(
+    theme: Theme,
+    analysis: &TrendAnalysis<'_>,
+    width: usize,
+) -> Option<String> {
     if analysis.unverified.is_empty() {
         return None;
     }
@@ -204,9 +208,9 @@ const fn empty_analysis<'a>() -> TrendAnalysis<'a> {
     }
 }
 
-/// Normalizes raw `u64` nanosecond medians safely to `0..=1_000` using `u128`
+/// Normalizes raw `u64` nanosecond medians to the track width using `u128`
 /// arithmetic so neither `0` nor `u64::MAX` can overflow or divide by zero.
-pub(crate) fn normalize_series(points: &[TrendPoint]) -> (u64, u64, Vec<u16>) {
+pub(crate) fn normalize_series(points: &[TrendPoint], width: u16) -> (u64, u64, Vec<u16>) {
     let Some(min_ns) = points.iter().map(|p| p.median_ns).min() else {
         return (0, 0, Vec::new());
     };
@@ -219,8 +223,8 @@ pub(crate) fn normalize_series(points: &[TrendPoint]) -> (u64, u64, Vec<u16>) {
     let scaled = points
         .iter()
         .map(|point| {
-            let raw = (u128::from(point.median_ns) * 1_000 + max / 2) / max;
-            u16::try_from(raw).unwrap_or(1_000)
+            let raw = (u128::from(point.median_ns) * u128::from(width) + max / 2) / max;
+            u16::try_from(raw).unwrap_or(width)
         })
         .collect();
     (min_ns, max_ns, scaled)
@@ -260,7 +264,7 @@ pub(crate) fn draw(
         return;
     }
 
-    draw_series(theme, frame, &analysis, state, &header, width, area);
+    draw_series(theme, frame, &analysis, state, &header, area);
 }
 
 fn draw_insufficient_points(
@@ -319,10 +323,22 @@ fn draw_series(
     analysis: &TrendAnalysis<'_>,
     state: &mut TrendViewState,
     header: &str,
-    width: usize,
-    area: Rect,
+    mut area: Rect,
 ) {
-    let (min_ns, max_ns, scaled) = normalize_series(&analysis.points);
+    let wide = area.width >= 76 && area.height >= 8;
+    let block = components::filled_panel(theme, " MEDIAN TREND ", false);
+    if wide {
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        area = inner;
+    }
+    let bar_width = if wide {
+        area.width.saturating_sub(57).clamp(4, 48)
+    } else {
+        area.width.saturating_sub(2)
+    };
+    let (min_ns, max_ns, scaled) = normalize_series(&analysis.points, bar_width);
+    let width = usize::from(area.width);
     let latest_ns = analysis.points.last().map_or(0, |p| p.median_ns);
     let anchor_desc = analysis.anchor.map_or_else(String::new, |anchor| {
         format!(
@@ -358,13 +374,6 @@ fn draw_series(
     }
 
     let mut area = area;
-    let wide = area.width >= 76 && area.height >= 8;
-    if wide {
-        let block = components::filled_panel(theme, " MEDIAN TREND ", false);
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
-        area = inner;
-    }
     let summary_height = u16::try_from(summary_lines.len()).unwrap_or(2);
     frame.render_widget(
         Paragraph::new(summary_lines),
@@ -381,22 +390,24 @@ fn draw_series(
         frame.render_widget(components::table_header(theme, Line::raw(heading)), row);
     }
 
-    let bar_width = if wide {
-        usize::from(area.width).saturating_sub(57).clamp(4, 48)
-    } else {
-        usize::from(area.width).saturating_sub(2)
-    };
     let mut point_lines = Vec::new();
     for (idx, (point, scale)) in analysis.points.iter().zip(scaled).enumerate().rev() {
         let time = format::timestamp_tight(&point.ts);
         let median = format::duration(point.median_ns);
         let id = format::short_run_id(&point.run_id);
-        let [bar, track] = plot_bar(theme, scale, bar_width);
+        let latest = idx + 1 == analysis.points.len();
+        let marker = if latest { "*" } else { " " };
+        let tone = if latest {
+            theme.success.bold()
+        } else {
+            theme.text()
+        };
+        let [bar, track] = plot_bar(theme, scale, bar_width, latest);
         if wide {
             let time = format::truncate_ellipsis(theme, &time, 12);
-            let label = format!(" #{:<3} {:<12} {:>14}  ", idx + 1, time, median);
+            let label = format!("{marker}#{:<3} {:<12} {:>14}  ", idx + 1, time, median);
             point_lines.push(Line::from_iter([
-                Span::raw(label),
+                Span::styled(label, tone),
                 bar,
                 track,
                 Span::styled(format!("  {id}"), theme.muted),
@@ -417,18 +428,27 @@ fn draw_series(
     frame.render_widget(paragraph.scroll((state.scroll, 0)), area);
 }
 
-fn plot_bar(theme: Theme, scaled: u16, width: usize) -> [Span<'static>; 2] {
-    let count = (usize::from(scaled) * width + 500) / 1_000;
+pub(super) fn plot_bar(theme: Theme, filled: u16, width: u16, latest: bool) -> [Span<'static>; 2] {
     let (bar, track) = if theme.is_ascii() {
         ("#", ".")
     } else {
         ("█", "·")
     };
+    let tone = if latest {
+        theme.success.bold()
+    } else {
+        theme.info
+    };
+    let track = if theme.surfaces.shell.bg.is_some() && !theme.is_ascii() {
+        " "
+    } else {
+        track
+    };
     [
-        Span::styled(bar.repeat(count), theme.info),
+        Span::styled(bar.repeat(usize::from(filled)), tone),
         Span::styled(
-            track.repeat(width - count),
-            theme.surfaces.elevated.patch(theme.muted),
+            track.repeat(usize::from(width - filled)),
+            theme.surfaces.shell.patch(theme.muted),
         ),
     ]
 }
@@ -469,7 +489,7 @@ fn format_stats_line(
     }
 }
 
-fn exclusion_note(analysis: &TrendAnalysis<'_>) -> Option<String> {
+pub(super) fn exclusion_note(analysis: &TrendAnalysis<'_>) -> Option<String> {
     let mut notes = Vec::new();
     if analysis.excluded_failed_or_missing > 0 {
         notes.push(format!(
