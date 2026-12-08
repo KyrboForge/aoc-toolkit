@@ -1101,3 +1101,96 @@ fn sync_refreshes_all_readme_editions_from_cache_and_respects_opt_out() {
     assert_eq!(fs::read_to_string(&readme_path).unwrap(), updated);
     assert!(!cache.join("download.lock").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn unreadable_submission_history_preserves_progress_and_readme() {
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    let cache = root.join("cache");
+    let home = root.join("home");
+    let data = if cfg!(target_os = "macos") {
+        home.join("Library/Application Support")
+    } else {
+        home.join(".local/share")
+    };
+    fs::create_dir(&home).unwrap();
+    let command = |args: &[&str]| {
+        aoc_command(root, &cache)
+            .env("HOME", &home)
+            .env("XDG_DATA_HOME", &data)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let config = r#"
+schema_version = 1
+[project]
+language = "rust"
+solutions = "src"
+[runner]
+manifest = "Cargo.toml"
+profile = "release"
+[progress.readme]
+enabled = true
+"#;
+    fs::write(root.join("aoc.toml"), config).unwrap();
+    let readme = root.join("README.md");
+    let original = "# Synthetic project\n";
+    fs::write(&readme, original).unwrap();
+    prepare_cache(&cache);
+    let calendar = cache.join(format!("stars/{TEST_ACCOUNT_ID}/2025.json"));
+    fs::create_dir_all(calendar.parent().unwrap()).unwrap();
+    fs::write(
+        &calendar,
+        r#"{"schema_version":1,"year":2025,"synced_at_unix_seconds":100,"stars_by_day":[1]}"#,
+    )
+    .unwrap();
+
+    let args = ["progress", "--year", "2025"];
+    let never_submitted = command(&args);
+    assert_success(&never_submitted);
+    assert_eq!(never_submitted.stderr, [0u8; 0]);
+    assert_stdout_contains(&never_submitted, "Earned | Missing");
+
+    let submissions = data.join("kyrboforge/aoc-toolkit/submissions");
+    fs::create_dir_all(&submissions).unwrap();
+    fs::write(
+        submissions.join(format!("{TEST_ACCOUNT_ID}.json")),
+        "invalid synthetic state",
+    )
+    .unwrap();
+
+    let report = command(&args);
+    assert_success(&report);
+    assert_stdout_contains(&report, "Earned | Unknown");
+    assert_stdout_excludes(&report, "Missing");
+    let warning = String::from_utf8_lossy(&report.stderr);
+    assert_eq!(
+        warning.trim(),
+        "Warning: Local submission confirmations could not be read. Run `aoc submit history --year 2025` for details."
+    );
+
+    for flags in [&["--readme"][..], &["--readme", "--dry-run"][..]] {
+        let export = command(&[args.as_slice(), flags].concat());
+        assert_failure(&export, "Cannot export README progress");
+        assert_eq!(export.stdout, [0u8; 0]);
+        assert_eq!(fs::read_to_string(&readme).unwrap(), original);
+    }
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    fs::write(calendar.with_extension("attempt"), now.to_string()).unwrap();
+    let sync = command(&[args.as_slice(), &["--sync"]].concat());
+    assert_success(&sync);
+    assert!(String::from_utf8_lossy(&sync.stderr).contains("Could not update README"));
+    assert_eq!(fs::read_to_string(&readme).unwrap(), original);
+    assert!(!cache.join("download.lock").exists());
+
+    fs::remove_file(calendar).unwrap();
+    let report = command(&args);
+    assert_success(&report);
+    assert_eq!(String::from_utf8_lossy(&report.stderr), warning);
+}

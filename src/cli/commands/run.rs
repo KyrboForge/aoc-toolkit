@@ -26,6 +26,15 @@ pub(in crate::cli) fn record_progress(
 }
 
 #[derive(Debug, Args)]
+pub struct RunCommandArgs {
+    #[command(flatten)]
+    pub selectors: RunArgs,
+    /// Confirm and submit this single solver answer
+    #[arg(long, requires_all = ["day", "part"], conflicts_with = "all")]
+    pub submit: bool,
+}
+
+#[derive(Debug, Args)]
 pub struct RunArgs {
     #[arg(short, long)]
     year: Option<usize>,

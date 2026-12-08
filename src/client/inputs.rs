@@ -39,26 +39,30 @@ impl InputStore {
     /// Returns an error if the cache directory, session
     /// or account identity cannot be resolved.
     pub fn global() -> Result<Self, ClientError> {
+        Self::open(|root, token| {
+            let http = AocHttpClient::new()?;
+            let account_id = http.verify_session_at(root, token)?;
+            session::SessionStore::remember_account_at(root, token, account_id)?;
+            Ok((account_id, http))
+        })
+    }
+
+    #[cfg(feature = "cli")]
+    pub(crate) fn for_submission_run() -> Result<Self, ClientError> {
+        Self::open(|_, _| Err(ClientError::SubmissionAccountUnknown))
+    }
+
+    fn open(
+        identify: impl FnOnce(&Path, &str) -> Result<(u64, AocHttpClient), ClientError>,
+    ) -> Result<Self, ClientError> {
         let root = cache::root()?;
         let token = session::get_session()?;
-
-        let (account_id, http) =
-            if let Some(account_id) = session::SessionStore::known_account(&root, &token)? {
-                (account_id, None)
-            } else {
-                let http = AocHttpClient::new()?;
-
-                let account_id = http.verify_session_at(&root, &token)?;
-
-                session::SessionStore::remember_account_at(&root, &token, account_id)?;
-
-                (account_id, Some(http))
-            };
-
+        if let Some(account_id) = session::SessionStore::known_account(&root, &token)? {
+            return Ok(Self::new(&root, account_id, token));
+        }
+        let (account_id, http) = identify(&root, &token)?;
         let mut store = Self::new(&root, account_id, token);
-
-        store.http = http;
-
+        store.http = Some(http);
         Ok(store)
     }
 

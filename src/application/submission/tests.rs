@@ -76,6 +76,11 @@ fn submit(
 }
 
 #[test]
+fn live_submission_is_disabled_in_normal_builds() {
+    const { assert!(!super::LIVE_SUBMISSION_ENABLED) }
+}
+
+#[test]
 fn parses_known_article_prefixes_and_waits() {
     use SubmissionOutcome::{
         AlreadySolved, Cooldown, Correct, Incorrect, TooHigh, TooLow, Unknown,
@@ -149,12 +154,7 @@ fn classifies_status_before_body_and_honors_retry_after() {
     malformed_wait.retry_after_seconds = Some(4000);
     assert_eq!(parse_response(&malformed_wait), (Cooldown, 4000));
     for (status, body, retry_after_seconds, expected) in [
-        (
-            302,
-            "That's the right answer!",
-            None,
-            (AuthenticationRequired, 60),
-        ),
+        (302, "That's the right answer!", None, (Unknown, 300)),
         (401, "", None, (AuthenticationRequired, 60)),
         (403, "", Some(180), (AuthenticationRequired, 180)),
         (
@@ -543,10 +543,14 @@ fn concurrent_submission_rejects_without_queueing() {
         let raced_submit = other.submit(second, [VerifiedStar::Unknown; 2], &forbidden, || NOW);
         let raced_reconcile =
             other.reconcile(ACCOUNT, target(1, 1), &Answer::new("synthetic").unwrap());
+        let history = other.history(ACCOUNT, 2025).unwrap();
+        let confirmed = other.confirmed(ACCOUNT, 2025).unwrap();
         result_tx.send(()).unwrap();
         assert!(matches!(raced_prepare, Err(SubmissionError::InProgress)));
         assert!(matches!(raced_submit, Err(SubmissionError::InProgress)));
         assert!(matches!(raced_reconcile, Err(SubmissionError::InProgress)));
+        assert_eq!(history.len(), 1);
+        assert_eq!(confirmed, []);
         assert_eq!(worker.join().unwrap().unwrap(), SubmissionOutcome::Correct);
     });
 }
@@ -1307,4 +1311,15 @@ fn fingerprints_are_scoped_to_edition_day_and_part() {
         .map(|record| record["fingerprint"].as_str().unwrap())
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(fingerprints.len(), targets.len());
+}
+
+#[test]
+fn wait_instruction_ignores_echoed_guess() {
+    let response = article(
+        "That's not the right answer. Please wait one minute before trying again.          (You guessed <code>please wait arbitrary text</code>.)",
+    );
+    assert_eq!(
+        parse_response(&response),
+        (SubmissionOutcome::Incorrect, 60)
+    );
 }

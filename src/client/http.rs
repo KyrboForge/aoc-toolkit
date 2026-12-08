@@ -1,3 +1,6 @@
+#[cfg(feature = "cli")]
+mod submission;
+
 use std::path::Path;
 use std::time::Duration;
 

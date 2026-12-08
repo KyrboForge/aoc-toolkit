@@ -1,6 +1,7 @@
 //! Offline policy and persistence for explicitly confirmed answer submissions.
 
 mod response;
+mod service;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -14,7 +15,24 @@ use super::calendar::{CalendarDate, DayAvailability};
 use super::progress::VerifiedStar;
 
 pub use response::parse_response;
+pub use service::{SubmissionService, answer_from_run};
 pub use store::{SubmissionStore, SubmissionStoreError};
+
+/// Live POST is compiled in only for maintainer validation, with
+/// `RUSTFLAGS="--cfg aoc_live_submission"`. See `docs/live-validation.md`.
+pub const LIVE_SUBMISSION_ENABLED: bool = cfg!(aoc_live_submission);
+
+#[cfg(all(aoc_live_submission, not(debug_assertions)))]
+compile_error!("aoc_live_submission is only for local debug builds, not release builds");
+
+#[cfg(all(aoc_live_submission, test))]
+compile_error!("aoc_live_submission must not be used in test builds");
+
+#[cfg(aoc_live_submission)]
+const _: () = assert!(
+    matches!(option_env!("AOC_TOOLKIT_MAINTAINER_CONTACT"), Some(contact) if !contact.trim_ascii().is_empty()),
+    "aoc_live_submission requires a non-empty AOC_TOOLKIT_MAINTAINER_CONTACT at build time"
+);
 
 const MIN_COOLDOWN_SECONDS: u64 = 60;
 const UNCERTAIN_COOLDOWN_SECONDS: u64 = 300;
@@ -236,6 +254,12 @@ pub enum SubmissionError {
         "An answer must be a non-empty single line of at most 1024 bytes without control characters"
     )]
     InvalidAnswer,
+    #[error(
+        "The solver did not return a successful answer for the requested edition, day and part"
+    )]
+    NoRunnerAnswer,
+    #[error(transparent)]
+    Stars(#[from] crate::application::progress::StarStoreError),
     #[error("The submission clock returned an invalid timestamp")]
     InvalidClock,
     #[error("The puzzle has not unlocked")]

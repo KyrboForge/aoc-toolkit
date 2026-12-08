@@ -14,7 +14,7 @@ pub(crate) fn print_missing_snapshot(year: usize) {
 }
 
 pub(crate) fn print_edition(report: &EditionProgress) {
-    if report.synced_at_unix_seconds.is_some() {
+    if report.synced_at_unix_seconds.is_some() || report.earned_stars() > 0 {
         println!(
             "Verified stars: {}/{} · Completed days: {}/{}",
             report.earned_stars(),

@@ -94,7 +94,7 @@ pub(crate) fn execute(args: &ProgressArgs) -> Result<(), CliError> {
                         .map(|(_, report)| report)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            output::progress::markdown::render(&reports)
+            render_readme(&reports)?
         };
 
         if let Some(project) = write_target {
@@ -106,6 +106,12 @@ pub(crate) fn execute(args: &ProgressArgs) -> Result<(), CliError> {
     } else {
         for year in years.rev() {
             let (source, report) = load_progress(year, args.sync, registered.as_deref(), &local)?;
+            if report.confirmations_unavailable {
+                eprintln!(
+                    "Warning: Local submission confirmations could not be read. \
+                     Run `aoc submit history --year {year}` for details."
+                );
+            }
 
             if let Some(timestamp) = report.synced_at_unix_seconds {
                 output::progress::print_snapshot(year, source, timestamp);
@@ -214,20 +220,46 @@ pub(crate) fn update_readme_after_sync(
     project: &Project,
     store: &LocalProgressStore,
 ) -> Result<Option<bool>, CliError> {
-    let settings = &project.config.progress.readme;
-    if !settings.enabled || !settings.update_on_sync {
+    if !updates_readme_on_sync(project) {
         return Ok(None);
     }
-
     update_all_cached_readme(project, store).map(Some)
+}
+
+pub(super) fn update_readme_after_submission(
+    project: &Project,
+    store: &LocalProgressStore,
+    stars: &StarStore,
+    account: NonZeroU64,
+) -> Result<Option<bool>, CliError> {
+    if !updates_readme_on_sync(project) {
+        return Ok(None);
+    }
+    update_readme_with(project, store, |year| {
+        Ok(stars.load(account, year).map_err(StarSyncError::from)?)
+    })
+    .map(Some)
+}
+
+fn updates_readme_on_sync(project: &Project) -> bool {
+    let settings = &project.config.progress.readme;
+    settings.enabled && settings.update_on_sync
 }
 
 fn update_all_cached_readme(
     project: &Project,
     store: &LocalProgressStore,
 ) -> Result<bool, CliError> {
+    update_readme_with(project, store, |year| Ok(cached_stars(year)?))
+}
+
+fn update_readme_with(
+    project: &Project,
+    store: &LocalProgressStore,
+    stars: impl FnMut(usize) -> Result<Option<StarSnapshot>, CliError>,
+) -> Result<bool, CliError> {
     let registered = registered_days(project).ok();
-    let markdown = render_all_cached(&store.load()?, registered.as_deref())?;
+    let markdown = render_all(&store.load()?, registered.as_deref(), stars)?;
     Ok(update_readme(
         &project.root,
         &project.config.progress.readme,
@@ -259,5 +291,15 @@ fn render_all(
             ))
         })
         .collect::<Result<Vec<_>, CliError>>()?;
-    Ok(output::progress::markdown::render(&reports))
+    render_readme(&reports)
+}
+
+fn render_readme(reports: &[EditionProgress]) -> Result<String, CliError> {
+    if let Some(report) = reports
+        .iter()
+        .find(|report| report.confirmations_unavailable)
+    {
+        return Err(CliError::ReadmeConfirmationsUnavailable { year: report.year });
+    }
+    Ok(output::progress::markdown::render(reports))
 }

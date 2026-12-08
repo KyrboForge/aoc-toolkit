@@ -8,6 +8,8 @@ pub(super) struct RequestState {
     pub(super) next_request_at: u64,
     pub(super) next_progress_at: u64,
     pub(super) blocked_until: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) unsettled_since: Option<u64>,
 }
 
 impl RequestState {
@@ -24,6 +26,7 @@ impl RequestState {
     }
 
     pub(super) fn record_attempt(&mut self, kind: RequestKind, now: u64) {
+        self.unsettled_since = Some(now);
         self.next_request_at = self
             .next_request_at
             .max(now.saturating_add(REQUEST_INTERVAL.as_secs()));
@@ -43,11 +46,12 @@ impl RequestState {
         self.next_allowed_at(kind).saturating_sub(now)
     }
 
-    pub(super) fn record_rate_limit(&mut self, now: u64, retry_after_seconds: Option<u64>) {
+    pub(super) fn record_rate_limit(&mut self, now: u64, retry_after_seconds: Option<u64>) -> u64 {
         let duration = retry_after_seconds
             .unwrap_or_default()
             .max(RATE_LIMIT_BACKOFF.as_secs());
 
         self.blocked_until = self.blocked_until.max(now.saturating_add(duration));
+        duration
     }
 }

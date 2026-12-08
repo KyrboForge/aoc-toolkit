@@ -12,12 +12,27 @@ pub fn parse_response(response: &TransportResponse) -> (SubmissionOutcome, u64) 
     use SubmissionOutcome::{AuthenticationRequired, Cooldown, Locked, Unknown};
 
     let document = Html::parse_document(&response.body);
-    let text = document.root_element().text().collect::<String>();
+    let text = document
+        .root_element()
+        .descendants()
+        .filter_map(|node| {
+            let text = node.value().as_text()?;
+            // AoC echoes a submitted guess in a <code> element.
+            (!node.ancestors().any(|parent| {
+                parent
+                    .value()
+                    .as_element()
+                    .is_some_and(|element| element.name() == "code")
+            }))
+            .then_some(text.text.as_ref())
+        })
+        .collect::<String>();
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let server_wait = server_wait(&text);
     let outcome = match response.status {
         200 => classify_article(&document),
-        300..=399 | 401 | 403 => AuthenticationRequired,
+        // A redirect does not prove the guess went unevaluated, so it stays `Unknown`.
+        401 | 403 => AuthenticationRequired,
         400 if response.body.to_ascii_lowercase().contains("please log in") => {
             AuthenticationRequired
         }
