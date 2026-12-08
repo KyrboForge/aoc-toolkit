@@ -16,7 +16,8 @@ and reconciliation remain available.
 
 Submission and reconciliation require interactive stdin and stdout. The
 confirmation displays the account ID, edition, day, part and exact answer.
-Only typing `yes` confirms it. Terminal scrollback can retain the displayed
+Only typing the four-digit code shown with that review confirms it, so input
+typed or pasted earlier cannot. Terminal scrollback can retain the displayed
 answer. A submission requires one day and one part and has no force option.
 The current session must have a locally verified account binding. Run
 `aoc auth status --verify` to establish a missing binding. History and

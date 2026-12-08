@@ -142,9 +142,7 @@ fn event_loop(
     let mut clipboard = None;
     let mut captured = false;
     loop {
-        if let Some(watch) = &mut picker.watch {
-            watch.poll(task.as_ref());
-        }
+        poll_watch(picker, task.as_ref());
         if let Some(active) = &task {
             for update in active.drain_updates() {
                 picker.apply(Ok(update));
@@ -177,16 +175,7 @@ fn event_loop(
                 Duration::from_millis(100)
             }
         });
-        // A ready watch rerun supersedes its earlier answer before another key can confirm it.
-        let event = if picker.has_prefill()
-            && task.is_none()
-            && picker.watch.as_ref().is_some_and(watch::Watch::is_ready)
-        {
-            None
-        } else {
-            next_event(timeout)?
-        };
-        let Some(event) = event else {
+        let Some(event) = next_event(timeout)? else {
             if let Some(watch) = &mut picker.watch
                 && let Some(request) = watch.next(task.as_ref())
                 && let Some(project) = project
@@ -195,10 +184,16 @@ fn event_loop(
             }
             continue;
         };
+        // A source change that arrived while waiting wins over this input.
+        if poll_watch(picker, task.as_ref()) {
+            continue;
+        }
         let copy = |answer: &str| copy_answer(&mut clipboard, answer).is_ok();
         let flow = match event {
             Event::Key(key) => {
-                let pending = picker.is_confirmation_character(key) && event::poll(Duration::ZERO)?;
+                // Without bracketed paste, pasted characters can arrive in separate reads.
+                let pending = picker.is_confirmation_character(key)
+                    && event::poll(Duration::from_millis(15))?;
                 dispatch_terminal_key(picker, task.as_ref(), key, pending, copy)
             }
             Event::Paste(text) => {
@@ -221,6 +216,21 @@ fn event_loop(
             *task = Some(start_task(picker, project, request)?);
         }
     }
+}
+
+/// Polls the watch. True when a pending rerun has just discarded a prefilled answer.
+fn poll_watch(picker: &mut Picker, task: Option<&Task>) -> bool {
+    let Some(watch) = &mut picker.watch else {
+        return false;
+    };
+    watch.poll(task);
+    if !watch.is_pending() {
+        return false;
+    }
+    let target = watch.target;
+    let prefilled = picker.has_prefill();
+    picker.invalidate_prefill(Some(target));
+    prefilled && !picker.has_prefill()
 }
 
 /// Waits for an event worth a redraw; `None` once `timeout` has passed.

@@ -119,6 +119,10 @@ impl Watch {
         }
     }
 
+    pub(super) fn is_pending(&self) -> bool {
+        self.pending
+    }
+
     pub(super) fn is_ready(&self) -> bool {
         self.pending && self.prepared.is_some()
     }

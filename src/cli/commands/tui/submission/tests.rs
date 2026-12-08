@@ -253,13 +253,8 @@ fn palette_and_watch_rerun_cannot_confirm_a_superseded_result() {
     confirming(&world, &mut picker);
     text(&mut picker, "yes");
     let target = Request::Run((2025, 12), Some(1)).target().unwrap();
-    picker.started(&Request::Watched(
-        target,
-        super::super::watch::Inputs {
-            dir: None,
-            account: None,
-        },
-    ));
+    picker.watch = Some(super::super::watch::Watch::new(target));
+    assert!(super::super::poll_watch(&mut picker, None));
     let frame = screen(&mut picker, 50, 20);
     assert!(frame.contains("superseded"), "{frame}");
     assert!(!picker.is_typing());

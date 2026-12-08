@@ -78,6 +78,21 @@ fn reports_invalid_cached_content() {
     ));
 }
 
+#[cfg(feature = "cli")]
+#[test]
+fn submission_reports_an_unreadable_cache_without_its_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = InputStore::new(directory.path(), 123, "test-session".to_owned());
+    let path = store.input_path(2025, 1);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, [0xff]).unwrap();
+
+    assert!(matches!(
+        store.require_cached(2025, 1),
+        Err(crate::ClientError::InputUnavailable)
+    ));
+}
+
 #[test]
 fn replaces_existing_cached_input() {
     let directory = tempdir().unwrap();

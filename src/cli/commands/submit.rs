@@ -248,7 +248,8 @@ pub(in crate::cli) fn submission_request_status() -> String {
     match SubmissionSession::request_retry_after() {
         Ok(seconds) => format!("Shared request cooldown {seconds}s"),
         Err(crate::ClientError::RequestUnsettled) => {
-            "Shared requests blocked. See aoc recover-requests.".into()
+            "A shared request is running or unsettled. If none runs, see aoc recover-requests."
+                .into()
         }
         Err(_) => "Shared request status unavailable. Submission may be blocked.".into(),
     }
@@ -290,6 +291,11 @@ fn confirm(
     answer: &Answer,
     action: &str,
 ) -> Result<bool, CliError> {
+    // A fresh code: input typed or pasted before the review appeared cannot match it.
+    let code = getrandom::u32()
+        .map_err(|error| CliError::SubmissionPrompt(io::Error::other(error.to_string())))?
+        % 9000
+        + 1000;
     confirm_with(
         io::stdin().lock(),
         io::stdout().lock(),
@@ -297,17 +303,19 @@ fn confirm(
         target,
         answer,
         action,
+        code,
     )
     .map_err(CliError::SubmissionPrompt)
 }
 
 fn confirm_with(
-    input: impl BufRead,
+    mut input: impl BufRead,
     mut output: impl Write,
     account: NonZeroU64,
     target: PuzzlePart,
     answer: &Answer,
     action: &str,
+    code: u32,
 ) -> io::Result<bool> {
     writeln!(
         output,
@@ -317,7 +325,11 @@ fn confirm_with(
         target.part(),
         answer.as_str()
     )?;
-    super::confirm_yes(input, output, action)
+    write!(output, "{action}? Type {code} to confirm: ")?;
+    output.flush()?;
+    let mut reply = String::new();
+    input.read_line(&mut reply)?;
+    Ok(reply.trim_end_matches(['\r', '\n']) == code.to_string())
 }
 
 fn cancelled() -> ExitCode {
@@ -401,6 +413,7 @@ mod tests {
                         pending.target(),
                         pending.answer(),
                         "Submit this answer",
+                        4821,
                     )
                     .unwrap();
                     let display = String::from_utf8(display).unwrap();
@@ -412,13 +425,13 @@ mod tests {
         };
 
         assert!(matches!(
-            run(Some(2), "yes\n"),
+            run(Some(2), "4821\n"),
             Err(CliError::Submission(SubmissionError::AccountChanged))
         ));
         assert_eq!(run(Some(1), "no\n").unwrap(), None);
         assert_eq!(posts.get(), 0);
         assert_eq!(
-            run(None, "yes\n").unwrap(),
+            run(None, "4821\n").unwrap(),
             Some(SubmissionOutcome::Correct)
         );
         assert_eq!(posts.get(), 1);
@@ -452,15 +465,15 @@ mod tests {
     }
 
     #[test]
-    fn displays_the_exact_selection_and_requires_a_typed_yes() {
+    fn displays_the_exact_selection_and_requires_the_shown_code() {
         let target = PuzzlePart::new(2025, 1, 2).unwrap();
         let answer = Answer::new("exact + & synthetic answer").unwrap();
         for (reply, proceed) in [
-            ("yes\n", true),
-            ("yes\r\n", true),
-            ("Y\n", false),
-            ("YES\n", false),
-            (" yes\n", false),
+            ("4821\n", true),
+            ("4821\r\n", true),
+            ("yes\n", false),
+            ("4820\n", false),
+            (" 4821\n", false),
             ("\n", false),
             ("", false),
         ] {
@@ -472,7 +485,8 @@ mod tests {
                     NonZeroU64::MIN,
                     target,
                     &answer,
-                    "Submit this answer"
+                    "Submit this answer",
+                    4821
                 )
                 .unwrap(),
                 proceed
@@ -480,6 +494,7 @@ mod tests {
             let display = String::from_utf8(display).unwrap();
             assert!(display.contains("Account 1 · 2025 · Day 1 · Part 2"));
             assert!(display.contains("Answer: exact + & synthetic answer\n"));
+            assert!(display.contains("Type 4821 to confirm"));
         }
     }
 }

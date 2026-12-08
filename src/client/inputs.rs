@@ -155,7 +155,10 @@ impl InputStore {
 
     #[cfg(feature = "cli")]
     pub(crate) fn require_cached(&self, year: usize, day: usize) -> Result<(), ClientError> {
-        Self::read_cached(&self.input_path(year, day))?
+        // A read error would name the private cache path.
+        Self::read_cached(&self.input_path(year, day))
+            .ok()
+            .flatten()
             .map(|_| ())
             .ok_or(ClientError::InputUnavailable)
     }
