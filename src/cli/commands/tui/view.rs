@@ -220,7 +220,11 @@ fn draw_status(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area
         )])
     } else {
         Line::from(vec![
-            status_chip(theme, Status::Success, "READY"),
+            // Idle, not success: the notice beside it may report a failure.
+            Span::styled(
+                format!(" {} READY ", theme.icons.busy),
+                theme.surfaces.success_fill.bold(),
+            ),
             Span::styled(format!("  {status}"), theme.muted),
         ])
     };
