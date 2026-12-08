@@ -15,6 +15,7 @@ use crate::application::{
 use super::{
     calendar,
     components::{Size, badge, execution_part, outcome_badge, panel, progress_bar, stat_card},
+    mouse::Hit,
     picker::Picker,
     theme::Theme,
     work::{Account, Operation, Target},
@@ -136,10 +137,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, loadi
             notes: notes.clone(),
             warnings: warning_count,
         };
-        if draw_expanded(frame, body, theme, &metrics, grid, activity, wide) {
-            picker
-                .calendar_columns
-                .set(calendar::columns(calendar_width - 2, days.len()));
+        if let Some(grid) = draw_expanded(frame, body, theme, &metrics, grid, activity, wide) {
+            record_calendar(picker, grid, calendar_width - 2);
             return;
         }
     }
@@ -160,10 +159,18 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, loadi
         notes,
         warnings: warning_count,
     };
-    if draw_compact(frame, body, theme, &metrics, grid, activity) {
-        picker
-            .calendar_columns
-            .set(calendar::columns(body.width, days.len()));
+    if let Some(grid) = draw_compact(frame, body, theme, &metrics, grid, activity) {
+        record_calendar(picker, grid, body.width);
+    }
+}
+
+/// Remembers the drawn calendar for Up/Down and clicks; `area` holds its rows.
+fn record_calendar(picker: &Picker, area: Rect, width: u16) {
+    let columns = calendar::columns(width, picker.days.len());
+    picker.calendar_columns.set(columns);
+    for index in 0..picker.days.len() {
+        let cell = calendar::cell(area, index, columns);
+        picker.mouse.region(cell, Hit::Day(index));
     }
 }
 
@@ -186,7 +193,7 @@ fn draw_expanded(
     mut grid: Vec<Line<'static>>,
     mut activity: Activity,
     wide: bool,
-) -> bool {
+) -> Option<Rect> {
     let grid_height = u16::try_from(grid.len())
         .unwrap_or(u16::MAX)
         .saturating_add(2);
@@ -197,7 +204,7 @@ fn draw_expanded(
         grid_height.saturating_add(base_height)
     };
     if body.height < content_height.saturating_add(4) {
-        return false;
+        return None;
     }
 
     let [cards, progress_area, content] = Layout::vertical([
@@ -271,18 +278,18 @@ fn draw_expanded(
         .areas(content);
         (season, activity)
     };
+    let block = panel(theme, " Season calendar ", false);
+    let mut rows = block.inner(season_area);
+    rows.height = rows.height.min(grid_height - 2);
     if show_legend {
         grid.extend(legend);
     }
-    frame.render_widget(
-        Paragraph::new(grid).block(panel(theme, " Season calendar ", false)),
-        season_area,
-    );
+    frame.render_widget(Paragraph::new(grid).block(block), season_area);
     frame.render_widget(
         Paragraph::new(activity.lines).block(panel(theme, " Activity ", false)),
         activity_area,
     );
-    true
+    Some(rows)
 }
 
 fn draw_stats(frame: &mut Frame<'_>, area: Rect, theme: Theme, metrics: &Metrics) {
@@ -306,7 +313,7 @@ fn draw_compact(
     metrics: &Metrics,
     grid: Vec<Line<'static>>,
     mut activity: Activity,
-) -> bool {
+) -> Option<Rect> {
     let star_label = if area.width >= 42 {
         "Verified stars"
     } else {
@@ -334,6 +341,11 @@ fn draw_compact(
     ];
     let height = usize::from(area.height);
     let show_grid = height >= lines.len() + activity.lines.len() + activity.warnings + grid.len();
+    let rows = show_grid.then(|| Rect {
+        y: area.y + u16::try_from(lines.len()).unwrap_or_default(),
+        height: u16::try_from(grid.len()).unwrap_or_default(),
+        ..area
+    });
     if show_grid {
         lines.extend(grid);
     }
@@ -341,7 +353,7 @@ fn draw_compact(
     let extra = height.saturating_sub(lines.len()).min(activity.notes.len());
     lines.extend(activity.notes.drain(..extra));
     frame.render_widget(Paragraph::new(lines), area);
-    show_grid
+    rows
 }
 
 fn warnings(picker: &Picker, snapshot: Option<&StarSnapshot>) -> Vec<Line<'static>> {

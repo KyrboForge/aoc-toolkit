@@ -11,6 +11,7 @@ use ratatui::{
 use super::{
     actions::{self, Action},
     components::panel,
+    mouse::{self, Hit},
     picker::{Overlay, Picker},
     work::Task,
 };
@@ -21,6 +22,12 @@ const MAX_QUERY: usize = 32;
 pub(super) struct Palette {
     query: String,
     selected: usize,
+}
+
+impl Palette {
+    pub(super) fn select(&mut self, row: usize) {
+        self.selected = row;
+    }
 }
 
 fn matching(picker: &Picker, task: Option<&Task>, query: &str) -> Vec<Action> {
@@ -140,4 +147,11 @@ pub(super) fn draw(
         list,
         &mut state,
     );
+    picker
+        .mouse
+        .rows(list, state.offset(), rows.len(), |index| {
+            let action = &rows[index];
+            (action.unavailable.is_none() && mouse::clickable(action.key))
+                .then_some(Hit::Palette(index))
+        });
 }

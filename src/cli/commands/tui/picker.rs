@@ -19,6 +19,7 @@ use super::{
     benchmark::{BenchmarkResultView, BenchmarkWorkspace, WorkspaceAction},
     components::execution_part,
     console::Console,
+    mouse::Mouse,
     palette::Palette,
     settings::Settings,
     submission::{Dialog, SubmissionState},
@@ -120,6 +121,7 @@ pub(super) struct Picker {
     pub cards: BTreeMap<(Puzzle, u8), Card>,
     /// Columns of the dashboard calendar as last drawn; Up/Down move by one row.
     pub calendar_columns: Cell<usize>,
+    pub mouse: Mouse,
 }
 
 impl Picker {
@@ -169,6 +171,7 @@ impl Picker {
             history: VecDeque::new(),
             cards: BTreeMap::new(),
             calendar_columns: Cell::new(1),
+            mouse: Mouse::default(),
         };
         if demo {
             picker.refresh_days(None);

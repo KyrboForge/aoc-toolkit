@@ -355,3 +355,40 @@ fn history_shows_an_uncertain_post_and_reconcile_releases_it() {
     assert!(matches!(world.reply(job, 1), Reply::Released(false)));
     assert_eq!(world.posts.get(), 1);
 }
+
+#[test]
+fn the_mouse_never_submits_or_confirms() {
+    use super::super::mouse::{self, Hit};
+    use crossterm::event::{MouseEvent, MouseEventKind};
+
+    let world = World::new();
+    let mut picker = solved();
+    let hits = |picker: &mut Picker| -> Vec<Hit> {
+        screen(picker, 120, 45);
+        let hits = picker.mouse.hits.borrow();
+        hits.iter().map(|&(_, hit)| hit).collect()
+    };
+    let forbidden = ['S', 'H', 'y'].map(|ch| Hit::Key(KeyCode::Char(ch)));
+    assert!(screen(&mut picker, 120, 45).contains("S Submit"));
+    assert!(!hits(&mut picker).iter().any(|hit| forbidden.contains(hit)));
+    send(&mut picker, KeyCode::Char(':'));
+    text(&mut picker, "Submi");
+    assert_eq!(hits(&mut picker), [Hit::Key(KeyCode::Esc)]);
+    send(&mut picker, KeyCode::Esc);
+
+    confirming(&world, &mut picker);
+    text(&mut picker, "yes");
+    assert_eq!(hits(&mut picker), [Hit::Key(KeyCode::Esc)]);
+    let wheel = MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: 0,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    };
+    let flow = mouse::dispatch(&mut picker, None, wheel, std::time::Instant::now(), |_| {
+        panic!("nothing is copied")
+    });
+    assert!(matches!(flow, Flow::Continue(None)));
+    assert!(picker.is_typing());
+    assert_eq!(world.posts.get(), 0);
+}

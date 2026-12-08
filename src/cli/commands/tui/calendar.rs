@@ -1,4 +1,7 @@
-use ratatui::text::{Line, Span};
+use ratatui::{
+    layout::Rect,
+    text::{Line, Span},
+};
 
 use crate::application::{
     progress::{DayAvailability, ProgressDay, SolverRegistration, StarSnapshot, VerifiedStar},
@@ -107,6 +110,19 @@ pub(super) fn grid(
             }))
         })
         .collect()
+}
+
+/// Screen cells of day `index` in a grid drawn at `area`, without the trailing gap.
+pub(super) fn cell(area: Rect, index: usize, columns: usize) -> Rect {
+    let column = u16::try_from(index % columns).unwrap_or(u16::MAX);
+    let row = u16::try_from(index / columns).unwrap_or(u16::MAX);
+    Rect::new(
+        area.x.saturating_add(column.saturating_mul(CELL_WIDTH)),
+        area.y.saturating_add(row),
+        CELL_WIDTH - 2,
+        1,
+    )
+    .intersection(area)
 }
 
 pub(super) fn columns(width: u16, count: usize) -> usize {

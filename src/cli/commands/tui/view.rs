@@ -1,5 +1,6 @@
 use std::{borrow::Cow, time::Duration};
 
+use crossterm::event::KeyCode;
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -15,7 +16,9 @@ use crate::application::{
 use super::{
     actions, benchmark, calendar, cards,
     components::{self, badge, dialog, execution_part, navigation, part_badge, status_indicator},
-    dashboard, palette,
+    dashboard,
+    mouse::{self, Hit},
+    palette,
     picker::{Overlay, Panel, Picker, Puzzle},
     result, settings, submission, support,
     theme::Theme,
@@ -28,6 +31,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
     let area = frame.area();
     let theme = picker.theme;
     theme.begin_frame(frame);
+    picker.mouse.clear();
     if area.width < 28 || area.height < 10 {
         frame.render_widget(wrapped(theme.chrome("Resize terminal · q Quit")), area);
         return;
@@ -83,6 +87,11 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
     if notice_height > 0 {
         draw_status(frame, picker, task, notice);
     }
+    // Nothing under the palette or a confirmation is clickable.
+    if picker.confirm_create || matches!(picker.overlay, Some(Overlay::Palette(_))) {
+        picker.mouse.clear();
+    }
+    mouse::footer(picker, footer, &keys);
     frame.render_widget(Paragraph::new(keys), footer);
     if let Some(Overlay::Palette(state)) = &picker.overlay {
         let area = Rect {
@@ -231,6 +240,8 @@ fn draw_header(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area
         theme.chrome(account_label(picker, area.width)),
         theme.muted,
     ));
+    let tabs_width = tabs.width();
+    let all_tabs = identity.width().min(compact.width()) + tabs_width <= width;
     if identity.width() + tabs.width() <= width {
         append_right(&mut identity, tabs, width);
     } else if compact.width() + tabs.width() <= width {
@@ -261,7 +272,30 @@ fn draw_header(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area
     } else {
         vec![identity, session]
     };
+    if all_tabs && lines.len() == 2 && tab_switches_screen(picker) {
+        let mut x = area.x + area.width - u16::try_from(tabs_width).unwrap_or(area.width);
+        for (index, label) in labels.into_iter().enumerate() {
+            let label_width = u16::try_from(label.len()).unwrap_or_default();
+            // Only Dashboard and Puzzles are tabs reachable with `Tab`.
+            if index < 2 && index != active {
+                let region = Rect::new(x + 1, area.y, label_width, 1);
+                picker.mouse.region(region, Hit::Key(KeyCode::Tab));
+            }
+            x += 1 + label_width;
+        }
+    }
     frame.render_widget(Paragraph::new(lines), area);
+}
+
+/// Whether `Tab` currently switches between Dashboard and Puzzles.
+// shortcut: tabs are not clickable elsewhere, close the view first.
+fn tab_switches_screen(picker: &Picker) -> bool {
+    picker.overlay.is_none()
+        && picker.console.is_none()
+        && picker.result_view.is_none()
+        && !picker.show_help
+        && !picker.confirm_create
+        && !picker.benchmark.open
 }
 
 fn append_right(line: &mut Line<'static>, mut tail: Line<'static>, width: usize) {
@@ -527,6 +561,11 @@ fn draw_days(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
         theme.accent
     });
     frame.render_stateful_widget(list, area, &mut picker.day);
+    let inner = Block::bordered().inner(area);
+    let (offset, len) = (picker.day.offset(), picker.days.len());
+    picker
+        .mouse
+        .rows(inner, offset, len, |index| Some(Hit::Day(index)));
 }
 
 fn draw_parts(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Task>, area: Rect) {
@@ -576,6 +615,9 @@ fn draw_parts(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Task>, a
     } else {
         frame.render_widget(list, parts);
     }
+    picker
+        .mouse
+        .rows(parts, 0, 2, |index| Some(Hit::Part(index)));
     let info = wrapped(vec![Line::from(cache), Line::from(detail)]);
     let height = u16::try_from(info.line_count(details.width)).unwrap_or(u16::MAX);
     let [info_area, cards_area] =

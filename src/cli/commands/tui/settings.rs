@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     components::panel,
+    mouse::Hit,
     picker::{Overlay, Picker},
     theme::Theme,
 };
@@ -287,6 +288,9 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, row: usize, area: Rec
         list,
         &mut state,
     );
+    picker
+        .mouse
+        .rows(list, state.offset(), ROWS, |row| Some(Hit::Setting(row)));
     let mut lines = vec![Line::default()];
     if let Some(warning) = &picker.settings.warning {
         lines.push(Line::styled(warning.as_str(), theme.warning));

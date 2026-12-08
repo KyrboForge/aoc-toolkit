@@ -5,6 +5,7 @@ mod cards;
 mod components;
 mod console;
 mod dashboard;
+mod mouse;
 mod palette;
 mod picker;
 mod result;
@@ -19,7 +20,7 @@ mod work;
 
 use std::io::{self, IsTerminal};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::DefaultTerminal;
@@ -65,6 +66,8 @@ pub(crate) fn execute(demo: bool) -> Result<(), CliError> {
         }
     };
 
+    mouse::release_on_panic();
+
     let mut picker = Picker::new(demo);
     picker.settings = settings::Settings::from_user(demo);
     picker.theme = picker.settings.theme();
@@ -74,6 +77,9 @@ pub(crate) fn execute(demo: bool) -> Result<(), CliError> {
     let mut task = None;
     let result = event_loop(&mut terminal, &mut picker, project.as_ref(), &mut task);
     let monitor = stop_work(&mut picker, task.as_ref());
+    // Before restoring: Windows restores the console mode saved while raw.
+    // The error means capture was never enabled there.
+    let _ = mouse::capture(false);
     let restored = ratatui::try_restore();
     finish_work(task, monitor);
 
@@ -111,6 +117,7 @@ fn event_loop(
 
     // Keep ownership of copied text while the TUI is open on X11 and Wayland.
     let mut clipboard = None;
+    let mut captured = false;
     loop {
         if let Some(watch) = &mut picker.watch {
             watch.poll(task.as_ref());
@@ -134,39 +141,65 @@ fn event_loop(
                 event::read()?;
             }
         }
+        if captured != picker.settings.saved.mouse {
+            captured = picker.settings.saved.mouse;
+            mouse::capture(captured)?;
+        }
         terminal.draw(|frame| view::draw(frame, picker, task.as_ref()))?;
 
-        if task.is_some() || picker.watch.is_some() {
-            let timeout =
-                if task.is_none() && picker.watch.as_ref().is_some_and(watch::Watch::is_ready) {
-                    Duration::ZERO
-                } else {
-                    Duration::from_millis(100)
-                };
-            if !event::poll(timeout)? {
-                if let Some(watch) = &mut picker.watch
-                    && let Some(request) = watch.next(task.as_ref())
-                    && let Some(project) = project
-                {
-                    *task = Some(start_task(picker, project, request)?);
-                }
-                continue;
+        let timeout = (task.is_some() || picker.watch.is_some()).then(|| {
+            if task.is_none() && picker.watch.as_ref().is_some_and(watch::Watch::is_ready) {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(100)
             }
-        }
-        if let Event::Key(key) = event::read()? {
-            let flow = dispatch_key(picker, task.as_ref(), key, |answer| {
-                copy_answer(&mut clipboard, answer).is_ok()
-            });
-            let request = match flow {
-                Flow::Quit => return Ok(()),
-                Flow::Continue(request) => request,
-            };
-            if let Some(request) = request
-                && task.is_none()
+        });
+        let Some(event) = next_event(timeout)? else {
+            if let Some(watch) = &mut picker.watch
+                && let Some(request) = watch.next(task.as_ref())
                 && let Some(project) = project
             {
                 *task = Some(start_task(picker, project, request)?);
             }
+            continue;
+        };
+        let copy = |answer: &str| copy_answer(&mut clipboard, answer).is_ok();
+        let flow = match event {
+            Event::Key(key) => dispatch_key(picker, task.as_ref(), key, copy),
+            Event::Mouse(event) => {
+                mouse::dispatch(picker, task.as_ref(), event, Instant::now(), copy)
+            }
+            _ => continue,
+        };
+        let request = match flow {
+            Flow::Quit => return Ok(()),
+            Flow::Continue(request) => request,
+        };
+        if let Some(request) = request
+            && task.is_none()
+            && let Some(project) = project
+        {
+            *task = Some(start_task(picker, project, request)?);
+        }
+    }
+}
+
+/// Waits for an event worth a redraw; `None` once `timeout` has passed.
+fn next_event(timeout: Option<Duration>) -> io::Result<Option<Event>> {
+    let deadline = timeout.map(|timeout| Instant::now() + timeout);
+    loop {
+        if let Some(deadline) = deadline
+            && !event::poll(deadline.saturating_duration_since(Instant::now()))?
+        {
+            return Ok(None);
+        }
+        let event = event::read()?;
+        if !mouse::is_noise(&event) {
+            return Ok(Some(event));
+        }
+        // Pointer movement must not starve the task and watch ticks.
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Ok(None);
         }
     }
 }
@@ -176,7 +209,7 @@ enum Flow {
     Continue(Option<Request>),
 }
 
-/// The single path for keyboard input, including palette-chosen actions.
+/// The single path for keyboard input, including palette and clicked actions.
 fn dispatch_key(
     picker: &mut Picker,
     task: Option<&Task>,
