@@ -635,7 +635,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, dialog: &Dialog, area
                     "*".repeat(text.chars().count())
                 )),
                 Line::styled(
-                    "No successful result for this part. Type the answer, or run the part first.",
+                    "No current result for this part. Type the answer, or run the part first.",
                     theme.muted,
                 ),
             ]),
