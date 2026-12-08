@@ -217,7 +217,10 @@ fn dashboard_points_to_support() {
     let mut picker = loaded_picker();
     press(&mut picker, KeyCode::Tab);
     let frame = screen(&mut picker, 120, 40);
-    assert!(frame.contains("a Support Advent of Code"), "{frame}");
+    assert!(
+        frame.contains("a Support AoC") && frame.contains("Eric makes the magic happen."),
+        "{frame}"
+    );
 }
 
 #[test]

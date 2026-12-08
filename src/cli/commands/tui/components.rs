@@ -1,12 +1,12 @@
+use std::borrow::Cow;
+
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{Margin, Rect},
     style::Style,
     text::{Line, Span, Text},
-    widgets::{Block, Clear, Paragraph, Wrap},
+    widgets::{Block, Clear, Padding, Paragraph, Wrap},
 };
-
-use crate::application::run::PartStatus;
 
 use super::{picker::Outcome, theme::Theme};
 
@@ -23,47 +23,142 @@ pub(super) fn panel<'a>(theme: Theme, title: impl Into<Line<'a>>, focused: bool)
         .title(title)
 }
 
-pub(super) fn navigation<const N: usize>(
+pub(super) fn filled_panel<'a>(
     theme: Theme,
-    labels: [&'static str; N],
-    active: usize,
-) -> Line<'static> {
-    Line::from_iter(labels.into_iter().enumerate().flat_map(|(index, label)| {
-        let style = if active == index {
-            theme.accent.reversed()
-        } else {
-            theme.muted
-        };
-        [Span::raw(" "), Span::styled(label, style)]
-    }))
+    title: impl Into<Line<'a>>,
+    focused: bool,
+) -> Block<'a> {
+    panel(theme, title, focused)
+        .style(theme.surfaces.surface)
+        .padding(Padding::horizontal(1))
 }
 
-pub(super) fn stat_card(
+pub(super) fn tab_chip(theme: Theme, label: &'static str, active: bool) -> Span<'static> {
+    let style = if active {
+        theme.surfaces.primary
+    } else {
+        theme.surfaces.elevated.patch(theme.muted)
+    };
+    Span::styled(format!(" {} ", theme.chrome(label)), style.bold())
+}
+
+pub(super) fn action_chip(theme: Theme, key: &str, label: &str, primary: bool) -> Span<'static> {
+    let style = if primary {
+        theme.surfaces.primary
+    } else {
+        theme.surfaces.elevated
+    };
+    Span::styled(format!(" {key} {label} "), style.bold())
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Status {
+    Success,
+    Running,
+    Warning,
+    Error,
+    Info,
+}
+
+pub(super) fn status_chip(theme: Theme, status: Status, label: &str) -> Span<'static> {
+    let (symbol, tone) = match status {
+        Status::Success => (theme.icons.ran, theme.surfaces.success_fill),
+        Status::Running => (theme.icons.busy, theme.surfaces.info_fill),
+        Status::Warning => ("!", theme.surfaces.warning_fill),
+        Status::Error => (theme.icons.panicked, theme.surfaces.error_fill),
+        Status::Info => (theme.icons.available, theme.surfaces.info_fill),
+    };
+    Span::styled(format!(" {symbol} {label} "), tone.bold())
+}
+
+/// A coloured one-cell stripe and up to three lines of content.
+pub(super) fn metric_card(
     frame: &mut Frame<'_>,
     area: Rect,
     theme: Theme,
-    label: &str,
+    label: Cow<'static, str>,
     value: String,
+    detail: String,
     tone: Style,
 ) {
-    frame.render_widget(
-        Paragraph::new(Span::styled(value, tone.bold()))
-            .centered()
-            .block(panel(theme, format!(" {label} "), false)),
-        area,
+    if area.is_empty() {
+        return;
+    }
+    frame.buffer_mut().set_style(area, theme.surfaces.surface);
+    let stripe = Rect { width: 1, ..area };
+    if theme.surfaces.surface.bg.is_some() {
+        frame.buffer_mut().set_style(
+            stripe,
+            Style {
+                bg: tone.fg,
+                ..Style::new()
+            },
+        );
+    } else {
+        for row in stripe.rows() {
+            frame.render_widget(
+                Line::styled(if theme.is_ascii() { "|" } else { "│" }, tone),
+                row,
+            );
+        }
+    }
+    let indent = if area.width > 12 { 2 } else { 1 };
+    let top = u16::from(area.height >= 5);
+    let text = Rect::new(
+        area.x + indent,
+        area.y + top,
+        area.width - indent,
+        area.height - top,
     );
+    frame.render_widget(
+        Paragraph::new(vec![
+            Line::styled(label, theme.muted.bold()),
+            Line::styled(value, tone.bold()),
+            Line::styled(detail, theme.muted),
+        ]),
+        text,
+    );
+}
+
+pub(super) fn day_tile(frame: &mut Frame<'_>, area: Rect, style: Style, lines: Vec<Line<'_>>) {
+    frame.render_widget(Paragraph::new(lines).centered().style(style), area);
+}
+
+pub(super) fn table_header(theme: Theme, line: Line<'_>) -> Line<'_> {
+    line.style(theme.surfaces.elevated.patch(theme.muted).bold())
+}
+
+pub(super) fn table_selected(theme: Theme, line: Line<'_>) -> Line<'_> {
+    line.style(theme.selection)
+}
+
+pub(super) fn warning_panel<'a>(theme: Theme, lines: impl Into<Text<'a>>) -> Paragraph<'a> {
+    Paragraph::new(lines)
+        .wrap(Wrap { trim: true })
+        .style(theme.surfaces.warning_fill)
+}
+
+pub(super) fn shell_content(area: Rect) -> Rect {
+    if area.width >= 80 {
+        area.inner(Margin::new(2, 0))
+    } else {
+        area
+    }
+}
+
+pub(super) fn header(frame: &mut Frame<'_>, area: Rect, theme: Theme, lines: Vec<Line<'_>>) {
+    frame.buffer_mut().set_style(area, theme.surfaces.shell);
+    frame.render_widget(Paragraph::new(lines), shell_content(area));
+}
+
+/// Paints the footer beneath the content; callers supply the actual visible shortcut rows.
+pub(super) fn footer(frame: &mut Frame<'_>, area: Rect, theme: Theme, lines: Vec<Line<'_>>) {
+    frame.buffer_mut().set_style(area, theme.surfaces.shell);
+    frame.render_widget(Paragraph::new(lines), shell_content(area));
 }
 
 pub(super) fn badge<'a>(label: impl Into<std::borrow::Cow<'a, str>>, tone: Style) -> Span<'a> {
     Span::styled(label, tone.bold())
-}
-
-pub(super) fn part_badge(theme: Theme, status: Option<PartStatus>) -> Span<'static> {
-    match status {
-        Some(PartStatus::Succeeded) => badge("Ran OK", theme.success),
-        Some(PartStatus::Panicked) => badge("Panicked", theme.error),
-        None => badge("Not run", theme.muted),
-    }
 }
 
 pub(super) fn outcome_badge(theme: Theme, outcome: Outcome) -> Span<'static> {
@@ -78,38 +173,14 @@ pub(super) fn outcome_badge(theme: Theme, outcome: Outcome) -> Span<'static> {
     badge(label, tone)
 }
 
-pub(super) fn progress_bar(
-    theme: Theme,
-    earned: Option<usize>,
-    total: usize,
-    width: usize,
-) -> [Span<'static>; 4] {
-    let filled = earned.unwrap_or(0) * width / total.max(1);
-    [
-        Span::styled("[", theme.muted),
-        Span::styled(theme.icons.progress_full.repeat(filled), theme.star),
-        Span::styled(
-            theme
-                .icons
-                .progress_empty
-                .repeat(width.saturating_sub(filled)),
-            theme.border,
-        ),
-        Span::styled("]", theme.muted),
-    ]
-}
-
-pub(super) fn status_indicator(theme: Theme, text: &str, busy: bool) -> Line<'_> {
-    let (icon, tone) = if busy {
-        (theme.icons.busy, theme.info)
-    } else {
-        (theme.icons.idle, theme.muted)
+pub(super) fn outcome_chip(theme: Theme, outcome: Outcome) -> Span<'static> {
+    let status = match outcome {
+        Outcome::RanOk | Outcome::TestsPassed => Status::Success,
+        Outcome::Panicked | Outcome::RunFailed | Outcome::TestsFailed => Status::Error,
+        Outcome::Cancelled => Status::Warning,
     };
-    Line::from(vec![
-        badge(icon, tone),
-        Span::raw(" "),
-        Span::styled(if text.is_empty() { "Ready" } else { text }, tone),
-    ])
+    let label = outcome_badge(theme, outcome).content;
+    status_chip(theme, status, &label)
 }
 
 pub(super) fn dialog<'a>(
@@ -142,25 +213,11 @@ fn centered(area: Rect, width: u16, height: u16) -> Rect {
     )
 }
 
-#[derive(PartialEq, Eq)]
-pub(super) enum Size {
-    Compact,
-    Standard,
-    Wide,
-}
-
-impl Size {
-    pub fn for_dashboard(area: Rect) -> Self {
-        if area.width < 58 || area.height < 12 {
-            Self::Compact
-        } else if area.width < 104 {
-            Self::Standard
-        } else {
-            Self::Wide
-        }
-    }
-}
-
-pub(super) fn grid_columns(width: u16, cell_width: u16, count: usize) -> usize {
-    usize::from(width / cell_width).clamp(1, count.max(1))
+/// Takes at most `rows` from the top of the available area.
+pub(super) fn take_top(area: &mut Rect, rows: u16) -> Rect {
+    let height = rows.min(area.height);
+    let top = Rect { height, ..*area };
+    area.y += height;
+    area.height -= height;
+    top
 }

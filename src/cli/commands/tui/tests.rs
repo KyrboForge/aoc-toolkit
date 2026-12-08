@@ -132,22 +132,27 @@ fn renders_project_progress_and_keeps_details_through_resize() {
     let mut picker = loaded_picker();
 
     let wide = screen(&mut picker, 100, 28);
-    assert!(wide.contains("› Day 12   Registered"));
-    assert!(wide.contains("Part 1   Not run · Star earned"));
+    assert!(wide.contains("› 12  Ready"));
+    assert!(wide.contains("Part 1") && wide.contains("Not run") && wide.contains("Star earned"));
     assert!(wide.contains("Input cached"));
     assert!(wide.contains("Session recognized"));
 
     let compact = screen(&mut picker, 60, 20);
-    assert!(compact.contains("› Day 12   Registered"));
-    assert!(!compact.contains("Part 1"));
+    assert!(compact.contains("› 12  Ready"));
 
     press(&mut picker, KeyCode::Enter);
     press(&mut picker, KeyCode::Down);
     press(&mut picker, KeyCode::Char('?'));
     assert!(screen(&mut picker, 60, 20).contains("Keyboard shortcuts"));
     press(&mut picker, KeyCode::Esc);
-    assert!(screen(&mut picker, 60, 20).contains("› Part 2   Not run · No star"));
-    assert!(screen(&mut picker, 100, 28).contains("› Part 2   Not run · No star"));
+    for width in [60, 100] {
+        let focused = screen(&mut picker, width, 28);
+        assert!(
+            focused.contains("Part 2") && focused.contains("No star"),
+            "{focused}"
+        );
+        assert_eq!(picker.part.selected(), Some(1));
+    }
     press(&mut picker, KeyCode::Esc);
     let narrow = screen(&mut picker, 48, 15);
     assert!(narrow.contains("Quit"));
@@ -161,10 +166,10 @@ fn renders_project_progress_and_keeps_details_through_resize() {
 #[test]
 fn demo_navigation_never_enqueues_project_work() {
     let mut picker = Picker::new(true);
-    assert_eq!(picker.puzzle(), Some((2026, 12)));
+    assert_eq!(picker.puzzle(), Some((2026, 8)));
     press(&mut picker, KeyCode::Left);
-    assert_eq!(picker.puzzle(), Some((2025, 5)));
-    for _ in 0..3 {
+    assert_eq!(picker.puzzle(), Some((2025, 8)));
+    for _ in 0..7 {
         press(&mut picker, KeyCode::Up);
     }
     press(&mut picker, KeyCode::Right);
@@ -172,7 +177,7 @@ fn demo_navigation_never_enqueues_project_work() {
     for key in ['r', 'R', 'n', 'u', 'o', 's', 'f', 'F', 't', 'T'] {
         assert!(press(&mut picker, KeyCode::Char(key)).is_none());
     }
-    assert!(screen(&mut picker, 60, 20).contains("/  Demo"));
+    assert!(screen(&mut picker, 60, 20).contains("DEMO"));
 }
 
 #[test]
@@ -181,33 +186,22 @@ fn dashboard_shows_actual_season_and_both_progress_axes_across_sizes() {
     assert!(press(&mut picker, KeyCode::Tab).is_none());
     for (width, height) in [(28, 10), (50, 16), (76, 24), (120, 27)] {
         let output = screen(&mut picker, width, height);
-        for label in ["2026", "5/5", "Latest puzzle Day 12", "Last run"] {
+        for label in ["2026", "8/12 unlocked", "14/24", "7/12"] {
             assert!(
                 output.contains(label),
                 "{width}×{height}: missing {label}\n{output}"
             );
         }
-        assert!(!output.contains("12 ✓★"), "{output}");
-        if width >= 50 {
-            assert!(output.contains("12 ✓??"), "{output}");
-        }
+        assert!(!output.contains("07○??"), "{output}");
         if width >= 76 {
-            assert!(output.contains("Verified stars"), "{output}");
-            assert!(output.contains("No cached snapshot"), "{output}");
-            assert_eq!(
-                output
-                    .lines()
-                    .any(|row| row.contains("Season calendar") && row.contains("Activity")),
-                width >= 120,
-                "{output}",
-            );
+            assert!(output.contains("VERIFIED STARS"), "{output}");
+            assert!(output.contains("DECEMBER 2026"), "{output}");
         }
     }
-
     assert!(press(&mut picker, KeyCode::Enter).is_none());
     assert!(press(&mut picker, KeyCode::Left).is_none());
     assert!(press(&mut picker, KeyCode::Tab).is_none());
-    assert!(screen(&mut picker, 76, 24).contains("4/4"));
+    assert!(screen(&mut picker, 76, 24).contains("No cached snapshot"));
 }
 
 #[test]
@@ -251,25 +245,30 @@ fn calendar_cells_distinguish_local_and_verified_states_in_both_icon_sets() {
         },
     )
     .collect::<Vec<_>>();
-    let snapshot = StarSnapshot::new(2025, 1, vec![0, 0, 1, 0]).unwrap();
+    let mut picker = loaded_picker();
+    picker.days = days;
+    picker.day.select(None);
+    let Some(ProjectData {
+        account: Account::Known { stars, .. },
+        ..
+    }) = &mut picker.data
+    else {
+        panic!("known fixture");
+    };
+    stars.insert(2025, StarSnapshot::new(2025, 1, vec![0, 0, 1, 0]).unwrap());
     for (theme, expected) in [
-        (Theme::default(), "01 ■☆☆  02 ○☆☆  03 ◆★☆  04 ✓☆☆  05 ×??"),
-        (ascii_theme(), "01 #--  02 o--  03 +*-  04 v--  05 x??"),
+        (
+            Theme::default(),
+            ["01■☆☆", "02○☆☆", "03◆★☆", "04✓☆☆", "05×??"],
+        ),
+        (ascii_theme(), ["01#--", "02o--", "03+*-", "04v--", "05x??"]),
     ] {
+        picker.theme = theme;
         let mut terminal = Terminal::new(TestBackend::new(40, 1)).unwrap();
         terminal
             .draw(|frame| {
                 theme.begin_frame(frame);
-                frame.render_widget(
-                    ratatui::widgets::Paragraph::new(super::calendar::grid(
-                        &days,
-                        Some(&snapshot),
-                        theme,
-                        40,
-                        None,
-                    )),
-                    frame.area(),
-                );
+                super::calendar::draw(frame, &picker, frame.area(), 1);
             })
             .unwrap();
         let row: String = terminal
@@ -279,7 +278,9 @@ fn calendar_cells_distinguish_local_and_verified_states_in_both_icon_sets() {
             .iter()
             .map(ratatui::buffer::Cell::symbol)
             .collect();
-        assert_eq!(row.trim_end(), expected);
+        for tile in expected {
+            assert!(row.contains(tile), "{row}");
+        }
     }
 }
 
@@ -293,12 +294,12 @@ fn ascii_frames_cover_the_shell_picker_help_benchmark_and_create_dialog() {
     picker.theme = ascii_theme();
     for (key, expected) in [
         (KeyCode::Tab, "Dashboard"),
-        (KeyCode::Tab, "> Day 12   Registered"),
+        (KeyCode::Tab, "> 12  Ready"),
         (KeyCode::Char('?'), "Keyboard shortcuts"),
-        (KeyCode::Esc, "> Day 12   Registered"),
+        (KeyCode::Esc, "> 12  Ready"),
         (KeyCode::Char('b'), "Benchmark"),
-        (KeyCode::Esc, "> Day 12   Registered"),
-        (KeyCode::Up, "> Day 11   No solver"),
+        (KeyCode::Esc, "> 12  Ready"),
+        (KeyCode::Up, "> 11  No solver"),
         (KeyCode::Char('n'), "Create solver for 2025 / Day 11?"),
     ] {
         assert!(press(&mut picker, key).is_none());
@@ -309,12 +310,12 @@ fn ascii_frames_cover_the_shell_picker_help_benchmark_and_create_dialog() {
 }
 
 #[test]
-fn unicode_header_aligns_navigation_to_the_right_edge() {
+fn unicode_header_keeps_version_tabs_and_actions_visible() {
     let mut picker = Picker::new(true);
     let output = screen(&mut picker, 72, 20);
     let header = output.lines().next().unwrap();
     assert!(header.starts_with('🎄'));
-    assert!(header.ends_with("Benchmark"), "{header:?}");
+    assert!(output.lines().nth(1).unwrap().contains("Benchmark"));
     assert!(header.contains(env!("CARGO_PKG_VERSION")));
 }
 
@@ -322,8 +323,9 @@ fn unicode_header_aligns_navigation_to_the_right_edge() {
 fn dashboard_displays_loading_and_empty_states() {
     let mut picker = Picker::new(false);
     let mut terminal = Terminal::new(TestBackend::new(72, 18)).unwrap();
+    let running = super::work::tests::task(Request::Load, |_| Ok(Update::Cancelled));
     terminal
-        .draw(|frame| super::dashboard::draw(frame, &picker, frame.area(), true))
+        .draw(|frame| super::dashboard::draw(frame, &picker, frame.area(), Some(&running)))
         .unwrap();
     let loading: String = terminal
         .backend()
@@ -332,10 +334,10 @@ fn dashboard_displays_loading_and_empty_states() {
         .iter()
         .map(ratatui::buffer::Cell::symbol)
         .collect();
-    assert!(loading.contains("Reading configured runner’s registry"));
+    assert!(loading.contains("Reading configured runner registry"));
     let empty = screen(&mut picker, 72, 18);
     assert!(empty.contains("Project registry unavailable. Press u to try again."));
-    assert!(empty.contains("No solver run in session"));
+    assert!(picker.last_target.is_none());
 }
 
 #[test]
@@ -636,7 +638,7 @@ fn ascii_status_preserves_unicode_error_notice() {
     picker.apply(Err(error.into()));
 
     let output = screen(&mut picker, 80, 20);
-    assert!(output.contains(&format!("o {error}")), "{output}");
+    assert!(output.contains(error), "{output}");
 }
 
 #[test]

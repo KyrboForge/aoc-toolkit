@@ -3,23 +3,23 @@ use std::borrow::Cow;
 use crossterm::event::KeyCode;
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect},
+    layout::{Constraint, Layout, Margin, Rect},
     text::{Line, Span},
-    widgets::{Block, List, Paragraph, Wrap},
+    widgets::{Block, Paragraph, Wrap},
 };
 
-use crate::application::{
-    progress::{DayAvailability, SolverRegistration, VerifiedStar},
-    run::{DayFailure, PartStatus},
-};
+use crate::application::progress::{DayAvailability, SolverRegistration};
 
 use super::{
     actions, benchmark, calendar, cards,
-    components::{self, badge, dialog, navigation, part_badge, status_indicator},
+    components::{
+        self, Status, action_chip, dialog, filled_panel, status_chip, tab_chip, table_header,
+        table_selected, take_top,
+    },
     dashboard,
     mouse::{self, Hit},
     palette,
-    picker::{Overlay, Panel, Picker, Puzzle},
+    picker::{Overlay, Panel, Picker},
     result, settings, submission, support,
     theme::Theme,
     work::{Account, Task},
@@ -43,35 +43,48 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         Some(Overlay::Settings(_) | Overlay::Support(_) | Overlay::Submission(_))
     );
     let console_visible = picker.console.is_some() && !picker.show_help && !covered;
-    let header_height = if console_visible && area.height <= 11 {
-        1
-    } else {
-        2
-    };
     let dashboard_visible = picker.is_dashboard()
         && !picker.show_help
         && !console_visible
         && !covered
         && !picker.benchmark.open
         && picker.result_view.is_none();
+    let workspace_visible = !picker.is_dashboard()
+        && !picker.show_help
+        && !console_visible
+        && !covered
+        && !picker.benchmark.open
+        && picker.result_view.is_none();
+    let main_screen = (dashboard_visible || workspace_visible)
+        && picker.overlay.is_none()
+        && !picker.confirm_create;
+    let header_height = if console_visible && area.height <= 11 {
+        1
+    } else if main_screen && area.height >= 24 {
+        3
+    } else {
+        2
+    };
     let notice_height = if console_visible {
         0
-    } else if area.height <= 14 {
+    } else if main_screen || picker.show_help || area.height <= 14 {
         1
     } else {
         2
     };
-    let reserved_rows = if console_visible {
-        header_height + 6 // Console border, metadata, marker and one output row.
-    } else if dashboard_visible {
-        2 + notice_height + 6
+    let max_footer = if main_screen {
+        1
     } else {
-        7
+        area.height
+            .saturating_sub(header_height + if console_visible { 6 } else { 5 })
+            .clamp(1, 5)
     };
-    let max_footer = area.height.saturating_sub(reserved_rows).clamp(1, 5);
-    let compact_dashboard = dashboard_visible && max_footer == 1;
-    let hints = shortcuts(picker, task, area.width, compact_dashboard);
-    let keys = shortcut_lines(&hints, area.width, theme);
+    let hints = if main_screen {
+        shell_hints(picker, task, area.width)
+    } else {
+        shortcuts(picker, task, area.width)
+    };
+    let keys = shortcut_lines(&hints, components::shell_content(area).width, theme);
     let footer_height = u16::try_from(keys.len())
         .unwrap_or(max_footer)
         .clamp(1, max_footer);
@@ -92,8 +105,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
     if picker.confirm_create || matches!(picker.overlay, Some(Overlay::Palette(_))) {
         picker.mouse.clear();
     }
-    mouse::footer(picker, footer, &keys);
-    frame.render_widget(Paragraph::new(keys), footer);
+    mouse::footer(picker, components::shell_content(footer), &keys);
+    components::footer(frame, footer, theme, keys);
     if let Some(Overlay::Palette(state)) = &picker.overlay {
         let area = Rect {
             height: footer.y - body.y,
@@ -148,7 +161,7 @@ fn draw_body(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Task>, bo
     } else if let Some(result_view) = picker.result_view {
         result::draw(frame, picker, result_view, body);
     } else if picker.is_dashboard() {
-        dashboard::draw(frame, picker, body, task.is_some());
+        dashboard::draw(frame, picker, body, task);
     } else if picker.days.is_empty() {
         let text = if task.is_some() {
             "Reading the configured runner’s registry. The first build can take a moment."
@@ -159,16 +172,8 @@ fn draw_body(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Task>, bo
             wrapped(theme.chrome(text)).block(components::panel(theme, " Project ", false)),
             body,
         );
-    } else if body.width >= SPLIT_WIDTH {
-        let [days, parts] =
-            Layout::horizontal([Constraint::Length(29), Constraint::Min(0)]).areas(body);
-        draw_days(frame, picker, days);
-        draw_parts(frame, picker, task, parts);
     } else {
-        match picker.panel {
-            Panel::Days => draw_days(frame, picker, body),
-            Panel::Parts => draw_parts(frame, picker, task, body),
-        }
+        draw_workspace(frame, picker, task, body);
     }
 }
 
@@ -197,11 +202,31 @@ fn draw_status(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area
         Cow::Borrowed(picker.notice.as_str())
     };
     let busy = task.is_some() || picker.benchmark.in_flight.is_some();
-    let mut status = status_indicator(theme, &status, busy);
-    if let Some(task) = task
-        && !picker.settings.reduced_motion()
+    let mut line = if busy {
+        let glyph = task
+            .filter(|_| !picker.settings.reduced_motion())
+            .map_or(theme.icons.busy, |task| {
+                theme.spinner(task.started.elapsed())
+            });
+        Line::from(vec![Span::styled(
+            format!(" {glyph} {status} "),
+            theme.surfaces.info_fill.bold(),
+        )])
+    } else {
+        Line::from(vec![
+            status_chip(theme, Status::Success, "READY"),
+            Span::styled(format!("  {status}"), theme.muted),
+        ])
+    };
+    if !busy
+        && picker.is_dashboard()
+        && picker.overlay.is_none()
+        && !picker.benchmark.open
+        && picker.result_view.is_none()
+        && area.width < 78
+        && let Some(watch) = &picker.watch
     {
-        status.spans[0] = badge(theme.spinner(task.started.elapsed()), theme.info);
+        line = Line::styled(watch.status(task), theme.success.bold());
     }
     let warning = picker
         .watch
@@ -212,94 +237,167 @@ fn draw_status(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area
                 .chars()
                 .map(|ch| if ch.is_control() { ' ' } else { ch })
                 .collect();
-            format!("{} {warning}", theme.chrome("Watch warning ·"))
+            Line::from(vec![
+                status_chip(theme, Status::Warning, "Watch warning"),
+                Span::raw(format!("  {warning}")),
+            ])
         });
-    let lines = match warning.as_deref() {
-        Some(warning) if area.height > 1 => {
-            vec![status, status_indicator(theme, warning, false)]
+    let mut lines = Vec::new();
+    if let Some(warning) = warning {
+        if area.height > 1 {
+            lines.push(line);
+            line = warning;
+        } else if !busy {
+            line = warning;
         }
-        Some(warning) if !busy => vec![status_indicator(theme, warning, false)],
-        _ => vec![status],
-    };
-    frame.render_widget(wrapped(lines), area);
+    }
+    lines.push(line);
+    components::footer(frame, area, theme, lines);
 }
 
 fn draw_header(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area: Rect) {
     let theme = picker.theme;
+    let content = components::shell_content(area);
+    let width = usize::from(content.width);
     let active = if picker.benchmark.open {
         2
     } else {
         usize::from(!picker.is_dashboard())
     };
-    let labels = ["Dashboard", "Puzzles", "Benchmark"];
-    let version = Span::styled(env!("CARGO_PKG_VERSION"), theme.muted);
-    let demo = Span::styled(if picker.demo { " /  Demo" } else { "" }, theme.info);
-    let compact = Line::from(vec![
-        badge("AoC ", theme.accent),
-        version.clone(),
-        demo.clone(),
-    ]);
-    let mut identity = Line::from(vec![
-        badge(theme.icons.identity, theme.accent),
-        badge(" AOC Toolkit ", theme.accent),
-        version,
-        demo,
-    ]);
-    let width = usize::from(area.width);
-    let tabs = navigation(theme, labels, active);
-    let mut session = Line::from(Span::styled(
-        theme.chrome(account_label(picker, area.width)),
-        theme.muted,
-    ));
-    let tabs_width = tabs.width();
-    let all_tabs = identity.width().min(compact.width()) + tabs_width <= width;
-    if identity.width() + tabs.width() <= width {
-        append_right(&mut identity, tabs, width);
-    } else if compact.width() + tabs.width() <= width {
-        identity = compact;
-        append_right(&mut identity, tabs, width);
-    } else {
-        let tab = navigation(theme, [labels[active]], 0);
-        if identity.width() + tab.width() > width {
-            identity = compact;
+    let mut identity = header_identity(picker, content.width);
+    if area.height == 1 {
+        if let Some(watch) = &picker.watch {
+            identity = Line::styled(watch.status(task), theme.info);
         }
-        if identity.width() + tab.width() <= width {
-            append_right(&mut identity, tab, width);
-        } else {
-            append_right(&mut session, tab, width);
-        }
+        components::header(frame, area, theme, vec![identity]);
+        return;
     }
-    if let Some(watch) = &picker.watch {
-        session = Line::styled(watch.status(task), theme.info);
-        if let Some(last) = watch.last {
-            let last = Line::styled(format!("Last: {last}"), theme.muted);
-            if session.width() + last.width() + 2 <= width {
-                append_right(&mut session, last, width);
-            }
-        }
+    let mut lines = vec![identity];
+    if area.height == 3 {
+        lines.push(Line::default());
     }
-    let lines = if area.height == 1 && picker.watch.is_some() {
-        vec![session]
+    let visible_tabs = area.width >= 37;
+    let row = Rect::new(content.x, content.bottom() - 1, content.width, 1);
+    let full = ["▥ Dashboard", "◆ Puzzles", "▥ Benchmark"];
+    let labels = if area.width >= 56 {
+        full
     } else {
-        vec![identity, session]
+        ["Dashboard", "Puzzles", "Bench"]
     };
-    if all_tabs && lines.len() == 2 && tab_switches_screen(picker) {
-        let mut x = area.x + area.width - u16::try_from(tabs_width).unwrap_or(area.width);
-        for (index, label) in labels.into_iter().enumerate() {
-            let label_width = u16::try_from(label.len()).unwrap_or_default();
-            if index != active && (index < 2 || picker.can_open_benchmark()) {
-                let region = Rect::new(x + 1, area.y, label_width, 1);
-                let key = if index == 2 {
+    let tabs_enabled = tab_switches_screen(picker);
+    let mut tabs = picker.mouse.chips(
+        row,
+        labels
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| visible_tabs || *index == active)
+            .map(|(index, label)| {
+                let enabled =
+                    tabs_enabled && index != active && (index < 2 || picker.can_open_benchmark());
+                let code = if index == 2 {
                     KeyCode::Char('b')
                 } else {
                     KeyCode::Tab
                 };
-                picker.mouse.region(region, Hit::Key(key));
-            }
-            x += 1 + label_width;
+                (
+                    tab_chip(theme, label, active == index),
+                    enabled.then_some(Hit::Key(code)),
+                )
+            }),
+    );
+    let overlay_open = picker.overlay.is_some() || picker.show_help || picker.confirm_create;
+    let [palette, settings] = if area.width >= 70 {
+        [
+            action_chip(theme, ":", "Actions", false),
+            action_chip(theme, ",", "Settings", false),
+        ]
+    } else {
+        [tab_chip(theme, ":", false), tab_chip(theme, ",", false)]
+    };
+    let right_width = palette.width() + settings.width() + 1;
+    let breadcrumb = if picker.is_dashboard() && !picker.benchmark.open {
+        format!("Edition {}", picker.year)
+    } else if let Some((year, day)) = picker.puzzle() {
+        format!("{year} / Day {day:02}")
+    } else {
+        picker.year.to_string()
+    };
+    let right_start = width.saturating_sub(right_width + usize::from(area.width >= 70));
+    if area.width >= 80 && tabs.width() + breadcrumb.len() + 4 < right_start {
+        let center = (width - breadcrumb.len()) / 2;
+        let x = center.max(tabs.width() + 2);
+        tabs.spans.extend([
+            Span::raw(" ".repeat(x - tabs.width())),
+            Span::styled(breadcrumb, theme.muted),
+        ]);
+    }
+    if tabs.width() < right_start {
+        let x = u16::try_from(right_start).unwrap_or_default();
+        let chip_area = Rect::new(
+            row.x + x,
+            row.y,
+            u16::try_from(right_width).unwrap_or_default(),
+            1,
+        );
+        let right = picker.mouse.chips(
+            chip_area,
+            [
+                (
+                    palette,
+                    (!overlay_open).then_some(Hit::Key(KeyCode::Char(':'))),
+                ),
+                (
+                    settings,
+                    (!overlay_open).then_some(Hit::Key(KeyCode::Char(','))),
+                ),
+            ],
+        );
+        append_right(&mut tabs, right, right_start + right_width);
+    }
+    lines.push(tabs);
+    components::header(frame, area, theme, lines);
+}
+
+fn header_identity(picker: &Picker, columns: u16) -> Line<'static> {
+    let theme = picker.theme;
+    let width = usize::from(columns);
+    let mut identity = Line::from(vec![
+        Span::styled(
+            format!("{} AoC Toolkit ", theme.icons.identity),
+            theme.success.bold(),
+        ),
+        Span::styled(concat!("v", env!("CARGO_PKG_VERSION")), theme.muted),
+    ]);
+    if picker.demo {
+        identity.spans.extend([
+            Span::raw("  "),
+            Span::styled(" DEMO ", theme.surfaces.warning_fill.bold()),
+        ]);
+    }
+    if identity.width() > width {
+        identity = Line::from(vec![
+            Span::styled("AoC ", theme.success.bold()),
+            Span::styled(concat!("v", env!("CARGO_PKG_VERSION")), theme.muted),
+        ]);
+        if picker.demo {
+            identity
+                .spans
+                .push(Span::styled(" DEMO ", theme.surfaces.warning_fill.bold()));
         }
     }
-    frame.render_widget(Paragraph::new(lines), area);
+    let session = theme.chrome(account_label(picker, columns));
+    let session = Line::styled(
+        session,
+        if matches!(picker.account(), Some(Account::Known { .. })) {
+            theme.success
+        } else {
+            theme.muted
+        },
+    );
+    if identity.width() + session.width() + 2 <= width {
+        append_right(&mut identity, session, width.saturating_sub(2));
+    }
+    identity
 }
 
 /// Whether `Tab` currently switches between Dashboard and Puzzles.
@@ -373,7 +471,7 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
     frame.render_widget(paragraph.scroll((picker.help_scroll, 0)).block(block), area);
 }
 
-fn shortcuts(picker: &Picker, task: Option<&Task>, width: u16, compact_dashboard: bool) -> String {
+fn shortcuts(picker: &Picker, task: Option<&Task>, width: u16) -> String {
     match picker.overlay {
         Some(Overlay::Palette(_)) => return "↑/↓ Select · Enter Run · Esc Close".into(),
         Some(Overlay::Settings(_)) => {
@@ -384,14 +482,6 @@ fn shortcuts(picker: &Picker, task: Option<&Task>, width: u16, compact_dashboard
         }
         Some(Overlay::Submission(ref dialog)) => return dialog.hints().into(),
         None => {}
-    }
-    if compact_dashboard {
-        let primary = if picker.watch.is_some() {
-            "W Stop"
-        } else {
-            "Enter"
-        };
-        return format!("{primary} · l Console · ? · q");
     }
     if picker.show_help {
         return if picker.watch.is_some() {
@@ -470,6 +560,40 @@ fn shortcuts(picker: &Picker, task: Option<&Task>, width: u16, compact_dashboard
     }
 }
 
+fn shell_hints(picker: &Picker, task: Option<&Task>, width: u16) -> String {
+    if width < 42 {
+        return "? Help · q Quit · l Console".into();
+    }
+    let chrome = if picker.is_dashboard() {
+        "←/→ Day · ↑/↓ Row · Enter Open"
+    } else if picker.panel == Panel::Parts {
+        "↑/↓ Part · Esc Back"
+    } else {
+        "←/→ Year · ↑/↓ Day · Enter Parts"
+    };
+    let mut labels = vec!["? Help", "q Quit"];
+    if width >= 60 {
+        labels.insert(0, chrome);
+    }
+    let context = actions::context(picker, task);
+    let keys = if picker.is_dashboard() {
+        ['x', 'b', 'f', 's', 'R', 'd', 'F', 'n']
+    } else {
+        ['x', 'F', 't', 'R', 'd', 'S', 'f', 's']
+    };
+    for key in keys {
+        if let Some(action) = context
+            .iter()
+            .find(|action| action.key == KeyCode::Char(key) && action.unavailable.is_none())
+            && let Some((wide, short)) = action.footer
+        {
+            labels.push(if width >= 100 { wide } else { short });
+        }
+    }
+    labels.extend(["l Console", ": Actions"]);
+    labels.join(" · ")
+}
+
 fn navigation_hint(picker: &Picker, narrow: bool) -> &'static str {
     if picker.result_view.is_some() {
         return "↑/↓ Scroll  ·  Esc Back";
@@ -537,153 +661,272 @@ fn account_label(picker: &Picker, width: u16) -> &'static str {
         Some(Account::Known { .. }) => "Session recognized from local cache",
         Some(Account::Unavailable) if short => "Session status unavailable",
         Some(Account::Unavailable) => "Session status unavailable · aoc auth status",
-        None if picker.demo && short => "Sample data",
-        None if picker.demo => "Puzzle picker · sample data",
+        None if picker.demo => "Synthetic demo · offline",
         None => "Project puzzle picker",
     }
 }
 
-fn draw_days(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
-    let theme = picker.theme;
-    let focused = picker.panel == Panel::Days;
-    let snapshot = calendar::snapshot(picker, picker.year);
-    let list = List::new(picker.days.iter().map(|day| {
-        let status = match (day.availability, day.registration) {
-            (DayAvailability::Locked, _) => "Locked",
-            (_, SolverRegistration::Registered) => "Registered",
-            _ => "No solver",
+fn draw_workspace(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Task>, mut area: Rect) {
+    let wide = area.width >= SPLIT_WIDTH;
+    if area.width >= 36 {
+        area = area.inner(Margin::new(if wide { 2 } else { 1 }, 0));
+    }
+    if wide {
+        take_top(&mut area, 1);
+        let [season, body] = Layout::horizontal([Constraint::Length(27), Constraint::Fill(1)])
+            .spacing(3)
+            .areas(area);
+        draw_days(frame, picker, season, true);
+        draw_parts(frame, picker, task, body);
+    } else if picker.panel == Panel::Days {
+        let show_parts = area.width >= 46 && area.height >= 14;
+        let height = if show_parts {
+            if area.height >= 20 { 6 } else { 5 }
+        } else {
+            area.height
         };
-        let [local, one, two] = calendar::markers(day, snapshot, theme);
-        Line::from(vec![
-            Span::raw(format!("Day {:02}   {status:<10} ", day.day)),
-            local,
-            one,
-            two,
-        ])
-    }))
-    .block(components::panel(
-        theme,
-        format!(" {}{}Days ", picker.year, theme.icons.separator),
-        focused,
-    ))
-    .highlight_symbol(if picker.panel == Panel::Days {
-        theme.icons.highlight
+        draw_days(frame, picker, take_top(&mut area, height), false);
+        if show_parts {
+            draw_parts(frame, picker, task, area);
+        }
     } else {
-        "  "
-    })
-    .highlight_style(if focused {
-        theme.selection
-    } else {
-        theme.accent
-    });
-    frame.render_stateful_widget(list, area, &mut picker.day);
-    let inner = Block::bordered().inner(area);
-    let (offset, len) = (picker.day.offset(), picker.days.len());
-    picker
-        .mouse
-        .rows(inner, offset, len, |index| Some(Hit::Day(index)));
+        draw_parts(frame, picker, task, area);
+    }
 }
 
-fn draw_parts(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Task>, area: Rect) {
+fn draw_days(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect, wide: bool) {
     let theme = picker.theme;
-    let Some(day) = picker.selected().copied() else {
+    let count = picker.days.len();
+    let step = if wide && area.height >= 27 && count <= 12 {
+        2
+    } else {
+        1
+    };
+    let desired = u16::try_from(count).unwrap_or_default() * step + if step == 2 { 5 } else { 3 };
+    let area = Rect {
+        height: area.height.min(desired),
+        ..area
+    };
+    let block = filled_panel(
+        theme,
+        format!(" SEASON / {} ", picker.year),
+        picker.panel == Panel::Days,
+    );
+    let mut inner = block.inner(area);
+    frame.render_widget(block, area);
+    if step == 2 {
+        take_top(&mut inner, 1);
+    }
+    let headings = table_header(theme, Line::from(" DAY  SOLVER      STARS"));
+    frame.render_widget(headings, take_top(&mut inner, 1));
+    let capacity = usize::from(inner.height / step);
+    let selected = picker.day.selected();
+    let offset = picker
+        .day
+        .offset()
+        .min(selected.unwrap_or_default())
+        .max((selected.unwrap_or_default() + 1).saturating_sub(capacity))
+        .min(count.saturating_sub(capacity));
+    *picker.day.offset_mut() = offset;
+    let snapshot = calendar::snapshot(picker, picker.year);
+    for (index, day) in picker.days.iter().enumerate().skip(offset).take(capacity) {
+        let is_selected = selected == Some(index);
+        let (solver, tone) = match (day.availability, day.registration) {
+            (DayAvailability::Locked, _) => ("Locked", theme.surfaces.dim),
+            (_, SolverRegistration::Registered) => ("Ready", theme.success),
+            (_, SolverRegistration::Unregistered) => ("No solver", theme.muted),
+            (_, SolverRegistration::Unknown) => ("Unknown", theme.muted),
+        };
+        let row = take_top(&mut inner, step);
+        let prefix = if is_selected {
+            theme.icons.highlight
+        } else {
+            "  "
+        };
+        let mut spans = vec![
+            Span::styled(
+                format!("{prefix}{:02}  ", day.day),
+                if is_selected {
+                    theme.accent
+                } else {
+                    ratatui::style::Style::new()
+                },
+            ),
+            Span::styled(format!("{solver:<14}"), tone),
+        ];
+        spans.extend(calendar::star_markers(day.day, snapshot, theme));
+        let line = Line::from(spans);
+        let line = if is_selected {
+            frame.buffer_mut().set_style(row, theme.selection);
+            table_selected(theme, line)
+        } else {
+            line
+        };
+        frame.render_widget(
+            line,
+            Rect {
+                y: row.y + step - 1,
+                height: 1,
+                ..row
+            },
+        );
+        picker.mouse.region(row, Hit::Day(index));
+    }
+}
+
+fn draw_parts(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, mut area: Rect) {
+    let theme = picker.theme;
+    let Some(puzzle) = picker.puzzle() else {
         return;
     };
-    let puzzle = (picker.year, day.day);
-    let recent_run = picker.recent_run(puzzle);
-    let lines = [
-        part_line(picker, puzzle, 1, day.part_one),
-        part_line(picker, puzzle, 2, day.part_two),
-    ];
-    let block = components::panel(
-        picker.theme,
-        format!(" Day {:02}{}Parts ", day.day, theme.icons.separator),
-        picker.panel == Panel::Parts,
+    let mut title = Line::styled(
+        format!("Day {:02} / PUZZLE WORKSPACE", puzzle.1),
+        theme.text().bold(),
     );
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let [parts, details] =
-        Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(inner);
-    let list = List::new(lines)
-        .highlight_symbol(theme.icons.highlight)
-        .highlight_style(picker.theme.selection);
-    let cache = match picker.account() {
-        Some(Account::Known { inputs, .. }) => match inputs.get(&puzzle) {
-            Some(true) => "Input cached",
-            Some(false) => "Input not cached",
-            None => "Input cache status unavailable",
-        },
-        _ if picker.demo => "Sample input status",
-        _ => "Input cache status unknown",
+    let locked = picker
+        .selected()
+        .is_some_and(|day| day.availability == DayAvailability::Locked);
+    let cache = match calendar::input_cache(picker, puzzle) {
+        Some(true) => status_chip(theme, Status::Info, "Input cached"),
+        Some(false) => status_chip(theme, Status::Info, "Input not cached"),
+        None => status_chip(theme, Status::Info, "Input unknown"),
     };
-    let detail = recent_run.map_or_else(
-        || {
-            if day.availability == DayAvailability::Locked {
-                "Puzzle has not unlocked"
-            } else {
-                ""
-            }
-        },
-        run_detail,
-    );
-    if picker.panel == Panel::Parts {
-        frame.render_stateful_widget(list, parts, &mut picker.part);
+    let mut right = Line::from(cache);
+    if picker.watch.is_some() {
+        right.spans.splice(
+            0..0,
+            [
+                status_chip(theme, Status::Success, "WATCH ON"),
+                Span::raw(" "),
+            ],
+        );
+    }
+    if title.width() + right.width() >= usize::from(area.width) {
+        title = Line::styled(format!("Day {:02} / Parts", puzzle.1), theme.text().bold());
+    }
+    if title.width() + right.width() < usize::from(area.width) {
+        append_right(&mut title, right, usize::from(area.width));
+    }
+    let title_area = take_top(&mut area, 1);
+    frame.render_widget(title, title_area);
+    if area.height >= 24 {
+        take_top(&mut area, 1);
+    }
+    draw_workspace_actions(frame, picker, task, take_top(&mut area, 1));
+    if locked {
+        frame.render_widget(
+            Line::styled("Puzzle has not unlocked", theme.warning),
+            take_top(&mut area, 1),
+        );
+    } else if area.height >= 21 {
+        take_top(&mut area, 1);
+    }
+    let watch = picker.watch.as_ref();
+    let show_attempt = result::has_attempt(picker, puzzle);
+    let reserve = u16::from(watch.is_some())
+        + match area.height {
+            11.. if show_attempt => 5,
+            9.. if show_attempt => 4,
+            _ => 0,
+        };
+    let card_area = Rect {
+        height: area.height.saturating_sub(reserve),
+        ..area
+    };
+    let used = cards::draw(frame, picker, task, puzzle, card_area);
+    take_top(&mut area, used);
+    let watch_rows = if watch.is_some() {
+        if area.height >= 8 { 3 } else { 1 }
     } else {
-        frame.render_widget(list, parts);
+        0
+    };
+    let remaining = area.height.saturating_sub(watch_rows);
+    if remaining >= 7 && used > 0 {
+        take_top(&mut area, 1);
     }
-    picker
-        .mouse
-        .rows(parts, 0, 2, |index| Some(Hit::Part(index)));
-    let info = wrapped(vec![Line::from(cache), Line::from(detail)]);
-    let height = u16::try_from(info.line_count(details.width)).unwrap_or(u16::MAX);
-    let [info_area, cards_area] =
-        Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(details);
-    frame.render_widget(info, info_area);
-    cards::draw(frame, picker, task, puzzle, cards_area);
+    let attempt_area = Rect {
+        height: area.height.saturating_sub(watch_rows),
+        ..area
+    };
+    let used = result::draw_attempt(frame, picker, task, puzzle, attempt_area);
+    take_top(&mut area, used);
+    if let Some(watch) = watch {
+        if area.height > watch_rows {
+            take_top(&mut area, 1);
+        }
+        draw_watch_banner(frame, theme, watch, task, take_top(&mut area, watch_rows));
+    }
 }
 
-fn part_line(
-    picker: &Picker,
-    (year, day): Puzzle,
-    part: u8,
-    local: Option<PartStatus>,
-) -> Line<'static> {
+fn draw_watch_banner(
+    frame: &mut Frame<'_>,
+    theme: Theme,
+    watch: &super::watch::Watch,
+    task: Option<&Task>,
+    banner: Rect,
+) {
+    let row = Rect {
+        y: banner.y + banner.height / 2,
+        height: u16::from(!banner.is_empty()),
+        ..banner
+    };
+    frame
+        .buffer_mut()
+        .set_style(banner, theme.surfaces.success_fill);
+    let status = watch.status(task);
+    let prefix = if status.len() + "Pinned / ".len() <= usize::from(row.width) {
+        "Pinned / "
+    } else {
+        ""
+    };
+    let mut text = Line::styled(format!("{prefix}{status}"), theme.success.bold());
+    if let Some(outcome) = watch.last {
+        let tail = Line::styled(format!("Last: {outcome}"), theme.success);
+        if text.width() + tail.width() + 2 < usize::from(row.width) {
+            append_right(&mut text, tail, usize::from(row.width));
+        }
+    }
+    frame.render_widget(text, row);
+}
+
+fn draw_workspace_actions(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area: Rect) {
     let theme = picker.theme;
-    let mut spans = vec![
-        Span::raw(format!("Part {part}   ")),
-        part_badge(theme, local),
-    ];
-    if let Some((success, stale)) = picker.run_part((year, day), part, None) {
-        if stale {
-            spans.push(Span::styled(" Stale", theme.warning));
-        }
-        if let Some(time) = success.elapsed() {
-            spans.push(Span::styled(format!(" {time:.2?}"), theme.info));
-        }
-    }
-    let snapshot = calendar::snapshot(picker, year);
-    match calendar::verified(snapshot, day, part) {
-        VerifiedStar::Earned => {
-            spans.push(Span::styled(theme.chrome(" · Star earned"), theme.star));
-        }
-        VerifiedStar::Missing => spans.push(Span::styled(theme.chrome(" · No star"), theme.muted)),
-        VerifiedStar::Unknown => {}
-    }
-    Line::from(spans)
-}
-
-fn run_detail(run: &super::picker::RunReport) -> &'static str {
-    let day = run.progress.as_ref().and_then(|report| report.days.first());
-    match day.and_then(|day| day.day_error) {
-        Some(DayFailure::Input) => "Runner could not read prepared input",
-        Some(DayFailure::Panic) => "Solver panicked outside a part",
-        None if day.is_none() && !run.status.success() => {
-            // One line at 48 cells, so the retained result card still fits on compact screens.
-            "Runner failed. Press d for diagnostics."
-        }
-        None if !run.has_timings => "No timing report from this runner",
-        None => "",
-    }
+    let context = actions::context(picker, task);
+    let globals = actions::global(picker, task);
+    let run = if picker.panel == Panel::Days && area.width >= 62 {
+        "Run both"
+    } else {
+        "Run"
+    };
+    let watch = if picker.watch.is_some() {
+        "Stop watch"
+    } else {
+        "Watch"
+    };
+    let line = picker.mouse.chips(
+        area,
+        [
+            ('r', run),
+            ('t', "Tests"),
+            ('W', watch),
+            ('b', "Bench"),
+            ('o', "Puzzle"),
+        ]
+        .into_iter()
+        .map(|(key, label)| {
+            let code = KeyCode::Char(key);
+            let enabled = context
+                .iter()
+                .chain(&globals)
+                .any(|action| action.key == code && action.unavailable.is_none());
+            let mut chip = action_chip(theme, &key.to_string(), label, key == 'r' && enabled);
+            if !enabled {
+                chip.style = chip.style.patch(theme.surfaces.dim);
+            }
+            (chip, enabled.then_some(Hit::Key(code)))
+        }),
+    );
+    frame.render_widget(line, area);
 }
 
 pub(super) fn panel<'a>(theme: Theme, title: impl Into<Line<'a>>) -> Block<'a> {

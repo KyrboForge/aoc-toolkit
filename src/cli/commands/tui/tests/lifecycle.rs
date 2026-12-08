@@ -257,13 +257,13 @@ fn real_run_worker_retries_compile_error_panic_and_report_error() {
                     press(&mut picker, KeyCode::Esc);
                     press(&mut picker, KeyCode::Enter);
                     let compact = screen(&mut picker, 50, 20);
-                    assert!(compact.contains("Runner failed"), "{compact}");
+                    assert!(compact.contains("Run failed"), "{compact}");
                     assert!(compact.contains("synthetic runner answer"), "{compact}");
                     press(&mut picker, KeyCode::Char('d'));
                 }
                 if expected == "progress report" {
                     assert!(output.contains("R Retry"), "{output}");
-                    assert!(picker.recent_run(PUZZLE).is_none());
+                    assert!(picker.latest_run(PUZZLE).unwrap().1.result.is_err());
                 }
             }
             assert!(!root.join("cache/download.lock").exists());

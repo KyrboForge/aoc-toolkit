@@ -1,4 +1,4 @@
-//! Result cards of the puzzle workspace, one per part.
+//! Compact result cards for the puzzle workspace.
 
 use crossterm::event::KeyCode;
 use ratatui::{
@@ -12,15 +12,15 @@ use crate::application::progress::VerifiedStar;
 
 use super::{
     calendar,
-    components::{outcome_badge, panel, part_badge},
-    picker::{Outcome, Panel, Picker, Puzzle},
+    components::{Status, action_chip, filled_panel, outcome_chip, status_chip, take_top},
+    mouse::Hit,
+    picker::{Panel, Picker, Puzzle},
     result::plain_lines,
     work::{Operation, Task},
 };
 
-const SIDE_BY_SIDE_WIDTH: u16 = 60;
-/// Borders, summary, one answer line and the actions.
-const CARD_HEIGHT: u16 = 5;
+const SIDE_BY_SIDE_WIDTH: u16 = 62;
+const MIN_CARD_HEIGHT: u16 = 5;
 
 pub(super) fn draw(
     frame: &mut Frame<'_>,
@@ -28,22 +28,69 @@ pub(super) fn draw(
     task: Option<&Task>,
     puzzle: Puzzle,
     area: Rect,
-) {
-    if area.height < CARD_HEIGHT {
-        return;
+) -> u16 {
+    if area.height < MIN_CARD_HEIGHT {
+        return 0;
     }
-    let halves = [Constraint::Fill(1), Constraint::Fill(1)];
-    let areas: [Rect; 2] = if area.width >= SIDE_BY_SIDE_WIDTH {
-        Layout::horizontal(halves).areas(area)
-    } else if area.height >= 2 * CARD_HEIGHT {
-        Layout::vertical(halves).areas(area)
+    let halves = [Constraint::Fill(1); 2];
+    let wide = area.width >= SIDE_BY_SIDE_WIDTH;
+    let selected = u8::from(picker.part.selected() == Some(1)) + 1;
+    if wide {
+        let areas: [Rect; 2] = Layout::horizontal(halves).spacing(2).areas(area);
+        let height = areas
+            .iter()
+            .zip([1, 2])
+            .map(|(area, part)| desired_height(picker, puzzle, part, area.width))
+            .max()
+            .unwrap_or(MIN_CARD_HEIGHT)
+            .min(area.height);
+        for (part, area) in [1, 2].into_iter().zip(areas) {
+            card(frame, picker, task, puzzle, part, Rect { height, ..area });
+        }
+        height
+    } else if area.height > 2 * MIN_CARD_HEIGHT {
+        let mut room = area;
+        let first =
+            desired_height(picker, puzzle, 1, area.width).min(area.height - MIN_CARD_HEIGHT - 1);
+        card(frame, picker, task, puzzle, 1, take_top(&mut room, first));
+        take_top(&mut room, 1);
+        let second = desired_height(picker, puzzle, 2, area.width).min(room.height);
+        card(frame, picker, task, puzzle, 2, take_top(&mut room, second));
+        first + 1 + second
     } else {
-        let selected = u8::from(picker.part.selected() == Some(1)) + 1;
-        card(frame, picker, task, puzzle, selected, area);
-        return;
+        let height = desired_height(picker, puzzle, selected, area.width).min(area.height);
+        card(
+            frame,
+            picker,
+            task,
+            puzzle,
+            selected,
+            Rect { height, ..area },
+        );
+        height
+    }
+}
+
+fn answer(picker: &Picker, puzzle: Puzzle, part: u8) -> Paragraph<'static> {
+    let theme = picker.theme;
+    let retained = picker.run_part(puzzle, part, None);
+    let lines = match retained.and_then(|(success, _)| success.answer()) {
+        Some("") => vec![Line::styled("Answer empty", theme.muted)],
+        Some(answer) => plain_lines(answer),
+        None if retained.is_some() => vec![Line::styled("Answer unavailable", theme.muted)],
+        None => vec![Line::styled("No result this session", theme.muted)],
     };
-    for (part, area) in [1, 2].into_iter().zip(areas) {
-        card(frame, picker, task, puzzle, part, area);
+    Paragraph::new(lines).wrap(Wrap { trim: false })
+}
+
+fn desired_height(picker: &Picker, puzzle: Puzzle, part: u8, width: u16) -> u16 {
+    let answer_rows = answer(picker, puzzle, part)
+        .line_count(width.saturating_sub(4))
+        .clamp(1, 3);
+    if picker.run_part(puzzle, part, None).is_some() {
+        9 + u16::try_from(answer_rows - 1).unwrap_or_default()
+    } else {
+        6
     }
 }
 
@@ -56,82 +103,125 @@ fn card(
     area: Rect,
 ) {
     let theme = picker.theme;
-    let sep = theme.icons.separator;
-    let selected = picker.part.selected() == Some(usize::from(part - 1));
-    let state = picker.cards.get(&(puzzle, part));
+    let index = usize::from(part - 1);
+    let focused = picker.panel == Panel::Parts && picker.part.selected() == Some(index);
+    let previous = picker.cards.get(&(puzzle, part));
     let retained = picker.run_part(puzzle, part, None);
-    let running = task
+    let stale = retained.is_some_and(|(_, stale)| stale);
+    let active = task
         .and_then(|task| task.request.target())
         .is_some_and(|target| {
             target.operation == Operation::Run
                 && target.puzzle == puzzle
                 && target.part.is_none_or(|only| only == part)
         });
-    let badge = if running {
-        Span::styled("Running", theme.info.bold())
+    let outcome = if active {
+        status_chip(theme, Status::Running, "Running")
+    } else if let Some(card) = previous {
+        outcome_chip(theme, card.last)
     } else {
-        state.map_or_else(
-            || part_badge(theme, None),
-            |state| outcome_badge(theme, state.last),
-        )
+        status_chip(theme, Status::Info, "Not run")
     };
-    let mut title = vec![Span::raw(format!(" Part {part}{sep}")), badge];
-    // In the title, where it survives narrow cards that cut the summary line.
-    if retained.is_some_and(|(_, stale)| stale) {
-        title.push(Span::raw(sep));
-        title.push(Span::styled("Stale", theme.warning));
-    }
-    title.push(Span::raw(" "));
-    let title = Line::from(title);
-    let block = panel(theme, title, selected && picker.panel == Panel::Parts);
-    let inner = block.inner(area);
+    let block = filled_panel(theme, format!(" Part {part} "), focused);
+    let mut inner = block.inner(area);
     frame.render_widget(block, area);
-    let [summary, body, actions] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Min(0),
-        Constraint::Length(1),
-    ])
-    .areas(inner);
+    if inner.height >= 7 {
+        take_top(&mut inner, 1);
+    }
+    let mut labels = vec![outcome];
+    if stale {
+        labels.extend([
+            Span::raw("  "),
+            status_chip(theme, Status::Warning, "STALE"),
+        ]);
+    }
+    let status_area = take_top(&mut inner, 1);
+    frame.render_widget(Line::from(labels), status_area);
+    if retained.is_some() && inner.height >= 5 {
+        take_top(&mut inner, 1);
+        let label = if stale {
+            "Last successful answer"
+        } else {
+            "Answer"
+        };
+        frame.render_widget(Line::styled(label, theme.muted), take_top(&mut inner, 1));
+    }
 
+    let code = KeyCode::Char(if part == 1 { '1' } else { '2' });
+    let can_copy = task.is_none() && picker.copy_target(code).is_some();
+    let can_detail = picker.result_for(Some(puzzle)).is_some();
+    let answer = answer(picker, puzzle, part);
+    let answer_rows = answer.line_count(inner.width);
+    let show_actions = (can_copy || can_detail) && inner.height >= 2;
+    let show_summary = inner.height > 1 + u16::from(show_actions);
+    let reserved = u16::from(show_actions) + u16::from(show_summary);
+    let answer_height = u16::try_from(answer_rows)
+        .unwrap_or(u16::MAX)
+        .min(inner.height.saturating_sub(reserved));
+    let answer_area = take_top(&mut inner, answer_height);
+    frame.render_widget(
+        answer.style(if stale {
+            theme.warning
+        } else {
+            ratatui::style::Style::new()
+        }),
+        answer_area,
+    );
+    if show_summary {
+        frame.render_widget(summary(picker, puzzle, part), take_top(&mut inner, 1));
+    }
+    if show_actions {
+        if inner.height >= 2 {
+            take_top(&mut inner, 1);
+        }
+        let actions = take_top(&mut inner, 1);
+        let mut chips = Vec::new();
+        if can_copy {
+            chips.push((
+                action_chip(theme, &part.to_string(), "Copy", false),
+                Some(Hit::Key(code)),
+            ));
+        }
+        if can_detail {
+            let label = if answer_rows > usize::from(answer_height) {
+                "More"
+            } else {
+                "Details"
+            };
+            chips.push((
+                action_chip(theme, "d", label, false),
+                Some(Hit::PartDetails(index)),
+            ));
+        }
+        if stale {
+            chips.push((Span::styled("No prefill", theme.muted), None));
+        }
+        frame.render_widget(picker.mouse.chips(actions, chips), actions);
+    }
+    picker.mouse.region(area, Hit::Part(index));
+}
+
+fn summary(picker: &Picker, puzzle: Puzzle, part: u8) -> Line<'static> {
+    let theme = picker.theme;
     let mut spans = Vec::new();
-    if let Some(time) = retained.and_then(|(success, _)| success.elapsed()) {
-        spans.push(Span::styled(
-            format!("Time {}{sep}", theme.elapsed(time)),
-            theme.info,
-        ));
+    if let Some(time) = picker
+        .run_part(puzzle, part, None)
+        .and_then(|(success, _)| success.elapsed())
+    {
+        spans.extend([
+            Span::styled(theme.elapsed(time), theme.info),
+            Span::raw(theme.icons.separator),
+        ]);
     }
     let snapshot = calendar::snapshot(picker, puzzle.0);
     spans.push(match calendar::verified(snapshot, puzzle.1, part) {
-        VerifiedStar::Earned => Span::styled("Star earned", theme.star),
-        VerifiedStar::Missing => Span::styled("No star", theme.muted),
-        VerifiedStar::Unknown => Span::styled("Star ?", theme.muted),
-    });
-    frame.render_widget(Line::from(spans), summary);
-
-    let lines = match retained.and_then(|(success, _)| success.answer()) {
-        Some("") => vec![Line::from("Answer is empty")],
-        // The user's answer is shown as is, also in ASCII themes.
-        Some(answer) => plain_lines(answer),
-        None if state.is_some_and(|state| state.last == Outcome::Panicked) => {
-            vec![Line::styled("No answer", theme.muted)]
+        VerifiedStar::Earned => {
+            Span::styled(format!("{} Star earned", theme.icons.earned), theme.star)
         }
-        None if retained.is_some() => vec![Line::from("Answer unavailable")],
-        None => vec![Line::styled("No result this session", theme.muted)],
-    };
-    let answer = Paragraph::new(lines).wrap(Wrap { trim: false });
-    let more = answer.line_count(body.width) > usize::from(body.height);
-    frame.render_widget(answer, body);
-
-    let code = KeyCode::Char(if part == 1 { '1' } else { '2' });
-    let mut hints = Vec::new();
-    if task.is_none() && picker.copy_target(code).is_some() {
-        hints.push(format!("{part} Copy"));
-    }
-    if selected && picker.result_for(Some(puzzle)).is_some() {
-        hints.push("d Details".into());
-    }
-    if more {
-        hints.push("more below".into());
-    }
-    frame.render_widget(Line::styled(hints.join(sep), theme.key_hint), actions);
+        VerifiedStar::Missing => {
+            Span::styled(format!("{} No star", theme.icons.missing), theme.muted)
+        }
+        VerifiedStar::Unknown => Span::styled("? Star unknown", theme.muted),
+    });
+    Line::from(spans)
 }

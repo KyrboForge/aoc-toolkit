@@ -11,7 +11,7 @@ use ratatui::{
 use crate::cli::error::CliError;
 
 use super::{
-    components::{badge, dialog, panel},
+    components::{action_chip, badge, dialog, filled_panel},
     settings::Settings,
     should_quit,
     theme::Theme,
@@ -120,14 +120,19 @@ fn draw(frame: &mut Frame<'_>, cwd: &Path, form: &Form, theme: Theme) {
             Line::from("No aoc.toml found in this directory or its ancestors."),
             Line::from(cwd.display().to_string()),
             Line::from(""),
-            Line::from("i Initialize a new project here"),
+            Line::from(action_chip(
+                theme,
+                "i",
+                "Initialize a new project here",
+                true,
+            )),
             Line::from("Or change to an existing project and run aoc again."),
             Line::from("For custom initialization, use aoc init --help."),
-            Line::from("q Quit"),
+            Line::from(action_chip(theme, "q", "Quit", false)),
         ];
         frame.render_widget(
             Paragraph::new(lines)
-                .block(panel(theme, " Advent of Code ", false))
+                .block(filled_panel(theme, " Advent of Code ", false))
                 .wrap(Wrap { trim: true }),
             frame.area(),
         );

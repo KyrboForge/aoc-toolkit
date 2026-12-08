@@ -9,7 +9,8 @@ use ratatui::widgets::ListState;
 use crate::application::{
     output::OutputLog,
     progress::{
-        DayAvailability, ProgressDay, SolverRegistration, current_edition_year, edition_progress,
+        DayAvailability, LocalProgress, ProgressDay, SolverRegistration, StarSnapshot,
+        current_edition_year, edition_progress,
     },
     run::{DayFailure, ExecutionPart, PartStatus, ProgressReport, RunExecution},
     submission::{Answer, PuzzlePart, answer_from_run},
@@ -31,7 +32,8 @@ use super::{
 
 pub(super) type Puzzle = (usize, usize);
 
-const DEMO_DAYS: &[(usize, &[usize])] = &[(2025, &[1, 2, 4, 5]), (2026, &[1, 3, 7, 8, 12])];
+pub(super) const DEMO_YEAR: usize = 2026;
+const DEMO_UNLOCKED: usize = 8;
 const MAX_OUTPUT_TARGETS: usize = 8;
 const MAX_HISTORY: usize = 5;
 
@@ -79,7 +81,7 @@ impl PartSuccess {
 }
 
 pub(super) struct RunAttempt {
-    id: Option<u64>,
+    pub id: Option<u64>,
     pub outcome: Outcome,
     pub result: Result<RunReport, RunIssue>,
 }
@@ -126,6 +128,7 @@ pub(super) enum Overlay {
 
 pub(super) struct Picker {
     pub demo: bool,
+    pub demo_stars: Option<StarSnapshot>,
     pub overlay: Option<Overlay>,
     pub settings: Settings,
     pub theme: Theme,
@@ -168,7 +171,7 @@ pub(super) struct Picker {
 impl Picker {
     pub fn new(demo: bool) -> Self {
         let year = if demo {
-            DEMO_DAYS.last().expect("demo editions are nonempty").0
+            DEMO_YEAR
         } else {
             current_edition_year()
         };
@@ -178,6 +181,10 @@ impl Picker {
         }
         let mut picker = Self {
             demo,
+            demo_stars: demo.then(|| {
+                StarSnapshot::new(DEMO_YEAR, 1, vec![2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0])
+                    .expect("valid synthetic star snapshot")
+            }),
             overlay: None,
             settings: Settings::default(),
             theme: Theme::default(),
@@ -216,6 +223,20 @@ impl Picker {
             mouse: Mouse::default(),
         };
         if demo {
+            for (day, part, operation, outcome) in [
+                (6, Some(1), Operation::Run, Outcome::RanOk),
+                (7, None, Operation::Test, Outcome::TestsPassed),
+                (7, Some(2), Operation::Run, Outcome::RanOk),
+            ] {
+                picker.record(
+                    Target {
+                        operation,
+                        puzzle: (DEMO_YEAR, day),
+                        part,
+                    },
+                    outcome,
+                );
+            }
             picker.refresh_days(None);
         }
         picker
@@ -267,9 +288,12 @@ impl Picker {
 
     pub fn is_puzzle_runnable(&self, puzzle: Puzzle) -> bool {
         if self.demo {
-            return DEMO_DAYS
-                .iter()
-                .any(|&(year, days)| year == puzzle.0 && days.contains(&puzzle.1));
+            return match puzzle {
+                // Day 12 retains the existing offline benchmark fixture.
+                (DEMO_YEAR, day) => (1..=DEMO_UNLOCKED).contains(&day) || day == 12,
+                (2025, 1 | 2 | 4 | 5) => true,
+                _ => false,
+            };
         }
         self.data
             .as_ref()
@@ -843,9 +867,16 @@ impl Picker {
             })
     }
 
-    pub fn recent_run(&self, puzzle: Puzzle) -> Option<&RunReport> {
-        let part = *self.recent.get(&puzzle)?;
-        self.runs.get(&(puzzle, part))?.result.as_ref().ok()
+    pub fn latest_run(&self, puzzle: Puzzle) -> Option<(Selection, &RunAttempt)> {
+        let selection = *self.recent.get(&puzzle)?;
+        Some((selection, self.runs.get(&(puzzle, selection))?))
+    }
+
+    /// The console shortcut outside a details view shows this target's log.
+    pub fn latest_log_is(&self, target: Target, attempt: Option<u64>) -> bool {
+        self.output.back().is_some_and(|(stored, log)| {
+            *stored == target && log.read(|view| Some(view.attempt) == attempt)
+        })
     }
 
     fn open_result(&mut self, puzzle: Option<Puzzle>) {
@@ -918,7 +949,7 @@ impl Picker {
             return;
         }
         let (first, last) = if self.demo {
-            (DEMO_DAYS[0].0, DEMO_DAYS[DEMO_DAYS.len() - 1].0)
+            (2024, DEMO_YEAR)
         } else {
             (2015, current_edition_year())
         };
@@ -938,19 +969,24 @@ impl Picker {
 
     pub fn days_for(&self, year: usize) -> Vec<ProgressDay> {
         if self.demo {
-            DEMO_DAYS
-                .iter()
-                .find(|(edition, _)| *edition == year)
-                .into_iter()
-                .flat_map(|(_, days)| days.iter())
-                .map(|&day| ProgressDay {
-                    day,
-                    availability: DayAvailability::Unlocked,
-                    registration: SolverRegistration::Registered,
-                    part_one: Some(PartStatus::Succeeded),
-                    part_two: None,
-                })
-                .collect()
+            let mut days = edition_progress(year, Some(&[]), &LocalProgress::default());
+            for day in &mut days {
+                day.availability = if year == DEMO_YEAR && day.day > DEMO_UNLOCKED {
+                    DayAvailability::Locked
+                } else {
+                    DayAvailability::Unlocked
+                };
+                if day.availability == DayAvailability::Unlocked
+                    && self.is_puzzle_runnable((year, day.day))
+                {
+                    day.registration = SolverRegistration::Registered;
+                }
+                if year == DEMO_YEAR && day.day < DEMO_UNLOCKED {
+                    day.part_one = Some(PartStatus::Succeeded);
+                    day.part_two = Some(PartStatus::Succeeded);
+                }
+            }
+            days
         } else if let Some(data) = &self.data {
             let registered: Vec<_> = data
                 .registered

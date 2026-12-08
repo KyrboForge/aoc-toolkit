@@ -212,7 +212,7 @@ fn demo_records_validate() {
 fn navigation_dashboard_to_benchmark_workspace_and_back() {
     let mut picker = loaded_picker_with_history(HistoryPage::default());
     assert!(picker.is_dashboard());
-    assert!(screen(&mut picker, 80, 24).contains("b Benchmark"));
+    assert!(screen(&mut picker, 80, 24).contains("b Bench"));
 
     assert!(press(&mut picker, KeyCode::Char('b')).is_none());
     assert!(picker.benchmark.open);
@@ -1124,7 +1124,7 @@ fn small_terminals_and_help_screen_render_cleanly_without_panics() {
     assert!(real_help.contains("Open benchmark workspace"));
     assert!(real_help.contains("Cancel running benchmark"));
 
-    // Open demo benchmark on 2026/12 and synthesize a result
+    // Open demo benchmark and synthesize a result
     press(&mut picker, KeyCode::Char('b'));
     press(&mut picker, KeyCode::Enter);
 
@@ -1155,6 +1155,9 @@ fn demo_mode_is_deterministic_offline_and_never_creates_benchmark_storage() {
 
     // Run full demo flow in memory (including empty history puzzle 2026/1)
     for picker in [&mut picker_a, &mut picker_b] {
+        for _ in 0..4 {
+            press(picker, KeyCode::Down);
+        }
         assert_eq!(picker.puzzle(), Some((2026, 12)));
         assert!(press(picker, KeyCode::Char('b')).is_none());
         assert!(press(picker, KeyCode::Enter).is_none());
@@ -1172,7 +1175,7 @@ fn demo_mode_is_deterministic_offline_and_never_creates_benchmark_storage() {
     // Navigate to empty demo puzzle 2026/1 and verify empty state + synthetic run
     press(&mut picker_a, KeyCode::Esc);
     press(&mut picker_a, KeyCode::Esc);
-    for _ in 0..4 {
+    for _ in 0..11 {
         press(&mut picker_a, KeyCode::Up);
     }
     assert_eq!(picker_a.puzzle(), Some((2026, 1)));

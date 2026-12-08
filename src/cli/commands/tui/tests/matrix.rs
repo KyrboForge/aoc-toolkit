@@ -20,7 +20,7 @@ fn every_screen_draws_at_every_size_in_every_theme() {
     // neither navigation nor rendering can start a request.
     let screens: [(&[KeyCode], &str); 9] = [
         (&[KeyCode::Tab], "Dashboard"),
-        (&[KeyCode::Tab, KeyCode::Tab], "Days"),
+        (&[KeyCode::Tab, KeyCode::Tab], "SEASON"),
         (&[KeyCode::Char('l')], "Console"),
         (&[KeyCode::Char(',')], "Settings"),
         (&[KeyCode::Char('a')], "Support"),
@@ -49,7 +49,12 @@ fn every_screen_draws_at_every_size_in_every_theme() {
 
 #[test]
 fn loading_empty_failed_and_cancelled_look_different() {
-    const MARKERS: [&str; 4] = ["Reading", "Registered 0", "Fixture failed", "Cancelled"];
+    const MARKERS: [&str; 4] = [
+        "Reading",
+        "No registered solvers yet",
+        "Fixture failed",
+        "Cancelled",
+    ];
 
     let loading = {
         let mut picker = Picker::new(false);

@@ -93,6 +93,9 @@ fn benchmark_tabs_and_rows_select_through_the_drawn_regions() {
     use super::super::benchmark::{BenchmarkTab, config::RunFocus};
 
     let mut picker = Picker::new(true);
+    for _ in 0..4 {
+        press(&mut picker, KeyCode::Down);
+    }
     let frame = screen(&mut picker, 100, 28);
     assert!(click(&mut picker, None, find(&frame, "Benchmark")).is_none());
     assert!(picker.benchmark.open);
@@ -182,10 +185,13 @@ fn calendar_cells_select_the_drawn_day_at_every_size() {
             .collect();
         assert_eq!(cells.len(), picker.days.len(), "{width}x{height}");
         for &(area, index) in &cells {
-            let text: String = [0, 1]
-                .map(|dx| buffer[Position::new(area.x + dx, area.y)].symbol())
-                .concat();
-            assert_eq!(text, format!("{:02}", picker.days[index].day));
+            let text: String = (area.x..area.right())
+                .map(|x| buffer[Position::new(x, area.y)].symbol())
+                .collect();
+            assert!(
+                text.contains(&format!("{:02}", picker.days[index].day)),
+                "{text}"
+            );
         }
         let (area, index) = cells[2];
         assert!(click(&mut picker, None, (area.x + 1, area.y)).is_none());
@@ -199,7 +205,7 @@ fn rows_select_without_running() {
     for width in [60, 100] {
         let mut picker = loaded_picker();
         let frame = screen(&mut picker, width, 30);
-        assert!(click(&mut picker, None, find(&frame, "Day 10 ")).is_none());
+        assert!(click(&mut picker, None, find(&frame, "10  No solver")).is_none());
         assert_eq!(selected_day(&picker), 10);
         press(&mut picker, KeyCode::Enter);
         let frame = screen(&mut picker, width, 30);
@@ -243,7 +249,7 @@ fn clicks_during_a_task_leave_it_and_its_target_alone() {
         .draw(|frame| view::draw(frame, &mut picker, Some(&running)))
         .unwrap();
     assert!(!hits(&picker).contains(&Hit::Key(KeyCode::Char('r'))));
-    assert!(click(&mut picker, Some(&running), find(&frame, "Day 10 ")).is_none());
+    assert!(click(&mut picker, Some(&running), find(&frame, "10  No solver")).is_none());
     assert!(!running.is_cancelled());
     assert!(matches!(running.request, Request::Run((2025, 12), None)));
 }
@@ -326,4 +332,46 @@ fn only_clicks_and_wheel_are_worth_a_redraw() {
     ] {
         assert!(!mouse::is_noise(&Event::Mouse(event(kind, (0, 0)))));
     }
+}
+
+#[test]
+fn resizing_replaces_day_and_chip_hit_rectangles() {
+    let mut picker = loaded_picker();
+    press(&mut picker, KeyCode::Tab);
+    let mut terminal = Terminal::new(TestBackend::new(120, 38)).unwrap();
+    terminal
+        .draw(|frame| view::draw(frame, &mut picker, None))
+        .unwrap();
+    let area_for = |picker: &Picker, hit| {
+        picker
+            .mouse
+            .hits
+            .borrow()
+            .iter()
+            .find_map(|&(area, item)| (item == hit).then_some(area))
+            .unwrap()
+    };
+    let wide_day = area_for(&picker, Hit::Day(11));
+    let wide_tab = area_for(&picker, Hit::Key(KeyCode::Tab));
+    terminal.backend_mut().resize(50, 20);
+    terminal
+        .draw(|frame| view::draw(frame, &mut picker, None))
+        .unwrap();
+    let compact_day = area_for(&picker, Hit::Day(11));
+    let compact_tab = area_for(&picker, Hit::Key(KeyCode::Tab));
+    assert_ne!(wide_day, compact_day);
+    assert_ne!(wide_tab, compact_tab);
+    assert!(
+        picker
+            .mouse
+            .hits
+            .borrow()
+            .iter()
+            .all(|(area, _)| area.right() <= 50 && area.bottom() <= 20)
+    );
+    assert!(click(&mut picker, None, (compact_day.x, compact_day.y)).is_none());
+    assert_eq!(picker.puzzle(), Some((2025, 12)));
+    assert!(picker.is_dashboard());
+    assert!(click(&mut picker, None, (compact_tab.x, compact_tab.y)).is_none());
+    assert!(!picker.is_dashboard());
 }

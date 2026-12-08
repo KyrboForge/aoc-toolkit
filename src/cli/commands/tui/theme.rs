@@ -19,11 +19,8 @@ pub(super) struct Icons {
     pub missing: &'static str,
     pub unknown: &'static str,
     pub busy: &'static str,
-    pub idle: &'static str,
     pub separator: &'static str,
     pub highlight: &'static str,
-    pub progress_full: &'static str,
-    pub progress_empty: &'static str,
     pub ellipsis: &'static str,
 }
 
@@ -38,11 +35,8 @@ const UNICODE: Icons = Icons {
     missing: "☆",
     unknown: "?",
     busy: "●",
-    idle: "○",
     separator: " · ",
     highlight: "› ",
-    progress_full: "━",
-    progress_empty: "─",
     ellipsis: "…",
 };
 
@@ -57,17 +51,73 @@ const ASCII: Icons = Icons {
     missing: "-",
     unknown: "?",
     busy: "*",
-    idle: "o",
     separator: " . ",
     highlight: "> ",
-    progress_full: "=",
-    progress_empty: "-",
     ellipsis: ".",
+};
+
+pub(super) struct Surfaces {
+    pub shell: Style,
+    pub surface: Style,
+    pub elevated: Style,
+    pub inset: Style,
+    pub dim: Style,
+    pub primary: Style,
+    pub success_fill: Style,
+    pub warning_fill: Style,
+    pub error_fill: Style,
+    pub info_fill: Style,
+}
+
+const BASE: Color = Color::Rgb(16, 24, 32);
+const GREEN: Color = Color::Rgb(143, 224, 168);
+const GOLD: Color = Color::Rgb(244, 205, 121);
+const BLUE: Color = Color::Rgb(137, 199, 245);
+const ERROR: Color = Color::Rgb(255, 154, 159);
+const ELEVATED: Color = Color::Rgb(41, 60, 72);
+
+static WINTER_SURFACES: Surfaces = Surfaces {
+    shell: Style::new().bg(Color::Rgb(24, 37, 47)),
+    surface: Style::new().bg(Color::Rgb(29, 44, 55)),
+    elevated: Style::new().bg(ELEVATED),
+    inset: Style::new().bg(BASE),
+    dim: Style::new().fg(Color::Rgb(115, 141, 155)),
+    primary: Style::new().fg(BASE).bg(GREEN).add_modifier(Modifier::BOLD),
+    success_fill: Style::new().fg(GREEN).bg(Color::Rgb(33, 70, 56)),
+    warning_fill: Style::new().fg(GOLD).bg(ELEVATED),
+    error_fill: Style::new().fg(ERROR).bg(Color::Rgb(72, 45, 56)),
+    info_fill: Style::new().fg(BLUE).bg(Color::Rgb(37, 63, 83)),
+};
+
+static MONO_SURFACES: Surfaces = Surfaces {
+    shell: Style::new(),
+    surface: Style::new(),
+    elevated: Style::new().add_modifier(Modifier::BOLD),
+    inset: Style::new(),
+    dim: Style::new(),
+    primary: Style::new()
+        .add_modifier(Modifier::REVERSED)
+        .add_modifier(Modifier::BOLD),
+    success_fill: Style::new().add_modifier(Modifier::BOLD),
+    warning_fill: Style::new().add_modifier(Modifier::UNDERLINED),
+    error_fill: Style::new()
+        .add_modifier(Modifier::BOLD)
+        .add_modifier(Modifier::UNDERLINED),
+    info_fill: Style::new().add_modifier(Modifier::BOLD),
+};
+
+static TERMINAL_SURFACES: Surfaces = Surfaces {
+    success_fill: Style::new().fg(Color::LightGreen),
+    warning_fill: Style::new().fg(Color::LightYellow),
+    error_fill: Style::new().fg(Color::LightRed),
+    info_fill: Style::new().fg(Color::LightBlue),
+    ..MONO_SURFACES
 };
 
 #[derive(Clone, Copy)]
 pub(super) struct Theme {
     pub base: Style,
+    pub surfaces: &'static Surfaces,
     pub muted: Style,
     pub accent: Style,
     pub info: Style,
@@ -85,27 +135,27 @@ pub(super) struct Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        Self::catppuccin()
+        Self::winter()
     }
 }
 
 impl Theme {
-    fn catppuccin() -> Self {
+    fn winter() -> Self {
+        let violet = Color::Rgb(200, 179, 245);
         Self {
-            base: Style::new()
-                .fg(Color::Rgb(205, 214, 244))
-                .bg(Color::Rgb(30, 30, 46)),
-            muted: Style::new().fg(Color::Rgb(166, 173, 200)),
-            accent: Style::new().fg(Color::Rgb(203, 166, 247)).bold(),
-            info: Style::new().fg(Color::Rgb(137, 180, 250)),
-            success: Style::new().fg(Color::Rgb(166, 227, 161)),
-            warning: Style::new().fg(Color::Rgb(250, 179, 135)),
-            error: Style::new().fg(Color::Rgb(243, 139, 168)),
-            star: Style::new().fg(Color::Rgb(249, 226, 145)),
-            border: Style::new().fg(Color::Rgb(108, 112, 134)),
-            focused_border: Style::new().fg(Color::Rgb(203, 166, 247)),
-            selection: Style::new().bg(Color::Rgb(69, 71, 90)).bold(),
-            key_hint: Style::new().fg(Color::Rgb(180, 190, 254)).bold(),
+            base: Style::new().fg(Color::Rgb(227, 237, 240)).bg(BASE),
+            surfaces: &WINTER_SURFACES,
+            muted: Style::new().fg(Color::Rgb(163, 181, 191)),
+            accent: Style::new().fg(violet).bold(),
+            info: Style::new().fg(BLUE),
+            success: Style::new().fg(GREEN),
+            warning: Style::new().fg(GOLD),
+            error: Style::new().fg(ERROR),
+            star: Style::new().fg(GOLD),
+            border: Style::new().fg(Color::Rgb(70, 96, 109)),
+            focused_border: Style::new().fg(violet),
+            selection: Style::new().bg(Color::Rgb(52, 73, 87)).bold(),
+            key_hint: Style::new().fg(violet).bold(),
             icons: &UNICODE,
             ascii: false,
         }
@@ -113,6 +163,7 @@ impl Theme {
 
     fn terminal() -> Self {
         Self {
+            surfaces: &TERMINAL_SURFACES,
             accent: Style::new().fg(Color::LightMagenta).bold(),
             info: Style::new().fg(Color::LightBlue),
             success: Style::new().fg(Color::LightGreen),
@@ -128,6 +179,7 @@ impl Theme {
     fn mono() -> Self {
         Self {
             base: Style::new(),
+            surfaces: &MONO_SURFACES,
             muted: Style::new().dim(),
             accent: Style::new().bold(),
             info: Style::new(),
@@ -146,7 +198,7 @@ impl Theme {
 
     pub(super) fn resolve(lookup: impl Fn(&str) -> Option<String>) -> Self {
         let mut theme = match lookup("AOC_THEME").as_deref() {
-            Some("catppuccin") => Self::catppuccin(),
+            Some("catppuccin") => Self::winter(),
             Some("terminal") => Self::terminal(),
             Some("mono") => Self::mono(),
             _ if lookup("NO_COLOR").is_some_and(|value| !value.is_empty()) => Self::mono(),
@@ -154,7 +206,7 @@ impl Theme {
                 value.eq_ignore_ascii_case("truecolor") || value.eq_ignore_ascii_case("24bit")
             }) || lookup("WT_SESSION").is_some() =>
             {
-                Self::catppuccin()
+                Self::winter()
             }
             _ => Self::terminal(),
         };
@@ -183,6 +235,17 @@ impl Theme {
         frame.buffer_mut().set_style(area, self.base);
     }
 
+    pub fn text(self) -> Style {
+        Style {
+            fg: self.base.fg,
+            ..Style::new()
+        }
+    }
+
+    pub fn is_ascii(self) -> bool {
+        self.ascii
+    }
+
     pub fn panel_border(self) -> border::Set<'static> {
         if self.ascii {
             border::Set {
@@ -208,11 +271,16 @@ impl Theme {
             text.chars()
                 .map(|ch| match ch {
                     '—' => '-',
-                    '→' => '>',
+                    '→' | '▶' | '›' => '>',
                     '←' => '<',
                     '↑' | '▲' => '^',
                     '↓' | '▼' => 'v',
                     '·' | '…' => '.',
+                    '★' | '●' => '*',
+                    '☆' | '○' => 'o',
+                    '◆' | '◇' => '+',
+                    '▥' | '■' => '#',
+                    '↻' => '~',
                     '’' => '\'',
                     _ => ch,
                 })
@@ -265,7 +333,7 @@ mod tests {
     #[test]
     fn explicit_palette_beats_environment_detection() {
         for (explicit, expected) in [
-            ("catppuccin", Theme::catppuccin()),
+            ("catppuccin", Theme::winter()),
             ("terminal", Theme::terminal()),
             ("mono", Theme::mono()),
         ] {

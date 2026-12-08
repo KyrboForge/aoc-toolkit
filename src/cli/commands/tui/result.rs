@@ -1,3 +1,4 @@
+use crossterm::event::KeyCode;
 use ratatui::{
     Frame,
     layout::Rect,
@@ -9,9 +10,10 @@ use ratatui::{
 use crate::application::run::{DayFailure, PartStatus};
 
 use super::{
-    components::{outcome_badge, panel},
+    components::{action_chip, filled_panel, outcome_badge, outcome_chip, take_top},
+    mouse::Hit,
     picker::{Outcome, Picker, Puzzle, ResultView, RunAttempt, RunIssue, Selection},
-    work::Operation,
+    work::{Operation, Target, Task},
 };
 
 pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView, area: Rect) {
@@ -71,7 +73,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
             )
         }
     };
-    let block = panel(theme, title, true).title_style(tone.bold());
+    let block = filled_panel(theme, title, true).title_style(tone.bold());
     let inner = block.inner(area);
     let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
     let maximum = paragraph
@@ -84,6 +86,146 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
         paragraph.scroll((picker.result_scroll, 0)).block(block),
         area,
     );
+}
+
+pub(super) fn has_attempt(picker: &Picker, puzzle: Puzzle) -> bool {
+    picker.latest_run(puzzle).is_some()
+}
+
+pub(super) fn draw_attempt(
+    frame: &mut Frame<'_>,
+    picker: &Picker,
+    task: Option<&Task>,
+    puzzle: Puzzle,
+    area: Rect,
+) -> u16 {
+    let Some((selection, attempt)) = picker.latest_run(puzzle) else {
+        return 0;
+    };
+    if area.height < 3 {
+        return 0;
+    }
+    let theme = picker.theme;
+    let target = Target {
+        operation: Operation::Run,
+        puzzle,
+        part: selection,
+    };
+    let part_label = selection.map_or_else(|| "BOTH PARTS".into(), |part| format!("PART {part}"));
+    let id = attempt.id.map_or_else(String::new, |id| format!("  #{id}"));
+    let block = filled_panel(
+        theme,
+        format!(" LATEST RUN ATTEMPT  /  {part_label}{id} "),
+        false,
+    )
+    .style(theme.surfaces.shell);
+    let stale = [1, 2].into_iter().any(|part| {
+        selection.is_none_or(|only| only == part)
+            && picker
+                .run_part(puzzle, part, Some(selection))
+                .is_some_and(|(_, stale)| stale)
+    });
+    let diagnostics = attempt_diagnostics(attempt);
+    let actions = attempt_actions(picker, task, target, attempt.id);
+    let outcome = outcome_chip(theme, attempt.outcome);
+    let excerpt = Paragraph::new(plain_lines(diagnostics))
+        .wrap(Wrap { trim: false })
+        .style(if attempt.outcome == Outcome::RanOk {
+            theme.muted
+        } else {
+            theme.error
+        });
+    let diagnostic_rows = if diagnostics.trim().is_empty() {
+        0
+    } else {
+        u16::try_from(excerpt.line_count(block.inner(area).width).min(3)).unwrap_or_default()
+    };
+    let spacious = area.height >= 9 && (stale || diagnostic_rows > 0);
+    let desired = 3
+        + diagnostic_rows
+        + u16::from(stale)
+        + u16::from(!actions.is_empty())
+        + 2 * u16::from(spacious);
+    let area = Rect {
+        height: area.height.min(desired),
+        ..area
+    };
+    let mut inner = block.inner(area);
+    frame.render_widget(block, area);
+    if spacious {
+        take_top(&mut inner, 1);
+    }
+    frame.render_widget(Line::from(outcome), take_top(&mut inner, 1));
+    if spacious {
+        take_top(&mut inner, 1);
+    }
+    let reserve = u16::from(stale) + u16::from(!actions.is_empty());
+    let excerpt_height = diagnostic_rows.min(
+        inner
+            .height
+            .saturating_sub(reserve.min(inner.height.saturating_sub(1))),
+    );
+    frame.render_widget(excerpt, take_top(&mut inner, excerpt_height));
+    if stale && inner.height > u16::from(!actions.is_empty()) {
+        frame.render_widget(
+            Line::styled(
+                "Earlier answer retained / no submission prefill",
+                theme.warning,
+            ),
+            take_top(&mut inner, 1),
+        );
+    }
+    let action_area = take_top(&mut inner, 1);
+    frame.render_widget(picker.mouse.chips(action_area, actions), action_area);
+    area.height
+}
+
+fn attempt_diagnostics(attempt: &RunAttempt) -> &str {
+    match &attempt.result {
+        Ok(run) if !run.diagnostics.trim().is_empty() => run.diagnostics.as_str(),
+        Ok(run) if !run.has_timings && run.status.success() => {
+            "Timing report unavailable. Update the solver runner."
+        }
+        Err(RunIssue::Failed(error)) => error,
+        Ok(_) | Err(RunIssue::Cancelled) => "",
+    }
+}
+
+fn attempt_actions(
+    picker: &Picker,
+    task: Option<&Task>,
+    target: Target,
+    id: Option<u64>,
+) -> Vec<(Span<'static>, Option<Hit>)> {
+    let theme = picker.theme;
+    let puzzle = target.puzzle;
+    let selection = target.part;
+    let has_logs = picker.latest_log_is(target, id);
+    let can_retry =
+        task.is_none() && picker.last_target == Some(target) && picker.is_puzzle_runnable(puzzle);
+    let can_detail = picker.result_for(Some(puzzle)).is_some_and(
+        |view| matches!(view, ResultView::Run(shown, part) if shown == puzzle && part == selection),
+    );
+    let mut actions = Vec::new();
+    if has_logs {
+        actions.push((
+            action_chip(theme, "l", "Logs", false),
+            Some(Hit::Key(KeyCode::Char('l'))),
+        ));
+    }
+    if can_retry {
+        actions.push((
+            action_chip(theme, "R", "Retry", true),
+            Some(Hit::Key(KeyCode::Char('R'))),
+        ));
+    }
+    if can_detail {
+        actions.push((
+            action_chip(theme, "d", "Details", false),
+            Some(Hit::Key(KeyCode::Char('d'))),
+        ));
+    }
+    actions
 }
 
 fn run_lines(

@@ -22,9 +22,9 @@ fn calendar_selection_is_shared_with_the_workspace() {
     let mut picker = dashboard();
     assert_eq!(picker.puzzle(), Some((2025, 12)));
     let frame = screen(&mut picker, 120, 40);
-    assert!(frame.contains("Latest puzzle Day 12"), "{frame}");
-    assert!(frame.contains("Registered 1 · Unregistered 11"), "{frame}");
-    assert!(frame.contains("Unfinished 1 · Input cached"), "{frame}");
+    assert!(frame.contains("Day 12   ○ AVAILABLE"), "{frame}");
+    assert!(frame.contains("Solver registered"), "{frame}");
+    assert!(frame.contains("Input cached"), "{frame}");
 
     let columns = picker.calendar_columns.get();
     assert!(columns > 1);
@@ -32,7 +32,7 @@ fn calendar_selection_is_shared_with_the_workspace() {
     assert_eq!(picker.puzzle(), Some((2025, 12)));
     press(&mut picker, KeyCode::Left);
     assert_eq!(picker.puzzle(), Some((2025, 11)));
-    assert!(screen(&mut picker, 120, 40).contains("Selected Day 11"));
+    assert!(screen(&mut picker, 120, 40).contains("Day 11"));
     assert!(press(&mut picker, KeyCode::Char('r')).is_none());
     press(&mut picker, KeyCode::Right);
     assert!(matches!(
@@ -71,9 +71,16 @@ fn result_cards_keep_answers_intact_and_copyable() {
     press(&mut picker, KeyCode::Enter);
 
     let wide = screen(&mut picker, 120, 30);
-    let titles = wide.lines().find(|line| line.contains("Part 1 · Ran OK"));
-    assert!(titles.unwrap().contains("Part 2 · Ran OK"), "{wide}");
-    for expected in ["żółć 🎄", "second line", "1.00s", "Star earned", "2 Copy"] {
+    let titles = wide.lines().find(|line| line.contains("Part 1"));
+    assert!(titles.unwrap().contains("Part 2"), "{wide}");
+    for expected in [
+        "Ran OK",
+        "żółć 🎄",
+        "second line",
+        "1.00s",
+        "Star earned",
+        "2 Copy",
+    ] {
         assert!(wide.contains(expected), "{expected}: {wide}");
     }
     assert_eq!(
@@ -82,11 +89,9 @@ fn result_cards_keep_answers_intact_and_copyable() {
     );
 
     let stacked = screen(&mut picker, 60, 30);
-    let titles = stacked
-        .lines()
-        .find(|line| line.contains("Part 1 · Ran OK"));
+    let titles = stacked.lines().find(|line| line.contains("Part 1"));
     assert!(!titles.unwrap().contains("Part 2"), "{stacked}");
-    assert!(stacked.contains("Part 2 · Ran OK"), "{stacked}");
+    assert!(stacked.contains("Part 2"), "{stacked}");
 }
 
 #[test]
@@ -98,7 +103,10 @@ fn cancelled_and_failed_attempts_keep_earlier_results_in_a_bounded_history() {
         Ok(Update::Cancelled)
     }));
     let frame = screen(&mut picker, 120, 30);
-    assert!(frame.contains("Part 1 · Cancelled"), "{frame}");
+    assert!(
+        frame.contains("Part 1") && frame.contains("Cancelled") && frame.contains("STALE"),
+        "{frame}"
+    );
     assert!(frame.contains("kept answer"), "{frame}");
 
     // A failed build of one part does not drop the result of the full run.
@@ -107,7 +115,10 @@ fn cancelled_and_failed_attempts_keep_earlier_results_in_a_bounded_history() {
     }));
     press(&mut picker, KeyCode::Esc);
     let frame = screen(&mut picker, 120, 30);
-    assert!(frame.contains("Part 2 · Run failed"), "{frame}");
+    assert!(
+        frame.contains("Part 2") && frame.contains("Run failed") && frame.contains("STALE"),
+        "{frame}"
+    );
     assert!(frame.contains("kept answer"), "{frame}");
 
     for _ in 0..8 {
@@ -224,10 +235,10 @@ fn dashboard_and_workspace_fit_every_size_and_theme() {
             press(&mut picker, KeyCode::Tab);
             let dashboard = screen(&mut picker, width, height);
             press(&mut picker, KeyCode::Tab);
-            assert!(dashboard.contains("Day 12"), "{dashboard}");
+            assert!(dashboard.contains("12/12 unlocked"), "{dashboard}");
             if width >= 80 {
                 assert!(workspace.contains("first"), "{workspace}");
-                assert!(dashboard.contains("Season calendar"), "{dashboard}");
+                assert!(dashboard.contains("DECEMBER 2025"), "{dashboard}");
             }
             if value == "ascii" {
                 assert!(workspace.is_ascii(), "{workspace}");
@@ -247,4 +258,141 @@ fn dashboard_marks_unknown_stars_and_syncs_the_shown_year() {
         press(&mut picker, KeyCode::Char('s')),
         Some(Request::Sync(2015))
     ));
+}
+
+#[test]
+fn season_tiles_cover_both_edition_lengths_and_use_focus_tokens() {
+    use super::super::{mouse::Hit, view};
+    use ratatui::{Terminal, backend::TestBackend, layout::Position, style::Modifier};
+
+    let mut picker = Picker::new(true);
+    for (count, change_edition) in [(12, false), (25, true)] {
+        if change_edition {
+            press(&mut picker, KeyCode::Left);
+            press(&mut picker, KeyCode::Left);
+        }
+        press(&mut picker, KeyCode::Tab);
+        let mut terminal = Terminal::new(TestBackend::new(120, 38)).unwrap();
+        terminal
+            .draw(|frame| view::draw(frame, &mut picker, None))
+            .unwrap();
+        {
+            let hits = picker.mouse.hits.borrow();
+            let tiles: Vec<_> = hits
+                .iter()
+                .filter_map(|(area, hit)| match hit {
+                    Hit::Day(index) => Some((area, *index)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(tiles.len(), count);
+            for (index, (area, tile)) in tiles.into_iter().enumerate() {
+                assert_eq!(tile, index);
+                let top = &terminal.backend().buffer()[Position::new(area.x, area.y)];
+                if Some(index) == picker.day.selected() {
+                    assert_eq!(Some(top.bg), picker.theme.selection.bg);
+                    assert!(top.modifier.contains(Modifier::BOLD));
+                } else {
+                    assert_ne!(Some(top.bg), picker.theme.selection.bg);
+                }
+            }
+        }
+        press(&mut picker, KeyCode::Tab);
+    }
+    press(&mut picker, KeyCode::Enter);
+    let mut terminal = Terminal::new(TestBackend::new(120, 38)).unwrap();
+    terminal
+        .draw(|frame| view::draw(frame, &mut picker, None))
+        .unwrap();
+    let hits = picker.mouse.hits.borrow();
+    let focused = hits
+        .iter()
+        .find_map(|(area, hit)| (*hit == Hit::Part(0)).then_some(area))
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    assert_eq!(
+        Some(buffer[(focused.x, focused.y)].fg),
+        picker.theme.focused_border.fg
+    );
+}
+
+#[test]
+fn partial_verified_progress_stays_a_lower_bound() {
+    let mut picker = dashboard();
+    let Some(ProjectData {
+        account: Account::Known { stars, .. },
+        ..
+    }) = &mut picker.data
+    else {
+        panic!("known fixture");
+    };
+    stars.insert(2025, StarSnapshot::new(2025, 1, vec![2, 1]).unwrap());
+    let partial = screen(&mut picker, 120, 38);
+    assert!(partial.contains("3+?/24"), "{partial}");
+    assert!(partial.contains("1+?/12"), "{partial}");
+    assert!(partial.contains("Partial snapshot"), "{partial}");
+    assert!(!partial.contains('█'), "{partial}");
+
+    let Some(ProjectData {
+        account: Account::Known { stars, .. },
+        ..
+    }) = &mut picker.data
+    else {
+        panic!("known fixture");
+    };
+    stars.clear();
+    let unknown = screen(&mut picker, 120, 38);
+    assert!(
+        unknown.contains("?/24") && unknown.contains("?/12"),
+        "{unknown}"
+    );
+    assert!(
+        unknown.contains("Unknown / No cached snapshot"),
+        "{unknown}"
+    );
+    assert!(!unknown.contains('█'), "{unknown}");
+}
+
+#[test]
+fn long_stale_answer_has_a_scrollable_detail_and_copies_exactly() {
+    let mut picker = loaded_picker();
+    let answer = format!(
+        "{}\n{}\nlast line with trailing spaces  ",
+        "多🎄".repeat(90),
+        "an earlier line\n".repeat(16)
+    );
+    show_solver_result(&mut picker, 2, [Some(&answer), Some("other part")]);
+    press(&mut picker, KeyCode::Esc);
+    picker.finish_task(task(Request::Run((2025, 12), Some(1)), |_| {
+        Ok(Update::Failed {
+            target: Request::Run((2025, 12), Some(1)).target().unwrap(),
+            error: "Synthetic build diagnostic".into(),
+        })
+    }));
+    press(&mut picker, KeyCode::Esc);
+    let workspace = screen(&mut picker, 120, 38);
+    for expected in [
+        "STALE",
+        "other part",
+        "d More",
+        "Synthetic build diagnostic",
+    ] {
+        assert!(workspace.contains(expected), "{expected}: {workspace}");
+    }
+    assert!(picker.prefill((2025, 12), 1, None).is_none());
+    assert_eq!(
+        picker.copy_target(KeyCode::Char('1')),
+        Some((1, answer.as_str()))
+    );
+    press(&mut picker, KeyCode::Char('d'));
+    let first = screen(&mut picker, 50, 20);
+    assert!(first.contains("Stale result"), "{first}");
+    for _ in 0..15 {
+        press(&mut picker, KeyCode::PageDown);
+    }
+    let bottom = screen(&mut picker, 50, 20);
+    assert!(
+        bottom.contains("last line with trailing spaces  "),
+        "{bottom}"
+    );
 }

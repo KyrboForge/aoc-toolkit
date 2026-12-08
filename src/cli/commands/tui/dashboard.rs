@@ -1,30 +1,32 @@
+use crossterm::event::KeyCode;
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect},
+    layout::{Constraint, Layout, Margin, Rect},
     text::{Line, Span},
-    widgets::{Paragraph, Wrap},
+    widgets::{Gauge, Paragraph},
 };
 
-use crate::application::{
-    progress::{DayAvailability, ProgressDay, SolverRegistration, StarSnapshot, VerifiedStar},
-    run::PartStatus,
+use crate::application::progress::{
+    DayAvailability, ProgressDay, SolverRegistration, StarSnapshot, VerifiedStar,
 };
 
 use super::{
     calendar,
-    components::{Size, badge, outcome_badge, panel, progress_bar, stat_card},
+    components::{
+        Status, action_chip, filled_panel, metric_card, outcome_badge, status_chip, take_top,
+        warning_panel,
+    },
     mouse::Hit,
     picker::Picker,
     theme::Theme,
-    work::{Account, Operation, Target},
+    work::{Operation, Task},
 };
 
 struct Metrics {
-    /// `None` when no part is known.
-    stars: Option<usize>,
-    /// Some parts are unknown, so `stars` is a lower bound.
-    partial: bool,
-    cached: bool,
+    stars: usize,
+    unknown_stars: usize,
+    completed: usize,
+    unknown_days: usize,
     ran: usize,
     registered: usize,
     unlocked: usize,
@@ -33,501 +35,646 @@ struct Metrics {
 
 impl Metrics {
     fn new(days: &[ProgressDay], snapshot: Option<&StarSnapshot>) -> Self {
-        let stars: Vec<VerifiedStar> = days
-            .iter()
-            .flat_map(|day| [1, 2].map(|part| calendar::verified(snapshot, day.day, part)))
-            .collect();
-        let known = |star: &VerifiedStar| *star != VerifiedStar::Unknown;
-        Self {
-            stars: stars.iter().any(known).then(|| {
-                stars
-                    .iter()
-                    .filter(|star| **star == VerifiedStar::Earned)
-                    .count()
-            }),
-            partial: !stars.iter().all(known),
-            cached: snapshot.is_some(),
-            ran: days.iter().filter(|day| calendar::has_run(day)).count(),
-            registered: days
-                .iter()
-                .filter(|day| day.registration == SolverRegistration::Registered)
-                .count(),
-            unlocked: days
-                .iter()
-                .filter(|day| day.availability == DayAvailability::Unlocked)
-                .count(),
+        let mut metrics = Self {
+            stars: 0,
+            unknown_stars: 0,
+            completed: 0,
+            unknown_days: 0,
+            ran: 0,
+            registered: 0,
+            unlocked: 0,
             days: days.len(),
+        };
+        for day in days {
+            let stars = [1, 2].map(|part| calendar::verified(snapshot, day.day, part));
+            metrics.stars += stars
+                .iter()
+                .filter(|&&star| star == VerifiedStar::Earned)
+                .count();
+            metrics.unknown_stars += stars
+                .iter()
+                .filter(|&&star| star == VerifiedStar::Unknown)
+                .count();
+            metrics.completed += usize::from(stars == [VerifiedStar::Earned; 2]);
+            metrics.unknown_days += usize::from(
+                !stars.contains(&VerifiedStar::Missing) && stars.contains(&VerifiedStar::Unknown),
+            );
+            metrics.ran += usize::from(calendar::has_run(day));
+            metrics.registered += usize::from(day.registration == SolverRegistration::Registered);
+            metrics.unlocked += usize::from(day.availability == DayAvailability::Unlocked);
+        }
+        metrics
+    }
+
+    fn count(known: usize, unknown: usize, total: usize) -> String {
+        match unknown {
+            0 => format!("{known}/{total}"),
+            unknown if unknown == total => format!("?/{total}"),
+            _ => format!("{known}+?/{total}"),
         }
     }
 
     fn star_count(&self) -> String {
-        let earned = self.stars.map_or_else(
-            || "?".into(),
-            |count| format!("{count}{}", if self.partial { "+" } else { "" }),
-        );
-        format!("{earned}/{}", self.days * 2)
+        Self::count(self.stars, self.unknown_stars, 2 * self.days)
     }
 
-    fn unlocked_count(&self) -> String {
-        format!("{}/{}", self.unlocked, self.days)
+    fn completed_count(&self) -> String {
+        Self::count(self.completed, self.unknown_days, self.days)
+    }
+
+    fn percent(&self) -> usize {
+        self.stars * 100 / (2 * self.days).max(1)
     }
 }
 
-fn draw_heading(frame: &mut Frame<'_>, theme: Theme, year: usize, area: Rect) {
-    let mut heading = Line::from(badge(format!("{year} Dashboard"), theme.accent));
-    let width = usize::from(area.width);
-    if let Some(pointer) = ["a Support Advent of Code", "a Support AoC"]
-        .into_iter()
-        .find(|pointer| heading.width() + pointer.len() < width)
-    {
-        let padding = width - heading.width() - pointer.len();
-        heading.spans.push(Span::raw(" ".repeat(padding.min(4))));
-        heading.spans.push(Span::styled(pointer, theme.muted));
-    }
-    frame.render_widget(Paragraph::new(heading), area);
-}
-
-pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, loading: bool) {
-    // The calendar shares its year and day with the puzzles screen.
-    let year = picker.year;
-    let days = &picker.days;
-    picker.calendar_columns.set(1);
+pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, task: Option<&Task>) {
+    let loading = task.is_some();
     let theme = picker.theme;
-    // Keep the content and its cards at readable widths on very wide terminals.
-    area.width = area.width.min(116);
-    let [title, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
-    draw_heading(frame, theme, year, title);
-
-    let snapshot = calendar::snapshot(picker, year);
-    let body = draw_warnings(frame, picker, snapshot, body);
-    let latest = days
-        .iter()
-        .rfind(|day| day.availability == DayAvailability::Unlocked);
-    if days.is_empty() {
-        let message = theme.chrome(if loading {
-            "Reading configured runner’s registry"
+    let roomy = area.height >= 29;
+    let wide = area.width >= 78;
+    let compact = area.width < 58 || area.height < 17;
+    if area.width >= 36 {
+        area = area.inner(Margin::new(if wide { 2 } else { 1 }, 0));
+    }
+    if wide {
+        take_top(&mut area, 1);
+    }
+    let snapshot = calendar::snapshot(picker, picker.year);
+    let metrics = Metrics::new(&picker.days, snapshot);
+    let heading = take_top(&mut area, 1);
+    frame.render_widget(
+        Line::styled(
+            if compact {
+                format!("AoC / {}", picker.year)
+            } else {
+                format!("ADVENT OF CODE  /  {}", picker.year)
+            },
+            theme.text().bold(),
+        ),
+        heading,
+    );
+    if !picker.days.is_empty() {
+        let unlocks = format!("{}/{} unlocked", metrics.unlocked, metrics.days);
+        frame.render_widget(Line::styled(unlocks, theme.muted).right_aligned(), heading);
+    }
+    area = draw_warnings(frame, picker, snapshot, area);
+    if picker.days.is_empty() {
+        let notice = if loading {
+            "Reading configured runner registry"
         } else {
             "Project registry unavailable. Press u to try again."
-        });
-        let mut lines = vec![Line::styled(
-            message,
-            if loading { theme.info } else { theme.warning },
-        )];
-        if !loading {
-            lines.extend(
-                activity_lines(picker, None, false, body.width)
-                    .into_iter()
-                    .skip(1),
-            );
-        }
-        frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), body);
+        };
+        frame.render_widget(warning_panel(theme, notice), area);
         return;
     }
-
-    let metrics = Metrics::new(days, snapshot);
-    let selected = picker.selected();
-    let is_latest = selected.map(|day| day.day) == latest.map(|day| day.day);
-    let notes = status_lines(picker, days, snapshot);
-    let day = selected.map(|day| day.day);
-    let size = Size::for_dashboard(area);
-    let wide = size == Size::Wide;
-    if size != Size::Compact {
-        let calendar_width = if wide {
-            body.width - 1 - ACTIVITY_WIDTH
-        } else {
-            body.width
-        };
-        let activity_width = if wide { ACTIVITY_WIDTH } else { body.width };
-        let grid = calendar::grid(days, snapshot, theme, calendar_width - 2, day);
-        let activity = activity_lines(picker, selected, is_latest, activity_width - 2);
-        let activity = Activity {
-            lines: activity,
-            notes: notes.clone(),
-        };
-        if let Some(grid) = draw_expanded(frame, body, theme, &metrics, grid, activity, wide) {
-            record_calendar(picker, grid, calendar_width - 2);
-            return;
-        }
+    if roomy {
+        take_top(&mut area, 1);
     }
-
-    let grid = calendar::grid(days, snapshot, theme, body.width, day);
-    let mut activity = activity_lines(picker, selected, is_latest, body.width);
-    if usize::from(body.height) < 2 + activity.len() + grid.len()
-        && let Some(day) = selected
-        && activity[0].width() + 4 <= usize::from(body.width)
-    {
-        activity[0].spans.push(Span::raw(" "));
-        activity[0]
-            .spans
-            .extend(calendar::markers(day, snapshot, theme));
+    draw_metrics(
+        frame,
+        theme,
+        &metrics,
+        take_top(
+            &mut area,
+            if compact {
+                2
+            } else if roomy {
+                5
+            } else {
+                3
+            },
+        ),
+        compact,
+    );
+    if roomy {
+        take_top(&mut area, 1);
     }
-    let activity = Activity {
-        lines: activity,
-        notes,
+    let recent = recent_lines(picker, area.width);
+    let recent_rows = u16::try_from(recent.len()).unwrap_or_default();
+    let progress_height = if area.height <= 3 && recent_rows == 2 {
+        0
+    } else if compact {
+        1
+    } else {
+        2
     };
-    if let Some(grid) = draw_compact(frame, body, theme, &metrics, grid, activity) {
-        record_calendar(picker, grid, body.width);
+    draw_progress(
+        frame,
+        theme,
+        &metrics,
+        snapshot.is_some(),
+        take_top(&mut area, progress_height),
+    );
+    if wide {
+        take_top(&mut area, 1);
     }
+
+    draw_sections(frame, picker, task, area, roomy, wide, recent);
 }
 
-/// Remembers the drawn calendar for Up/Down and clicks; `area` holds its rows.
-fn record_calendar(picker: &Picker, area: Rect, width: u16) {
-    let columns = calendar::columns(width, picker.days.len());
-    picker.calendar_columns.set(columns);
-    for index in 0..picker.days.len() {
-        let cell = calendar::cell(area, index, columns);
-        picker.mouse.region(cell, Hit::Day(index));
-    }
-}
-
-struct Activity {
-    lines: Vec<Line<'static>>,
-    /// Counts, input cache and history shown while there is room.
-    notes: Vec<Line<'static>>,
-}
-
-const ACTIVITY_WIDTH: u16 = 42;
-
-fn draw_expanded(
+fn draw_sections(
     frame: &mut Frame<'_>,
-    body: Rect,
-    theme: Theme,
-    metrics: &Metrics,
-    mut grid: Vec<Line<'static>>,
-    mut activity: Activity,
+    picker: &Picker,
+    task: Option<&Task>,
+    mut area: Rect,
+    roomy: bool,
     wide: bool,
-) -> Option<Rect> {
-    let grid_height = u16::try_from(grid.len())
-        .unwrap_or(u16::MAX)
-        .saturating_add(2);
-    let base_height = if activity.lines.len() == 3 { 5 } else { 4 };
-    let content_height = if wide {
-        grid_height.max(base_height)
+    recent: Vec<Line<'static>>,
+) {
+    let recent_rows = u16::try_from(recent.len()).unwrap_or_default();
+    let loading = task.is_some();
+    let tile_height = if roomy {
+        3
+    } else if area.height >= 10 {
+        2
     } else {
-        grid_height.saturating_add(base_height)
+        1
     };
-    if body.height < content_height.saturating_add(4) {
-        return None;
-    }
-
-    let [cards, progress_area, content] = Layout::vertical([
-        Constraint::Length(3),
-        Constraint::Length(1),
-        Constraint::Min(0),
-    ])
-    .areas(body);
-    draw_stats(frame, cards, theme, metrics);
-    let label = if metrics.cached {
-        format!(" Verified stars {}", metrics.star_count())
-    } else {
-        theme
-            .chrome(" Verified stars · No cached snapshot")
-            .into_owned()
-    };
-    let progress = Paragraph::new(Line::from_iter(
-        progress_bar(theme, metrics.stars, metrics.days * 2, 18)
-            .into_iter()
-            .chain([Span::styled(label, theme.muted)]),
-    ));
-    frame.render_widget(progress, progress_area);
-
-    let calendar_width = if wide {
-        body.width - 1 - ACTIVITY_WIDTH
-    } else {
-        body.width
-    };
-    let legend = calendar::legend(theme);
-    let show_legend = content.height >= content_height.saturating_add(2)
-        && legend
-            .iter()
-            .all(|line| line.width() <= usize::from(calendar_width - 2));
-    let calendar_height = grid_height.saturating_add(2 * u16::from(show_legend));
-    let room = if wide {
-        content.height
-    } else {
-        content.height.saturating_sub(calendar_height)
-    };
-    let extra = usize::from(room.saturating_sub(base_height)).min(activity.notes.len());
-    activity.lines.extend(activity.notes.drain(..extra));
-    let activity_height = base_height + u16::try_from(extra).unwrap_or_default();
-    let (season_area, activity_area) = if wide {
-        let [season, _, activity] = Layout::horizontal([
-            Constraint::Length(calendar_width),
-            Constraint::Length(1),
-            Constraint::Length(ACTIVITY_WIDTH),
-        ])
-        .areas(content);
-        (
+    if wide {
+        let [season, side] = Layout::horizontal([Constraint::Percentage(64), Constraint::Fill(1)])
+            .spacing(2)
+            .areas(area);
+        let calendar_height = wanted_calendar(season.width, picker.days.len(), tile_height);
+        let selected_height = if roomy { 11 } else { 8 };
+        let reserve = if area.height < 18 { recent_rows } else { 0 };
+        let row_height = calendar_height
+            .max(selected_height)
+            .min(area.height.saturating_sub(reserve));
+        draw_calendar(
+            frame,
+            picker,
             Rect {
-                height: calendar_height,
+                height: row_height.min(season.height),
                 ..season
             },
+            tile_height,
+        );
+        draw_selected(
+            frame,
+            picker,
             Rect {
-                height: activity_height,
-                ..activity
+                height: selected_height.min(row_height).min(side.height),
+                ..side
             },
-        )
+            false,
+            loading,
+        );
+        let used = row_height.min(area.height);
+        take_top(&mut area, used + u16::from(roomy));
+        if reserve > 0 {
+            frame.render_widget(Paragraph::new(recent), area);
+        } else {
+            draw_bottom(frame, picker, area, roomy, task);
+        }
     } else {
-        let [season, activity, _] = Layout::vertical([
-            Constraint::Length(calendar_height),
-            Constraint::Length(activity_height),
-            Constraint::Min(0),
-        ])
-        .areas(content);
-        (season, activity)
-    };
-    let block = panel(theme, " Season calendar ", false);
-    let mut rows = block.inner(season_area);
-    rows.height = rows.height.min(grid_height - 2);
-    if show_legend {
-        grid.extend(legend);
+        let detail = if area.height >= 10 {
+            5
+        } else if area.height >= 4 {
+            2
+        } else {
+            0
+        };
+        let reserve = if recent_rows > 0 {
+            recent_rows + u16::from(area.height >= 8) * detail
+        } else {
+            detail
+        };
+        let height = wanted_calendar(area.width, picker.days.len(), tile_height).min(
+            area.height
+                .saturating_sub(reserve)
+                .max(u16::from(area.height > 0)),
+        );
+        draw_calendar(frame, picker, take_top(&mut area, height), tile_height);
+        let selected_rows = if recent_rows == 0 {
+            detail
+        } else {
+            area.height.saturating_sub(recent_rows).min(detail)
+        };
+        draw_selected(
+            frame,
+            picker,
+            take_top(&mut area, selected_rows),
+            true,
+            loading,
+        );
+        if recent_rows > 0 {
+            frame.render_widget(Paragraph::new(recent), take_top(&mut area, recent_rows));
+        }
+        if area.height >= 3 {
+            draw_bottom(frame, picker, area, false, task);
+        }
     }
-    frame.render_widget(Paragraph::new(grid).block(block), season_area);
-    frame.render_widget(
-        Paragraph::new(activity.lines).block(panel(theme, " Activity ", false)),
-        activity_area,
-    );
-    Some(rows)
 }
 
-fn draw_stats(frame: &mut Frame<'_>, area: Rect, theme: Theme, metrics: &Metrics) {
+fn draw_metrics(frame: &mut Frame<'_>, theme: Theme, metrics: &Metrics, area: Rect, compact: bool) {
+    if compact {
+        let lines = vec![
+            Line::from_iter([
+                Span::styled(format!("Stars {}  ", metrics.star_count()), theme.star),
+                Span::styled(format!("Done {}", metrics.completed_count()), theme.success),
+            ]),
+            Line::from_iter([
+                Span::styled(format!("Days run {}  ", metrics.ran), theme.info),
+                Span::styled(format!("Solvers {}", metrics.registered), theme.accent),
+            ]),
+        ];
+        frame.render_widget(Paragraph::new(lines).style(theme.surfaces.surface), area);
+        return;
+    }
     let cards: [Rect; 4] = Layout::horizontal([Constraint::Fill(1); 4])
         .spacing(1)
         .areas(area);
-    for (area, (label, value, tone)) in cards.into_iter().zip([
-        ("Stars", metrics.star_count(), theme.star),
-        ("Days run", metrics.ran.to_string(), theme.success),
-        ("Solvers", metrics.registered.to_string(), theme.accent),
-        ("Unlocked", metrics.unlocked_count(), theme.info),
+    let star_detail = if metrics.unknown_stars == 0 {
+        format!("{}% of season", metrics.percent())
+    } else {
+        "Verified snapshot".into()
+    };
+    for (area, (label, value, detail, tone)) in cards.into_iter().zip([
+        (
+            "★ VERIFIED STARS",
+            metrics.star_count(),
+            star_detail,
+            theme.star,
+        ),
+        (
+            "◆ COMPLETED DAYS",
+            metrics.completed_count(),
+            "Verified both parts".into(),
+            theme.success,
+        ),
+        (
+            "▶ DAYS RUN",
+            metrics.ran.to_string(),
+            "Local execution only".into(),
+            theme.info,
+        ),
+        (
+            "◇ SOLVERS",
+            metrics.registered.to_string(),
+            "Registered solvers".into(),
+            theme.accent,
+        ),
     ]) {
-        stat_card(frame, area, theme, label, value, tone);
+        let label = if area.width < 19 {
+            label.split_once(' ').map_or(label, |(_, label)| label)
+        } else {
+            label
+        };
+        metric_card(frame, area, theme, theme.chrome(label), value, detail, tone);
     }
 }
 
-fn draw_compact(
+fn draw_progress(
     frame: &mut Frame<'_>,
-    area: Rect,
     theme: Theme,
     metrics: &Metrics,
-    grid: Vec<Line<'static>>,
-    mut activity: Activity,
-) -> Option<Rect> {
-    let star_label = if area.width >= 42 {
-        "Verified stars"
-    } else {
-        "Stars"
-    };
-    let unlocked_label = if area.width >= 36 { "unlocked" } else { "open" };
-    let mut lines = vec![
-        Line::from_iter(
-            [badge(
-                format!("{star_label} {} ", metrics.star_count()),
-                theme.star,
-            )]
-            .into_iter()
-            .chain(progress_bar(theme, metrics.stars, metrics.days * 2, 4))
-            .chain([badge(
-                format!(" {} {unlocked_label}", metrics.unlocked_count()),
-                theme.info,
-            )]),
-        ),
-        Line::from(vec![
-            badge(format!("{} days run", metrics.ran), theme.success),
-            Span::raw(theme.icons.separator),
-            badge(format!("{} solvers", metrics.registered), theme.accent),
-        ]),
-    ];
-    let height = usize::from(area.height);
-    let show_grid = height >= lines.len() + activity.lines.len() + grid.len();
-    let rows = show_grid.then(|| Rect {
-        y: area.y + u16::try_from(lines.len()).unwrap_or_default(),
-        height: u16::try_from(grid.len()).unwrap_or_default(),
-        ..area
-    });
-    if show_grid {
-        lines.extend(grid);
+    cached: bool,
+    mut area: Rect,
+) {
+    if area.is_empty() {
+        return;
     }
-    lines.append(&mut activity.lines);
-    let extra = height.saturating_sub(lines.len()).min(activity.notes.len());
-    lines.extend(activity.notes.drain(..extra));
-    frame.render_widget(Paragraph::new(lines), area);
-    rows
+    let caption = if metrics.unknown_stars == 0 {
+        format!("{} stars  /  {}%", metrics.star_count(), metrics.percent())
+    } else if metrics.unknown_stars < 2 * metrics.days {
+        format!("Partial snapshot  /  {} stars", metrics.star_count())
+    } else if cached {
+        "Unknown / Incomplete snapshot".into()
+    } else {
+        "Unknown / No cached snapshot".into()
+    };
+    let label = take_top(&mut area, 1);
+    if usize::from(label.width) >= caption.len() + 17 {
+        frame.render_widget(Line::styled("SEASON PROGRESS", theme.muted.bold()), label);
+        frame.render_widget(
+            Line::styled(caption, theme.star.bold()).right_aligned(),
+            label,
+        );
+    } else {
+        frame.render_widget(Line::styled(caption, theme.star), label);
+    }
+    if metrics.unknown_stars == 0 {
+        let earned = f64::from(u16::try_from(metrics.stars).unwrap_or_default());
+        let total = f64::from(u16::try_from(2 * metrics.days).unwrap_or(1));
+        frame.render_widget(
+            Gauge::default()
+                .ratio(earned / total)
+                .label("")
+                .gauge_style(theme.surfaces.elevated.patch(theme.star)),
+            area,
+        );
+        theme.ascii_plot(frame, area);
+    }
 }
 
-fn draw_warnings(
+fn wanted_calendar(width: u16, count: usize, tile_height: u16) -> u16 {
+    calendar::height(width.saturating_sub(4), count, tile_height) + 4
+}
+
+fn draw_calendar(frame: &mut Frame<'_>, picker: &Picker, area: Rect, tile_height: u16) {
+    let mut inner = area;
+    if area.height >= 4 {
+        let block = filled_panel(picker.theme, format!(" DECEMBER {} ", picker.year), false);
+        inner = block.inner(area);
+        frame.render_widget(block, area);
+    }
+    let needed = calendar::height(inner.width, picker.days.len(), tile_height);
+    if inner.height >= needed + 2 && tile_height == 3 {
+        take_top(&mut inner, 1);
+    }
+    let tile_room = if inner.height >= 5 {
+        inner.height - 1
+    } else {
+        inner.height
+    };
+    let tiles = take_top(&mut inner, needed.min(tile_room));
+    calendar::draw(frame, picker, tiles, tile_height);
+    if inner.height > 0 {
+        frame.render_widget(
+            calendar::legend(picker.theme, inner.width),
+            take_top(&mut inner, 1),
+        );
+    }
+}
+
+fn draw_selected(frame: &mut Frame<'_>, picker: &Picker, area: Rect, compact: bool, busy: bool) {
+    let theme = picker.theme;
+    let Some(day) = picker.selected() else {
+        return;
+    };
+    let mut inner = area;
+    if !compact {
+        let block = filled_panel(theme, " SELECTED PUZZLE ", true);
+        inner = block.inner(area);
+        frame.render_widget(block, area);
+        if inner.height >= 8 {
+            take_top(&mut inner, 1);
+        }
+    }
+    let puzzle = (picker.year, day.day);
+    let cache = match calendar::input_cache(picker, puzzle) {
+        Some(true) => ("Input cached", theme.success),
+        Some(false) => ("Input not cached", theme.muted),
+        None => ("Input unknown", theme.muted),
+    };
+    let mut title = Line::styled(format!("Day {:02}", day.day), theme.accent);
+    if compact {
+        title
+            .spans
+            .push(Span::styled(format!("  {}", cache.0), cache.1));
+    } else {
+        let locked = day.availability == DayAvailability::Locked;
+        let availability = status_chip(
+            theme,
+            if locked {
+                Status::Warning
+            } else {
+                Status::Info
+            },
+            if locked { "LOCKED" } else { "AVAILABLE" },
+        );
+        title.spans.extend([Span::raw("  "), availability]);
+    }
+    frame.render_widget(title, take_top(&mut inner, 1));
+
+    if !compact {
+        if inner.height >= 6 {
+            take_top(&mut inner, 1);
+        }
+        let solver = match day.registration {
+            SolverRegistration::Registered => ("Solver registered", theme.success),
+            SolverRegistration::Unregistered => ("No solver yet", theme.muted),
+            SolverRegistration::Unknown => ("Solver status unknown", theme.muted),
+        };
+        frame.render_widget(Line::styled(solver.0, solver.1), take_top(&mut inner, 1));
+        frame.render_widget(Line::styled(cache.0, cache.1), take_top(&mut inner, 1));
+    }
+    if inner.height > 1 {
+        let [one, two] =
+            calendar::star_markers(day.day, calendar::snapshot(picker, picker.year), theme);
+        frame.render_widget(
+            Line::from_iter([one, Span::raw(" Part 1    "), two, Span::raw(" Part 2")]),
+            take_top(&mut inner, 1),
+        );
+    }
+    if inner.height > 1 && !compact {
+        take_top(&mut inner, 1);
+    }
+    let mut chips = vec![(
+        action_chip(theme, "Enter", "Open", true),
+        Some(Hit::Key(KeyCode::Enter)),
+    )];
+    for (show, key, label) in [
+        (!busy && picker.openable(), 'o', "Puzzle"),
+        (!busy && picker.creatable(), 'n', "New"),
+        (!busy && picker.openable(), 'f', "Fetch"),
+    ] {
+        if show {
+            chips.push((
+                action_chip(theme, &key.to_string(), label, false),
+                Some(Hit::Key(KeyCode::Char(key))),
+            ));
+        }
+    }
+    let actions = take_top(&mut inner, 1);
+    frame.render_widget(picker.mouse.chips(actions, chips), actions);
+    if !compact && inner.height > 0 && picker.openable() {
+        frame.render_widget(
+            Line::styled("Open statement in browser", theme.muted),
+            take_top(&mut inner, 1),
+        );
+    }
+}
+
+fn draw_bottom(
     frame: &mut Frame<'_>,
     picker: &Picker,
-    snapshot: Option<&StarSnapshot>,
     area: Rect,
-) -> Rect {
-    let paragraph = Paragraph::new(warnings(picker, snapshot)).wrap(Wrap { trim: true });
-    let count = paragraph.line_count(area.width);
-    let height = u16::try_from(count)
-        .unwrap_or(u16::MAX)
-        .min((area.height / 3).max(1));
-    let [warning_area, body] =
-        Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(area);
-    let max = count.saturating_sub(usize::from(warning_area.height));
-    let scroll = picker
-        .dashboard_warning_scroll
-        .get()
-        .min(u16::try_from(max).unwrap_or(u16::MAX));
-    picker.dashboard_warning_scroll.set(scroll);
-    frame.render_widget(paragraph.scroll((scroll, 0)), warning_area);
-    body
-}
-
-fn warnings(picker: &Picker, snapshot: Option<&StarSnapshot>) -> Vec<Line<'static>> {
+    roomy: bool,
+    task: Option<&Task>,
+) {
     let theme = picker.theme;
-    let project = picker.data.as_ref().and_then(|data| data.warning.as_ref());
-    let project = project.map(|warning| {
-        warning
-            .chars()
-            .map(|ch| if ch.is_control() { ' ' } else { ch })
-            .collect::<String>()
-    });
-    let confirmations = snapshot
-        .is_some_and(StarSnapshot::confirmations_unavailable)
-        .then(|| "Star confirmations unavailable".to_owned());
-    let registry = picker
-        .registry_diagnostics
-        .is_some()
-        .then(|| "Registry did not load: u Reload".to_owned());
-    [project, confirmations, registry]
-        .into_iter()
-        .flatten()
-        .map(|warning| Line::styled(format!("! {warning}"), theme.warning))
-        .collect()
-}
-
-/// Puzzle counts, input cache of the selection and this session's executions.
-fn status_lines(
-    picker: &Picker,
-    days: &[ProgressDay],
-    snapshot: Option<&StarSnapshot>,
-) -> Vec<Line<'static>> {
-    let theme = picker.theme;
-    let sep = theme.icons.separator;
-    let unlocked = || {
-        days.iter()
-            .filter(|day| day.availability == DayAvailability::Unlocked)
+    let show_support = area.width >= 76 && area.height >= 3;
+    let (activity, support) = if show_support {
+        let [activity, support] =
+            Layout::horizontal([Constraint::Percentage(64), Constraint::Fill(1)])
+                .spacing(2)
+                .areas(area);
+        (activity, Some(support))
+    } else {
+        (area, None)
     };
-    let registered = |day: &&ProgressDay| day.registration == SolverRegistration::Registered;
-    let done = |day: &ProgressDay, part, local| {
-        local == Some(PartStatus::Succeeded)
-            || calendar::verified(snapshot, day.day, part) == VerifiedStar::Earned
-    };
-    let unfinished = unlocked()
-        .filter(registered)
-        .filter(|day| !(done(day, 1, day.part_one) && done(day, 2, day.part_two)))
-        .count();
-    let cache = match (picker.account(), picker.puzzle()) {
-        (Some(Account::Known { inputs, .. }), Some(puzzle)) => match inputs.get(&puzzle) {
-            Some(true) => "Input cached",
-            Some(false) => "Input not cached",
-            None => "Input unknown",
-        },
-        _ => "Input unknown",
-    };
-    let mut lines = vec![
-        Line::from(format!(
-            "Registered {}{sep}Unregistered {}",
-            unlocked().filter(registered).count(),
-            unlocked().filter(|day| !registered(day)).count()
-        )),
-        Line::from(format!("Unfinished {unfinished}{sep}{cache}")),
-    ];
-    lines.extend(picker.history.iter().map(|&(target, outcome)| {
-        let (year, day) = target.puzzle;
-        let part = target
-            .part
-            .map_or_else(|| "P1+2".into(), |part| format!("P{part}"));
-        Line::from(vec![
-            Span::styled(format!("{year}-{day:02} {part}{sep}"), theme.muted),
-            outcome_badge(theme, outcome),
-        ])
-    }));
-    lines
-}
-
-fn activity_lines(
-    picker: &Picker,
-    selected: Option<&ProgressDay>,
-    is_latest: bool,
-    width: u16,
-) -> Vec<Line<'static>> {
-    let theme = picker.theme;
-    let heading = selected.map_or_else(
-        || "No puzzle unlocked yet".into(),
-        |day| {
-            let suffix = if width < 40 {
-                ""
-            } else if day.availability == DayAvailability::Locked {
-                " · Locked"
-            } else if day.registration == SolverRegistration::Registered {
-                " · Solver registered"
-            } else {
-                " · No solver yet"
-            };
-            let label = if is_latest {
-                "Latest puzzle Day"
-            } else {
-                "Selected Day"
-            };
-            format!("{label} {:02}{}", day.day, theme.chrome(suffix))
-        },
-    );
-    let mut lines = vec![Line::from(badge(heading, theme.info))];
-    let Some(Target {
-        operation,
-        puzzle: (year, day),
-        part,
-    }) = picker.last_target
-    else {
+    let mut lines: Vec<_> = picker
+        .history
+        .iter()
+        .filter(|(target, _)| target.puzzle.0 == picker.year)
+        .take(3)
+        .map(|(target, outcome)| {
+            let (year, day) = target.puzzle;
+            let part = target
+                .part
+                .map_or_else(|| "P1+2".into(), |part| format!("P{part}"));
+            Line::from(vec![
+                Span::styled(
+                    format!("{year}-{day:02} {part}{}", theme.icons.separator),
+                    theme.muted,
+                ),
+                outcome_badge(theme, *outcome),
+            ])
+        })
+        .collect();
+    if lines.is_empty() {
+        lines = recent_lines(picker, area.width);
+    }
+    if lines.is_empty() {
+        lines.push(Line::styled("No executions this session", theme.muted));
+    }
+    if let Some(watch) = &picker.watch {
+        lines.insert(0, Line::styled(watch.status(task), theme.success));
+    }
+    if roomy && activity.height >= 7 {
+        lines.insert(0, Line::default());
+        lines.push(Line::default());
         lines.push(Line::styled(
-            theme.chrome(if width < 35 {
-                "Last run · None"
-            } else {
-                "Last run · No solver run in session"
-            }),
+            "Stars are verified independently of local runs.",
             theme.muted,
         ));
-        return lines;
+    }
+    let activity = Rect {
+        height: (u16::try_from(lines.len()).unwrap_or_default() + 2).min(activity.height),
+        ..activity
     };
-    let selection = part.map_or_else(|| "Both parts".into(), |part| format!("Part {part}"));
-    let sep = theme.icons.separator;
-    let verb = match operation {
+    frame.render_widget(
+        Paragraph::new(lines).block(filled_panel(theme, " RECENT ACTIVITY ", false)),
+        activity,
+    );
+
+    if let Some(support) = support {
+        let desired = if roomy { 8 } else { 5 };
+        let support = Rect {
+            height: desired.min(support.height),
+            ..support
+        };
+        let block = filled_panel(theme, " SUPPORT ADVENT OF CODE ", false);
+        let mut inner = block.inner(support);
+        frame.render_widget(block, support);
+        if inner.height >= 5 {
+            take_top(&mut inner, 1);
+        }
+        if inner.height >= 3 {
+            frame.render_widget(
+                Line::styled("We build the tools.", theme.text().bold()),
+                take_top(&mut inner, 1),
+            );
+            frame.render_widget(
+                Line::styled("Eric makes the magic happen.", theme.success.bold()),
+                take_top(&mut inner, 1),
+            );
+        }
+        if inner.height >= 3 {
+            frame.render_widget(
+                Line::styled("Support Eric Wastl and AoC", theme.muted),
+                take_top(&mut inner, 1),
+            );
+            take_top(&mut inner, 1);
+        }
+        let actions = take_top(&mut inner, 1);
+        frame.render_widget(
+            picker.mouse.chips(
+                actions,
+                [(
+                    action_chip(theme, "a", "Support AoC", false),
+                    Some(Hit::Key(KeyCode::Char('a'))),
+                )],
+            ),
+            actions,
+        );
+    }
+}
+
+fn recent_lines(picker: &Picker, width: u16) -> Vec<Line<'static>> {
+    let Some(target) = picker.last_target else {
+        return Vec::new();
+    };
+    let theme = picker.theme;
+    let (year, day) = target.puzzle;
+    let action = match target.operation {
         Operation::Run => "Last run",
         Operation::Test => "Last test",
     };
-    let last = if width < 38 {
-        let part = part.map_or_else(|| "P1+2".into(), |part| format!("P{part}"));
-        format!("{verb}{sep}{year}-{day:02} {part}")
+    let sep = theme.icons.separator;
+    let title = if width >= 38 {
+        let part = target
+            .part
+            .map_or_else(|| "Both parts".into(), |part| format!("Part {part}"));
+        format!("{action}{sep}{year} / Day {day:02}{sep}{part}")
     } else {
-        format!("{verb}{sep}{year} / Day {day:02}{sep}{selection}")
+        let part = target
+            .part
+            .map_or_else(|| "P1+2".into(), |part| format!("P{part}"));
+        format!("{action}{sep}{year}-{day:02} {part}")
     };
-    lines.push(Line::from(badge(last, theme.accent)));
-    if operation == Operation::Run {
-        let times = [1, 2].into_iter().filter_map(|number| {
-            if part.is_some_and(|only| only != number) {
-                return None;
-            }
-            let (success, stale) = picker.run_part((year, day), number, Some(part))?;
-            (!stale).then_some((number, success.elapsed()?))
-        });
+    let mut lines = vec![Line::styled(title, theme.muted)];
+    if target.operation == Operation::Run {
         let mut spans = Vec::new();
-        for (part, elapsed) in times {
-            if !spans.is_empty() {
-                spans.push(Span::raw(theme.icons.separator));
+        for part in [1, 2]
+            .into_iter()
+            .filter(|part| target.part.is_none_or(|only| only == *part))
+        {
+            if let Some((success, false)) = picker.run_part(target.puzzle, part, Some(target.part))
+                && let Some(elapsed) = success.elapsed()
+            {
+                if !spans.is_empty() {
+                    spans.push(Span::raw(sep));
+                }
+                spans.push(Span::styled(
+                    format!("P{part} {}", theme.elapsed(elapsed)),
+                    theme.info,
+                ));
             }
-            spans.push(Span::styled(
-                format!("P{part} {}", theme.elapsed(elapsed)),
-                theme.info,
-            ));
         }
         if !spans.is_empty() {
             lines.push(Line::from(spans));
         }
     }
     lines
+}
+
+fn draw_warnings(
+    frame: &mut Frame<'_>,
+    picker: &Picker,
+    snapshot: Option<&StarSnapshot>,
+    mut area: Rect,
+) -> Rect {
+    let theme = picker.theme;
+    let project = picker.data.as_ref().and_then(|data| data.warning.as_ref());
+    let confirmations = snapshot
+        .is_some_and(StarSnapshot::confirmations_unavailable)
+        .then_some("Star confirmations unavailable. Some stars may be unknown.");
+    let settings = picker.settings.warning.as_deref();
+    let lines: Vec<_> = project
+        .map(String::as_str)
+        .into_iter()
+        .chain(confirmations)
+        .chain(settings)
+        .map(|warning| {
+            let clean: String = warning
+                .chars()
+                .map(|ch| if ch.is_control() { ' ' } else { ch })
+                .collect();
+            Line::raw(format!("! {clean}"))
+        })
+        .collect();
+    let paragraph = warning_panel(theme, lines);
+    let count = paragraph.line_count(area.width);
+    let height = u16::try_from(count)
+        .unwrap_or(u16::MAX)
+        .min((area.height / 4).max(1));
+    let scroll = picker
+        .dashboard_warning_scroll
+        .get()
+        .min(u16::try_from(count.saturating_sub(usize::from(height))).unwrap_or(u16::MAX));
+    picker.dashboard_warning_scroll.set(scroll);
+    frame.render_widget(paragraph.scroll((scroll, 0)), take_top(&mut area, height));
+    area
 }
