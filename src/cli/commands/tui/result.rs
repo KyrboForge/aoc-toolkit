@@ -9,8 +9,8 @@ use ratatui::{
 use crate::application::run::{DayFailure, PartStatus, RunExecution};
 
 use super::{
-    components::{execution_part, panel, part_badge},
-    picker::{Picker, ResultView},
+    components::{execution_part, outcome_badge, panel, part_badge},
+    picker::{Picker, ResultView, run_outcome},
     theme::Theme,
     work::Operation,
 };
@@ -18,10 +18,11 @@ use super::{
 pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView, area: Rect) {
     let theme = picker.theme;
     let sep = theme.icons.separator;
-    let (title, lines) = match view {
+    let (title, lines, tone) = match view {
         ResultView::Registry => (
             " Registry diagnostics ".to_owned(),
             plain_lines(picker.registry_diagnostics.as_deref().unwrap_or_default()),
+            theme.warning,
         ),
         ResultView::Failure(target) => {
             let Some(error) = picker.failures.get(&target) else {
@@ -38,6 +39,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
             (
                 format!(" {year} / Day {day:02}{sep}{part}{operation} failed "),
                 plain_lines(error),
+                theme.error,
             )
         }
         ResultView::Test(puzzle, part) => {
@@ -51,6 +53,11 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
                     |part| format!(" {year} / Day {day:02}{sep}Part {part} tests "),
                 ),
                 plain_lines(&report.render()),
+                if report.is_success() {
+                    theme.success
+                } else {
+                    theme.error
+                },
             )
         }
         ResultView::Run(puzzle, part) => {
@@ -61,10 +68,11 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
             (
                 format!(" {year} / Day {day:02}{sep}Result "),
                 run_lines(run, theme),
+                outcome_badge(theme, run_outcome(run)).style,
             )
         }
     };
-    let block = panel(theme, title, true);
+    let block = panel(theme, title, true).title_style(tone.bold());
     let inner = block.inner(area);
     let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
     let maximum = paragraph
@@ -134,7 +142,7 @@ fn run_lines(run: &RunExecution, theme: Theme) -> Vec<Line<'static>> {
     lines
 }
 
-fn plain_lines(value: &str) -> Vec<Line<'static>> {
+pub(super) fn plain_lines(value: &str) -> Vec<Line<'static>> {
     value
         .split('\n')
         .map(|line| {

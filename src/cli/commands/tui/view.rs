@@ -13,7 +13,7 @@ use crate::application::{
 };
 
 use super::{
-    actions, benchmark, calendar,
+    actions, benchmark, calendar, cards,
     components::{self, badge, dialog, execution_part, navigation, part_badge, status_indicator},
     dashboard, palette,
     picker::{Overlay, Panel, Picker, Puzzle},
@@ -141,11 +141,11 @@ fn draw_body(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Task>, bo
         let [days, parts] =
             Layout::horizontal([Constraint::Length(29), Constraint::Min(0)]).areas(body);
         draw_days(frame, picker, days);
-        draw_parts(frame, picker, parts);
+        draw_parts(frame, picker, task, parts);
     } else {
         match picker.panel {
             Panel::Days => draw_days(frame, picker, body),
-            Panel::Parts => draw_parts(frame, picker, body),
+            Panel::Parts => draw_parts(frame, picker, task, body),
         }
     }
 }
@@ -273,6 +273,7 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
         concat!(
             "Ctrl+K / :  Actions    ,  Settings    a  Support AoC\n",
             "←/→  Change year    ↑/↓  Select day or part\n",
+            "Dashboard: arrows Select day  Enter Open\n",
             "Enter  Open details    b  Benchmark workspace\n",
             "Benchmark: s/Enter Start  h History  c Compare  t Trend\n",
             "Benchmark: d Details  r Rerun  e Edit  Tab Switch part/phase\n",
@@ -286,14 +287,14 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
         concat!(
             "Ctrl+K / :  Actions    ,  Settings    a  Support AoC\n",
             "←/→  Change year    ↑/↓  Select day or part\n",
-            "Enter  Details / run selected part\n",
+            "Enter  Details / run part    Dashboard: arrows Pick day\n",
             "r  Run both parts (day list) or selected part (details)\n",
             "t  Test selected day / part    T  Last test result\n",
             "b  Open benchmark workspace for selected puzzle\n",
             "n  Create solver  o  Open puzzle  f  Fetch  F  Refresh input\n",
             "Tab  Dashboard / puzzles    t  Latest puzzle (dashboard)\n",
             "R  Rerun last run or test    d  Result or diagnostics\n",
-            "c  Copy answer    1 / 2  Copy a specific part\n",
+            "c  Copy answer    1 / 2  Copy a specific part (result, day)\n",
             "u  Reload project    s  Sync verified stars\n",
             "Benchmark workspace:\n",
             "  s / Enter  Start benchmark    r  Rerun previous config\n",
@@ -422,9 +423,9 @@ fn navigation_hint(picker: &Picker, narrow: bool) -> &'static str {
     }
     if picker.is_dashboard() {
         return if !picker.demo && picker.latest_current_puzzle().is_some() {
-            "Enter Browse  ·  t Latest"
+            "←/→ Day  ·  ↑/↓ Row  ·  Enter Open  ·  t Latest"
         } else {
-            "Enter Browse"
+            "←/→ Day  ·  ↑/↓ Row  ·  Enter Open"
         };
     }
     match picker.panel {
@@ -525,7 +526,7 @@ fn draw_days(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
     frame.render_stateful_widget(list, area, &mut picker.day);
 }
 
-fn draw_parts(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
+fn draw_parts(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Task>, area: Rect) {
     let theme = picker.theme;
     let Some(day) = picker.selected().copied() else {
         return;
@@ -572,10 +573,12 @@ fn draw_parts(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
     } else {
         frame.render_widget(list, parts);
     }
-    frame.render_widget(
-        Paragraph::new(vec![Line::from(cache), Line::from(detail)]).wrap(Wrap { trim: true }),
-        details,
-    );
+    let info = wrapped(vec![Line::from(cache), Line::from(detail)]);
+    let height = u16::try_from(info.line_count(details.width)).unwrap_or(u16::MAX);
+    let [info_area, cards_area] =
+        Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(details);
+    frame.render_widget(info, info_area);
+    cards::draw(frame, picker, task, puzzle, cards_area);
 }
 
 fn part_line(

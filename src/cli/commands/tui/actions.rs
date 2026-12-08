@@ -125,10 +125,12 @@ pub(super) fn context(picker: &Picker, task: Option<&Task>) -> Vec<Action> {
             "no puzzle unlocked",
         );
         actions.extend([
-            action(KeyCode::Enter, "Browse puzzles", None),
+            action(KeyCode::Enter, "Open selected day", None),
             action(KeyCode::Tab, "Switch to puzzles", None),
             key('t', "Go to latest puzzle", live(picker).or(latest)),
+            key('r', "Run both parts", runnable(picker, task)).hint("r Run both", "r Run"),
         ]);
+        solver(picker, task, &mut actions);
     } else {
         puzzle(picker, task, &mut actions);
     }
@@ -164,11 +166,32 @@ fn benchmark_entry(picker: &Picker) -> Action {
     key('b', "Open benchmark workspace", open).hint("b Benchmark", "b Bench")
 }
 
+fn runnable(picker: &Picker, task: Option<&Task>) -> Option<&'static str> {
+    live(picker)
+        .or(idle(task))
+        .or(need(picker.runnable(), "no runnable solver selected"))
+}
+
+/// Solver and input actions of the selected puzzle.
+fn solver(picker: &Picker, task: Option<&Task>, actions: &mut Vec<Action>) {
+    let ready = live(picker).or(idle(task));
+    let unlocked = ready.or(need(picker.openable(), "puzzle not unlocked"));
+    actions.extend([
+        key(
+            'n',
+            "Create solver",
+            ready.or(need(picker.creatable(), "nothing to create")),
+        )
+        .hint("n New", "n New"),
+        key('f', "Fetch input", unlocked).hint("f Fetch", "f Fetch"),
+        key('F', "Force refresh input", unlocked).hint("F Refresh input", "F Refresh input"),
+        key('o', "Open puzzle in browser", unlocked).hint("o Puzzle", "o Puzzle"),
+    ]);
+}
+
 fn puzzle(picker: &Picker, task: Option<&Task>, actions: &mut Vec<Action>) {
     let days = picker.panel == Panel::Days;
-    let ready = live(picker).or(idle(task));
-    let runnable = ready.or(need(picker.runnable(), "no runnable solver selected"));
-    let unlocked = ready.or(need(picker.openable(), "puzzle not unlocked"));
+    let runnable = runnable(picker, task);
     let tested = picker.puzzle().is_some_and(|puzzle| {
         picker
             .tests
@@ -195,16 +218,14 @@ fn puzzle(picker: &Picker, task: Option<&Task>, actions: &mut Vec<Action>) {
             action(KeyCode::Enter, "Run selected part", runnable)
                 .hint("Enter Run part", "Enter Run")
         },
-        key(
-            'n',
-            "Create solver",
-            ready.or(need(picker.creatable(), "nothing to create")),
-        )
-        .hint("n New", "n New"),
-        key('f', "Fetch input", unlocked).hint("f Fetch", "f Fetch"),
-        key('F', "Force refresh input", unlocked).hint("F Refresh input", "F Refresh input"),
-        key('o', "Open puzzle in browser", unlocked).hint("o Puzzle", "o Puzzle"),
     ]);
+    solver(picker, task, actions);
+    // The result cards name their own copy keys; keep the footer short.
+    let first_copy = actions.len();
+    copy(picker, task, actions);
+    for action in &mut actions[first_copy..] {
+        action.footer = None;
+    }
 }
 
 fn result(picker: &Picker, task: Option<&Task>, view: ResultView, actions: &mut Vec<Action>) {
@@ -219,6 +240,10 @@ fn result(picker: &Picker, task: Option<&Task>, view: ResultView, actions: &mut 
         }
         _ => key('R', "Rerun", idle(task)).hint("R Rerun", "R Rerun"),
     });
+    copy(picker, task, actions);
+}
+
+fn copy(picker: &Picker, task: Option<&Task>, actions: &mut Vec<Action>) {
     let answer = |code| idle(task).or(need(picker.copy_target(code).is_some(), "no answer"));
     if let Some((part, _)) = picker.copy_target(KeyCode::Char('c')) {
         let hint = if part == 1 {

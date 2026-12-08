@@ -80,6 +80,12 @@ impl StarSnapshot {
         self.confirmations_unavailable
     }
 
+    #[cfg(all(test, feature = "tui"))]
+    pub(crate) fn without_confirmations(mut self) -> Self {
+        self.set_confirmed(None);
+        self
+    }
+
     fn set_confirmed(&mut self, confirmed: Option<Vec<(usize, u8)>>) {
         self.confirmations_unavailable = confirmed.is_none();
         self.confirmed = confirmed.unwrap_or_default();

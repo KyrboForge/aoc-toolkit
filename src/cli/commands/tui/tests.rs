@@ -70,7 +70,7 @@ pub(super) fn loaded_picker() -> Picker {
         },
         warning: None,
     })));
-    press(&mut picker, KeyCode::Enter);
+    press(&mut picker, KeyCode::Tab);
     picker
 }
 
@@ -205,6 +205,8 @@ fn dashboard_shows_actual_season_and_both_progress_axes_across_sizes() {
     }
 
     assert!(press(&mut picker, KeyCode::Enter).is_none());
+    // Enter opens the day's parts, so go back to the day list first.
+    assert!(press(&mut picker, KeyCode::Esc).is_none());
     assert!(press(&mut picker, KeyCode::Left).is_none());
     assert!(press(&mut picker, KeyCode::Tab).is_none());
     assert!(screen(&mut picker, 76, 24).contains("4/4"));
@@ -266,6 +268,7 @@ fn calendar_cells_distinguish_local_and_verified_states_in_both_icon_sets() {
                         Some(&snapshot),
                         theme,
                         40,
+                        None,
                     )),
                     frame.area(),
                 );
@@ -726,5 +729,6 @@ fn test_action_matches_day_and_part_and_can_repeat_report() {
 }
 
 mod console;
+mod dashboard;
 mod lifecycle;
 mod shell;

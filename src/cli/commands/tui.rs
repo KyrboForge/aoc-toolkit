@@ -1,6 +1,7 @@
 mod actions;
 mod benchmark;
 mod calendar;
+mod cards;
 mod components;
 mod console;
 mod dashboard;

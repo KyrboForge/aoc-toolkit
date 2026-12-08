@@ -86,21 +86,31 @@ pub(super) fn grid(
     snapshot: Option<&StarSnapshot>,
     theme: Theme,
     width: u16,
+    selected: Option<usize>,
 ) -> Vec<Line<'static>> {
-    days.chunks(grid_columns(width, CELL_WIDTH, days.len()))
+    days.chunks(columns(width, days.len()))
         .map(|row| {
             Line::from_iter(row.iter().flat_map(|day| {
                 let [local, one, two] = markers(day, snapshot, theme);
-                [
+                let mut cell = [
                     Span::styled(format!("{:02} ", day.day), theme.base),
                     local,
                     one,
                     two,
-                    Span::raw("  "),
-                ]
+                ];
+                if selected == Some(day.day) {
+                    for span in &mut cell {
+                        span.style = span.style.patch(theme.selection);
+                    }
+                }
+                cell.into_iter().chain([Span::raw("  ")])
             }))
         })
         .collect()
+}
+
+pub(super) fn columns(width: u16, count: usize) -> usize {
+    grid_columns(width, CELL_WIDTH, count)
 }
 
 pub(super) fn legend(theme: Theme) -> [Line<'static>; 2] {

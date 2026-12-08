@@ -7,16 +7,17 @@ use ratatui::{
     widgets::{Paragraph, Wrap},
 };
 
-use crate::application::progress::{
-    DayAvailability, ProgressDay, SolverRegistration, VerifiedStar, current_edition_year,
+use crate::application::{
+    progress::{DayAvailability, ProgressDay, SolverRegistration, StarSnapshot, VerifiedStar},
+    run::PartStatus,
 };
 
 use super::{
     calendar,
-    components::{Size, badge, execution_part, panel, progress_bar, stat_card},
+    components::{Size, badge, execution_part, outcome_badge, panel, progress_bar, stat_card},
     picker::Picker,
     theme::Theme,
-    work::{Operation, Target},
+    work::{Account, Operation, Target},
 };
 
 struct Metrics {
@@ -28,6 +29,27 @@ struct Metrics {
 }
 
 impl Metrics {
+    fn new(days: &[ProgressDay], snapshot: Option<&StarSnapshot>) -> Self {
+        Self {
+            stars: snapshot.map(|snapshot| {
+                days.iter()
+                    .flat_map(|day| [snapshot.star(day.day, 1), snapshot.star(day.day, 2)])
+                    .filter(|star| *star == VerifiedStar::Earned)
+                    .count()
+            }),
+            ran: days.iter().filter(|day| calendar::has_run(day)).count(),
+            registered: days
+                .iter()
+                .filter(|day| day.registration == SolverRegistration::Registered)
+                .count(),
+            unlocked: days
+                .iter()
+                .filter(|day| day.availability == DayAvailability::Unlocked)
+                .count(),
+            days: days.len(),
+        }
+    }
+
     fn star_count(&self) -> String {
         let earned = self
             .stars
@@ -40,20 +62,9 @@ impl Metrics {
     }
 }
 
-pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, loading: bool) {
-    let year = if picker.demo {
-        picker.year
-    } else {
-        current_edition_year()
-    };
-    let days = picker.days_for(year);
-    let theme = picker.theme;
-    let heading = Line::from(badge(format!("{year} Dashboard"), theme.accent));
-    // Keep the content and its cards at readable widths on very wide terminals.
-    area.width = area.width.min(116);
-    let [title, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
-    let width = usize::from(title.width);
-    let mut heading = heading;
+fn draw_heading(frame: &mut Frame<'_>, theme: Theme, year: usize, area: Rect) {
+    let mut heading = Line::from(badge(format!("{year} Dashboard"), theme.accent));
+    let width = usize::from(area.width);
     if let Some(pointer) = ["a Support Advent of Code", "a Support AoC"]
         .into_iter()
         .find(|pointer| heading.width() + pointer.len() < width)
@@ -62,7 +73,19 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, loadi
         heading.spans.push(Span::raw(" ".repeat(padding.min(4))));
         heading.spans.push(Span::styled(pointer, theme.muted));
     }
-    frame.render_widget(Paragraph::new(heading), title);
+    frame.render_widget(Paragraph::new(heading), area);
+}
+
+pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, loading: bool) {
+    // The calendar shares its year and day with the puzzles screen.
+    let year = picker.year;
+    let days = &picker.days;
+    picker.calendar_columns.set(1);
+    let theme = picker.theme;
+    // Keep the content and its cards at readable widths on very wide terminals.
+    area.width = area.width.min(116);
+    let [title, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+    draw_heading(frame, theme, year, title);
 
     let latest = days
         .iter()
@@ -78,31 +101,25 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, loadi
             if loading { theme.info } else { theme.warning },
         )];
         if !loading {
-            lines.extend(activity_lines(picker, None, body.width).into_iter().skip(1));
+            lines.extend(
+                activity_lines(picker, None, false, body.width)
+                    .into_iter()
+                    .skip(1),
+            );
+            lines.extend(warnings(picker, None));
         }
         frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), body);
         return;
     }
 
     let snapshot = calendar::snapshot(picker, year);
-    let metrics = Metrics {
-        stars: snapshot.map(|snapshot| {
-            days.iter()
-                .flat_map(|day| [snapshot.star(day.day, 1), snapshot.star(day.day, 2)])
-                .filter(|star| *star == VerifiedStar::Earned)
-                .count()
-        }),
-        ran: days.iter().filter(|day| calendar::has_run(day)).count(),
-        registered: days
-            .iter()
-            .filter(|day| day.registration == SolverRegistration::Registered)
-            .count(),
-        unlocked: days
-            .iter()
-            .filter(|day| day.availability == DayAvailability::Unlocked)
-            .count(),
-        days: days.len(),
-    };
+    let metrics = Metrics::new(days, snapshot);
+    let selected = picker.selected();
+    let is_latest = selected.map(|day| day.day) == latest.map(|day| day.day);
+    let mut notes = warnings(picker, snapshot);
+    let warning_count = notes.len();
+    notes.extend(status_lines(picker, days, snapshot));
+    let day = selected.map(|day| day.day);
     let size = Size::for_dashboard(area);
     let wide = size == Size::Wide;
     if size != Size::Compact {
@@ -112,17 +129,25 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, loadi
             body.width
         };
         let activity_width = if wide { ACTIVITY_WIDTH } else { body.width };
-        let grid = calendar::grid(&days, snapshot, theme, calendar_width - 2);
-        let activity = activity_lines(picker, latest, activity_width - 2);
+        let grid = calendar::grid(days, snapshot, theme, calendar_width - 2, day);
+        let activity = activity_lines(picker, selected, is_latest, activity_width - 2);
+        let activity = Activity {
+            lines: activity,
+            notes: notes.clone(),
+            warnings: warning_count,
+        };
         if draw_expanded(frame, body, theme, &metrics, grid, activity, wide) {
+            picker
+                .calendar_columns
+                .set(calendar::columns(calendar_width - 2, days.len()));
             return;
         }
     }
 
-    let grid = calendar::grid(&days, snapshot, theme, body.width);
-    let mut activity = activity_lines(picker, latest, body.width);
+    let grid = calendar::grid(days, snapshot, theme, body.width, day);
+    let mut activity = activity_lines(picker, selected, is_latest, body.width);
     if usize::from(body.height) < 2 + activity.len() + grid.len()
-        && let Some(day) = latest
+        && let Some(day) = selected
         && activity[0].width() + 4 <= usize::from(body.width)
     {
         activity[0].spans.push(Span::raw(" "));
@@ -130,7 +155,25 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, loadi
             .spans
             .extend(calendar::markers(day, snapshot, theme));
     }
-    draw_compact(frame, body, theme, &metrics, grid, activity);
+    let activity = Activity {
+        lines: activity,
+        notes,
+        warnings: warning_count,
+    };
+    if draw_compact(frame, body, theme, &metrics, grid, activity) {
+        picker
+            .calendar_columns
+            .set(calendar::columns(body.width, days.len()));
+    }
+}
+
+struct Activity {
+    lines: Vec<Line<'static>>,
+    /// Extra lines shown while there is room; the first `warnings` of them
+    /// take precedence over the calendar legend and compact grid.
+    // shortcut: very short terminals drop them, give warnings their own view if needed.
+    notes: Vec<Line<'static>>,
+    warnings: usize,
 }
 
 const ACTIVITY_WIDTH: u16 = 42;
@@ -141,17 +184,17 @@ fn draw_expanded(
     theme: Theme,
     metrics: &Metrics,
     mut grid: Vec<Line<'static>>,
-    activity: Vec<Line<'static>>,
+    mut activity: Activity,
     wide: bool,
 ) -> bool {
     let grid_height = u16::try_from(grid.len())
         .unwrap_or(u16::MAX)
         .saturating_add(2);
-    let activity_height = if activity.len() == 3 { 5 } else { 4 };
+    let base_height = if activity.lines.len() == 3 { 5 } else { 4 };
     let content_height = if wide {
-        grid_height.max(activity_height)
+        grid_height.max(base_height)
     } else {
-        grid_height.saturating_add(activity_height)
+        grid_height.saturating_add(base_height)
     };
     if body.height < content_height.saturating_add(4) {
         return false;
@@ -184,11 +227,24 @@ fn draw_expanded(
         body.width
     };
     let legend = calendar::legend(theme);
-    let show_legend = content.height >= content_height.saturating_add(2)
+    let reserved = if wide {
+        0
+    } else {
+        u16::try_from(activity.warnings).unwrap_or(u16::MAX)
+    };
+    let show_legend = content.height >= content_height.saturating_add(2 + reserved)
         && legend
             .iter()
             .all(|line| line.width() <= usize::from(calendar_width - 2));
     let calendar_height = grid_height.saturating_add(2 * u16::from(show_legend));
+    let room = if wide {
+        content.height
+    } else {
+        content.height.saturating_sub(calendar_height)
+    };
+    let extra = usize::from(room.saturating_sub(base_height)).min(activity.notes.len());
+    activity.lines.extend(activity.notes.drain(..extra));
+    let activity_height = base_height + u16::try_from(extra).unwrap_or_default();
     let (season_area, activity_area) = if wide {
         let [season, _, activity] = Layout::horizontal([
             Constraint::Length(calendar_width),
@@ -223,7 +279,7 @@ fn draw_expanded(
         season_area,
     );
     frame.render_widget(
-        Paragraph::new(activity).block(panel(theme, " Activity ", false)),
+        Paragraph::new(activity.lines).block(panel(theme, " Activity ", false)),
         activity_area,
     );
     true
@@ -249,8 +305,8 @@ fn draw_compact(
     theme: Theme,
     metrics: &Metrics,
     grid: Vec<Line<'static>>,
-    activity: Vec<Line<'static>>,
-) {
+    mut activity: Activity,
+) -> bool {
     let star_label = if area.width >= 42 {
         "Verified stars"
     } else {
@@ -277,29 +333,118 @@ fn draw_compact(
         ]),
     ];
     let height = usize::from(area.height);
-    if height >= lines.len() + activity.len() + grid.len() {
+    let show_grid = height >= lines.len() + activity.lines.len() + activity.warnings + grid.len();
+    if show_grid {
         lines.extend(grid);
     }
-    lines.extend(activity);
+    lines.append(&mut activity.lines);
+    let extra = height.saturating_sub(lines.len()).min(activity.notes.len());
+    lines.extend(activity.notes.drain(..extra));
     frame.render_widget(Paragraph::new(lines), area);
+    show_grid
 }
 
-fn activity_lines(picker: &Picker, latest: Option<&ProgressDay>, width: u16) -> Vec<Line<'static>> {
+fn warnings(picker: &Picker, snapshot: Option<&StarSnapshot>) -> Vec<Line<'static>> {
     let theme = picker.theme;
-    let latest = latest.map_or_else(
+    let project = picker.data.as_ref().and_then(|data| data.warning.as_ref());
+    let project = project.map(|warning| {
+        warning
+            .chars()
+            .map(|ch| if ch.is_control() { ' ' } else { ch })
+            .collect::<String>()
+    });
+    let confirmations = snapshot
+        .is_some_and(StarSnapshot::confirmations_unavailable)
+        .then(|| "Star confirmations unavailable".to_owned());
+    let registry = picker
+        .registry_diagnostics
+        .is_some()
+        .then(|| "Registry did not load: u Reload".to_owned());
+    [project, confirmations, registry]
+        .into_iter()
+        .flatten()
+        .map(|warning| Line::styled(format!("! {warning}"), theme.warning))
+        .collect()
+}
+
+/// Puzzle counts, input cache of the selection and this session's executions.
+fn status_lines(
+    picker: &Picker,
+    days: &[ProgressDay],
+    snapshot: Option<&StarSnapshot>,
+) -> Vec<Line<'static>> {
+    let theme = picker.theme;
+    let sep = theme.icons.separator;
+    let unlocked = || {
+        days.iter()
+            .filter(|day| day.availability == DayAvailability::Unlocked)
+    };
+    let registered = |day: &&ProgressDay| day.registration == SolverRegistration::Registered;
+    let done = |day: &ProgressDay, part, local| {
+        local == Some(PartStatus::Succeeded)
+            || calendar::verified(snapshot, day.day, part) == VerifiedStar::Earned
+    };
+    let unfinished = unlocked()
+        .filter(registered)
+        .filter(|day| !(done(day, 1, day.part_one) && done(day, 2, day.part_two)))
+        .count();
+    let cache = match (picker.account(), picker.puzzle()) {
+        (Some(Account::Known { inputs, .. }), Some(puzzle)) => match inputs.get(&puzzle) {
+            Some(true) => "Input cached",
+            Some(false) => "Input not cached",
+            None => "Input unknown",
+        },
+        _ => "Input unknown",
+    };
+    let mut lines = vec![
+        Line::from(format!(
+            "Registered {}{sep}Unregistered {}",
+            unlocked().filter(registered).count(),
+            unlocked().filter(|day| !registered(day)).count()
+        )),
+        Line::from(format!("Unfinished {unfinished}{sep}{cache}")),
+    ];
+    lines.extend(picker.history.iter().map(|&(target, outcome)| {
+        let (year, day) = target.puzzle;
+        let part = target
+            .part
+            .map_or_else(|| "P1+2".into(), |part| format!("P{part}"));
+        Line::from(vec![
+            Span::styled(format!("{year}-{day:02} {part}{sep}"), theme.muted),
+            outcome_badge(theme, outcome),
+        ])
+    }));
+    lines
+}
+
+fn activity_lines(
+    picker: &Picker,
+    selected: Option<&ProgressDay>,
+    is_latest: bool,
+    width: u16,
+) -> Vec<Line<'static>> {
+    let theme = picker.theme;
+    let heading = selected.map_or_else(
         || "No puzzle unlocked yet".into(),
         |day| {
             let suffix = if width < 40 {
                 ""
+            } else if day.availability == DayAvailability::Locked {
+                " · Locked"
             } else if day.registration == SolverRegistration::Registered {
                 " · Solver registered"
             } else {
                 " · No solver yet"
             };
-            format!("Latest puzzle Day {:02}{}", day.day, theme.chrome(suffix))
+            let label = if is_latest {
+                "Latest puzzle Day"
+            } else {
+                "Selected Day"
+            };
+            format!("{label} {:02}{}", day.day, theme.chrome(suffix))
         },
     );
-    let mut lines = vec![Line::from(badge(latest, theme.info))];
+    let mut lines = vec![Line::from(badge(heading, theme.info))];
     let Some(Target {
         operation,
         puzzle: (year, day),

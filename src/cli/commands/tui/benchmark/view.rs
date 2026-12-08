@@ -454,10 +454,18 @@ fn build_run_body_lines(
 
     match &workspace.last_outcome_banner {
         Some(RunOutcomeBanner::Cancelled) => {
-            lines.push(Line::from("Status: Cancelled (not recorded)").bold());
+            lines.push(
+                Line::from("Status: Cancelled (not recorded)")
+                    .style(theme.warning)
+                    .bold(),
+            );
         }
         Some(RunOutcomeBanner::Failed(err)) => {
-            lines.push(Line::from("Status: Benchmark failed").bold());
+            lines.push(
+                Line::from("Status: Benchmark failed")
+                    .style(theme.error)
+                    .bold(),
+            );
             lines.push(Line::from(format::truncate_ellipsis(
                 theme,
                 &format!("! {err}"),
