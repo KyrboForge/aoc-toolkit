@@ -68,12 +68,23 @@ scoped to the edition, day and part. The store generates a random 32-byte key
 shared by its accounts. Existing state identifies its key, so a missing, invalid
 or replaced key blocks submission. Before an account's first submission, all
 existing account state files must be readable, valid and match the shared
-key. Answer text and response bodies are never stored.
+key. Plaintext answers and response bodies are not stored.
 
-The key lives beside the state in `fingerprint.key`. A leaked state file alone
-leaves the key private. Anyone with the whole directory can test guesses using
-the key, and stored numeric bounds can reveal rejected integer guesses. Keep
-the directory and its files private. The store rejects symlinks or unexpected
+### History can reveal answers
+
+Treat submission history as answer data, not as anonymous metadata:
+
+- A too-high or too-low rejection of an integer is stored as a numeric bound one
+  below or one above the guess. Together with the recorded outcome it gives the
+  rejected guess exactly. The state file alone is enough; no key is needed. The
+  bounds also narrow down where the correct answer lies.
+- Fingerprints are kept for rejected and unresolved attempts. The key lives
+  beside the state in `fingerprint.key`, so anyone with the whole directory can
+  test candidate answers against them. Short or numeric answers are easy to
+  find that way, including an unresolved answer that may have been correct.
+
+`aoc submit history` does not print answers, but do not share or publish the
+directory or its files. The store rejects symlinks or unexpected
 file types at its root and at the entries it uses. On Unix, it creates directories
 with mode `0700` and key, state and lock files with mode `0600`. It removes
 excess permissions from existing entries and preserves stricter modes.
@@ -96,17 +107,70 @@ for other parts. A correct submission uses the opt-in README update configured
 for star syncs. A local solver run, reconciliation or any other submission
 outcome awards no stars.
 
+If the local history cannot be read, calendar stars already earned are still
+shown, other stars read as unknown and no completion percentage is given.
+`aoc progress` prints a warning, and the README is left unchanged rather than
+rewritten from incomplete data.
+
+## Transport
+
 The transport uses the same request coordinator as input and calendar
 requests, including shared backoff on HTTP 429 and 403. It sends at most one
 POST per confirmation, follows no redirects, and reads a bounded response.
+
+A POST counts as not sent only when delivery can be ruled out: the coordinator
+refused to start it, or the HTTP client reports that the request could not be
+built or the connection was never established. Any other failure after that
+point, including a timeout or a dropped connection, is ambiguous: the
+reservation and hold stay until you check the puzzle page and reconcile. See
+[request recovery](../README.md#request-recovery) if the shared coordinator
+reports an unfinished request.
+
 Submission resolves the bound session after the solver exits. The toolkit
 removes the session environment variable from solver subprocesses and does
 not export values it reads from `.env`. A solver runs with your filesystem
 permissions and can open project files itself.
 
-Response classification, final-day behavior and HTTP handling have been
-checked with synthetic tests only, not against live server responses. Live
-POST remains disabled, with no runtime override.
+## Before live submission
+
+`LIVE_SUBMISSION_ENABLED` is `false` in every distributed, CI and release
+build. It is fixed at compile time, with no runtime flag, environment variable
+or configuration override. A maintainer can compile a local debug build for one
+controlled check, described in [maintainer live validation](live-validation.md).
+Enabling it for users needs a maintainer decision after the following, none of
+which this repository can show yet:
+
+- Maintainer verification of the privacy safeguards and their residual limits
+  ([#64]) and the explicit go/no-go in [#61].
+- A review of the current Advent of Code rules and automation guidance.
+- A monitored maintainer contact in the User-Agent
+  (`AOC_TOOLKIT_MAINTAINER_CONTACT`) for release builds.
+- TUI confirmation, status and history ([#61]).
+- Confirmation of the server behavior assumed below.
+
+Response classification and final-day handling have been checked with synthetic
+fixtures only, never against live responses. These assumptions are unverified:
+
+| Assumed response | Classified as |
+| --- | --- |
+| Article starts `That's the right answer` | correct |
+| Article starts `That's not the right answer`, optionally followed by `your answer is too high` or `too low` | incorrect, too high, too low |
+| Article starts `You gave an answer too recently` | cooldown |
+| Article starts `You don't seem to be solving the right level` | already solved |
+| HTTP 401 or 403, or 400 containing `please log in` | authentication required |
+| HTTP 404 containing `before it unlocks` | locked |
+| HTTP 429 | cooldown |
+| Anything else | unknown, kept as an uncertain attempt |
+
+Wait times are read from phrases of the form `You have 1m 30s left to wait` and
+`please wait 5 minutes before trying again`; their exact wording is also
+unverified. The already-solved wording does not prove that the star was earned
+by this account's answer, so it awards no star.
+
+The final-day rules are assumptions too: 25 days through 2024 and 12 days from
+2025, no answer submission for final-day Part 2, and a correct final-day Part 1
+response worded like any other. If the site differs, the toolkit may refuse a
+submission or record it as unknown.
 
 [#61]: https://github.com/KyrboForge/aoc-toolkit/issues/61
 [#64]: https://github.com/KyrboForge/aoc-toolkit/issues/64

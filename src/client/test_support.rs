@@ -8,6 +8,15 @@ pub(super) fn serve_once(
     headers: &'static str,
     body: &'static [u8],
 ) -> (String, JoinHandle<String>) {
+    serve_once_before_response(status, headers, body, || {})
+}
+
+pub(super) fn serve_once_before_response(
+    status: &'static str,
+    headers: &'static str,
+    body: &'static [u8],
+    before_response: impl FnOnce() + Send + 'static,
+) -> (String, JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
 
     let address = listener.local_addr().unwrap();
@@ -63,6 +72,7 @@ pub(super) fn serve_once(
             }
         }
 
+        before_response();
         write!(
             stream,
             "HTTP/1.1 {status}\r\n\

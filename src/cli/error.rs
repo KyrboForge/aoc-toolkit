@@ -14,6 +14,10 @@ use crate::project::ProjectError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CliError {
+    #[error("Request recovery requires interactive stdin and stdout")]
+    RequestRecoveryTerminalRequired,
+    #[error("Cannot read request recovery confirmation: {0}")]
+    RequestRecoveryPrompt(#[source] std::io::Error),
     #[error("Cannot print CLI help: {0}")]
     PrintHelp(#[source] std::io::Error),
 
@@ -123,6 +127,11 @@ pub enum CliError {
 
     #[error("Run README updates inside an Advent of Code project")]
     ReadmeProjectRequired,
+    #[error(
+        "Cannot export README progress because local submission confirmations could not be read. \
+         Run `aoc submit history --year {year}` for details."
+    )]
+    ReadmeConfirmationsUnavailable { year: usize },
 
     #[error(transparent)]
     ReadmeWrite(#[from] ReadmeWriteError),

@@ -78,19 +78,23 @@ fn reconcile_requires_terminal_before_loading_session() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("interactive stdin and stdout"));
 }
 
+/// Records one synthetic attempt for account 1 without any network access.
 #[cfg(unix)]
-#[test]
-fn history_uses_only_the_locally_bound_account_and_never_prints_the_answer() {
-    use std::fs;
+fn record_attempt(
+    store: &aoc_toolkit::application::submission::SubmissionStore,
+    day: usize,
+    answer: &str,
+    article: &'static str,
+    now: u64,
+) {
     use std::num::NonZeroU64;
 
     use aoc_toolkit::application::progress::VerifiedStar;
     use aoc_toolkit::application::submission::{
-        Answer, PuzzlePart, SubmissionStore, SubmissionTransport, TransportError, TransportResponse,
+        Answer, PuzzlePart, SubmissionTransport, TransportError, TransportResponse,
     };
-    use sha2::{Digest, Sha256};
 
-    struct SyntheticPost;
+    struct SyntheticPost(&'static str);
 
     impl SubmissionTransport for SyntheticPost {
         fn account_id(&self) -> NonZeroU64 {
@@ -100,30 +104,54 @@ fn history_uses_only_the_locally_bound_account_and_never_prints_the_answer() {
         fn post(&self, _: PuzzlePart, _: &Answer) -> Result<TransportResponse, TransportError> {
             Ok(TransportResponse {
                 status: 200,
-                body: "<main><article>That's not the right answer.</article></main>".into(),
+                body: format!("<main><article>{}</article></main>", self.0),
                 retry_after_seconds: None,
             })
         }
     }
 
+    let stars = [VerifiedStar::Unknown; 2];
+    let pending = store
+        .prepare(
+            NonZeroU64::MIN,
+            PuzzlePart::new(2025, day, 1).unwrap(),
+            Answer::new(answer).unwrap(),
+            stars,
+            now,
+        )
+        .unwrap();
+    store
+        .submit(pending.confirm(), stars, &SyntheticPost(article), || now)
+        .unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn history_uses_only_the_locally_bound_account_and_never_prints_the_answer() {
+    use std::fs;
+
+    use aoc_toolkit::application::submission::SubmissionStore;
+    use sha2::{Digest, Sha256};
+
     let dir = tempfile::tempdir().unwrap();
-    let run_history = |token| {
+    let run_aoc = |token: &str, args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_aoc"))
             .current_dir(dir.path())
             .env("HOME", dir.path())
             .env("XDG_DATA_HOME", dir.path().join("data"))
+            .env("XDG_CACHE_HOME", dir.path().join("xdg-cache"))
             .env("AOC_TOOLKIT_CACHE_DIR", dir.path().join("cache"))
             .env("SESSION_ID", token)
             .env("HTTPS_PROXY", "http://127.0.0.1:1")
             .env("https_proxy", "http://127.0.0.1:1")
             .env("NO_PROXY", "")
             .env("no_proxy", "")
-            .args(["submit", "history", "--year", "2025"])
+            .args(args)
             .output()
             .unwrap()
     };
+    let run_history = |token| run_aoc(token, &["submit", "history", "--year", "2025"]);
 
-    let account = NonZeroU64::MIN;
     let token = "synthetic-history-session";
     let unbound = run_history(token);
     assert!(!unbound.status.success());
@@ -143,21 +171,14 @@ fn history_uses_only_the_locally_bound_account_and_never_prints_the_answer() {
         dir.path().join("data")
     };
     let store = SubmissionStore::at_root(data.join("kyrboforge/aoc-toolkit/submissions"));
-    let stars = [VerifiedStar::Unknown; 2];
     let now = 1_767_225_600;
-    let answer = Answer::new("hidden-synthetic-answer").unwrap();
-    let pending = store
-        .prepare(
-            account,
-            PuzzlePart::new(2025, 1, 1).unwrap(),
-            answer,
-            stars,
-            now,
-        )
-        .unwrap();
-    store
-        .submit(pending.confirm(), stars, &SyntheticPost, || now)
-        .unwrap();
+    record_attempt(
+        &store,
+        1,
+        "hidden-synthetic-answer",
+        "That's not the right answer.",
+        now,
+    );
 
     let result = run_history(token);
     let stdout = String::from_utf8_lossy(&result.stdout);
@@ -172,4 +193,36 @@ fn history_uses_only_the_locally_bound_account_and_never_prints_the_answer() {
     let other = run_history("other-test-session");
     assert!(other.status.success());
     assert!(!String::from_utf8_lossy(&other.stdout).contains("Incorrect"));
+
+    record_attempt(
+        &store,
+        2,
+        "correct-synthetic-answer",
+        "That's the right answer!",
+        now + 60,
+    );
+    let progress = run_aoc(token, &["progress", "--year", "2025"]);
+    let stdout = String::from_utf8_lossy(&progress.stdout);
+    assert!(progress.status.success());
+    assert!(stdout.contains("Earned"), "{stdout}");
+    assert_eq!(String::from_utf8_lossy(&progress.stderr), "");
+    // No request state or calendar snapshot: nothing was fetched.
+    let platform_cache = if cfg!(target_os = "macos") {
+        dir.path().join("Library/Caches")
+    } else {
+        dir.path().join("xdg-cache")
+    };
+    assert!(
+        !platform_cache
+            .join("kyrboforge/aoc-toolkit/network")
+            .exists()
+    );
+    assert!(!dir.path().join("cache/stars").exists());
+}
+
+#[test]
+fn request_recovery_requires_interactive_stdin_and_stdout() {
+    let result = run(&["recover-requests"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("interactive stdin and stdout"));
 }

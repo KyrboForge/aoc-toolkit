@@ -18,8 +18,21 @@ pub use response::parse_response;
 pub use service::{SubmissionService, answer_from_run};
 pub use store::{SubmissionStore, SubmissionStoreError};
 
-/// Live POST stays disabled pending the release safety gates.
-pub const LIVE_SUBMISSION_ENABLED: bool = false;
+/// Live POST is compiled in only for maintainer validation, with
+/// `RUSTFLAGS="--cfg aoc_live_submission"`. See `docs/live-validation.md`.
+pub const LIVE_SUBMISSION_ENABLED: bool = cfg!(aoc_live_submission);
+
+#[cfg(all(aoc_live_submission, not(debug_assertions)))]
+compile_error!("aoc_live_submission is only for local debug builds, not release builds");
+
+#[cfg(all(aoc_live_submission, test))]
+compile_error!("aoc_live_submission must not be used in test builds");
+
+#[cfg(aoc_live_submission)]
+const _: () = assert!(
+    matches!(option_env!("AOC_TOOLKIT_MAINTAINER_CONTACT"), Some(contact) if !contact.trim_ascii().is_empty()),
+    "aoc_live_submission requires a non-empty AOC_TOOLKIT_MAINTAINER_CONTACT at build time"
+);
 
 const MIN_COOLDOWN_SECONDS: u64 = 60;
 const UNCERTAIN_COOLDOWN_SECONDS: u64 = 300;

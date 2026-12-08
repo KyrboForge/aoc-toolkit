@@ -31,6 +31,8 @@ pub enum Commands {
     /// Submit one answer or manage local submission history
     #[command(args_conflicts_with_subcommands = true)]
     Submit(SubmitArgs),
+    /// Recover local request state after an interrupted request
+    RecoverRequests,
 
     /// Run unit tests for selected puzzle solvers
     Test(RunArgs),

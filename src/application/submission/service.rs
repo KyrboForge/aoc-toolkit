@@ -4,7 +4,7 @@ use super::{
     Answer, ConfirmedSubmission, PendingSubmission, PuzzlePart, SubmissionError, SubmissionOutcome,
     SubmissionStore, SubmissionTransport,
 };
-use crate::application::progress::{StarStore, VerifiedStar};
+use crate::application::progress::{StarSnapshot, StarStore, StarStoreError, VerifiedStar};
 use crate::application::run::{PartStatus, RunExecution};
 
 /// Submission use case shared by interactive frontends.
@@ -26,6 +26,12 @@ impl<T: SubmissionTransport, C: Fn() -> u64> SubmissionService<T, C> {
             transport,
             clock,
         }
+    }
+
+    /// The verified stars this service checks, including its confirmations.
+    #[must_use]
+    pub fn stars(&self) -> &StarStore {
+        &self.stars
     }
 
     /// Checks local policy and gives the frontend the exact selection to confirm.
@@ -67,6 +73,12 @@ impl<T: SubmissionTransport, C: Fn() -> u64> SubmissionService<T, C> {
 
     fn day_stars(&self, target: PuzzlePart) -> Result<[VerifiedStar; 2], SubmissionError> {
         let snapshot = self.stars.load(self.account, target.year())?;
+        if snapshot
+            .as_ref()
+            .is_some_and(StarSnapshot::confirmations_unavailable)
+        {
+            return Err(StarStoreError::SubmissionConfirmationsUnavailable.into());
+        }
         Ok(snapshot.map_or([VerifiedStar::Unknown; 2], |snapshot| {
             [
                 snapshot.star(target.day(), 1),

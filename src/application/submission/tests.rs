@@ -76,6 +76,11 @@ fn submit(
 }
 
 #[test]
+fn live_submission_is_disabled_in_normal_builds() {
+    const { assert!(!super::LIVE_SUBMISSION_ENABLED) }
+}
+
+#[test]
 fn parses_known_article_prefixes_and_waits() {
     use SubmissionOutcome::{
         AlreadySolved, Cooldown, Correct, Incorrect, TooHigh, TooLow, Unknown,
@@ -538,10 +543,14 @@ fn concurrent_submission_rejects_without_queueing() {
         let raced_submit = other.submit(second, [VerifiedStar::Unknown; 2], &forbidden, || NOW);
         let raced_reconcile =
             other.reconcile(ACCOUNT, target(1, 1), &Answer::new("synthetic").unwrap());
+        let history = other.history(ACCOUNT, 2025).unwrap();
+        let confirmed = other.confirmed(ACCOUNT, 2025).unwrap();
         result_tx.send(()).unwrap();
         assert!(matches!(raced_prepare, Err(SubmissionError::InProgress)));
         assert!(matches!(raced_submit, Err(SubmissionError::InProgress)));
         assert!(matches!(raced_reconcile, Err(SubmissionError::InProgress)));
+        assert_eq!(history.len(), 1);
+        assert_eq!(confirmed, []);
         assert_eq!(worker.join().unwrap().unwrap(), SubmissionOutcome::Correct);
     });
 }

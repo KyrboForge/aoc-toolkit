@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ClientError;
 use crate::application::calendar::CalendarDate;
-use crate::application::submission::SubmissionStore;
+use crate::application::submission::{SubmissionStore, SubmissionStoreError};
 use crate::client::cache;
 use crate::client::error::redact_cache_paths;
 
@@ -29,6 +29,8 @@ pub struct StarSnapshot {
     stars_by_day: Vec<u8>,
     #[serde(skip)]
     confirmed: Vec<(usize, u8)>,
+    #[serde(skip)]
+    confirmations_unavailable: bool,
 }
 
 impl StarSnapshot {
@@ -48,6 +50,7 @@ impl StarSnapshot {
             synced_at_unix_seconds: Some(synced_at_unix_seconds),
             stars_by_day,
             confirmed: Vec::new(),
+            confirmations_unavailable: false,
         };
         snapshot.validate(year)?;
         Ok(snapshot)
@@ -69,6 +72,17 @@ impl StarSnapshot {
 
     pub(super) fn confirmed(&self) -> &[(usize, u8)] {
         &self.confirmed
+    }
+
+    /// Returns whether local submission confirmations could not be read.
+    #[must_use]
+    pub fn confirmations_unavailable(&self) -> bool {
+        self.confirmations_unavailable
+    }
+
+    fn set_confirmed(&mut self, confirmed: Option<Vec<(usize, u8)>>) {
+        self.confirmations_unavailable = confirmed.is_none();
+        self.confirmed = confirmed.unwrap_or_default();
     }
 
     #[must_use]
@@ -94,6 +108,8 @@ impl StarSnapshot {
 
         if part <= *count {
             VerifiedStar::Earned
+        } else if self.confirmations_unavailable {
+            VerifiedStar::Unknown
         } else {
             VerifiedStar::Missing
         }
@@ -101,7 +117,8 @@ impl StarSnapshot {
 
     #[must_use]
     pub fn is_complete(&self) -> bool {
-        self.stars_by_day.len() == CalendarDate::edition_days(self.year)
+        !self.confirmations_unavailable
+            && self.stars_by_day.len() == CalendarDate::edition_days(self.year)
             && self.stars_by_day.iter().all(|&count| count == 2)
     }
 
@@ -125,7 +142,7 @@ impl StarSnapshot {
 
 pub struct StarStore {
     root: PathBuf,
-    submissions: Option<SubmissionStore>,
+    submissions: Option<Result<SubmissionStore, SubmissionStoreError>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -151,6 +168,8 @@ pub enum StarStoreError {
 
     #[error("Invalid star snapshot edition or star counts")]
     InvalidSnapshot,
+    #[error("Local submission confirmations could not be read")]
+    SubmissionConfirmationsUnavailable,
 }
 
 impl StarStore {
@@ -171,7 +190,13 @@ impl StarStore {
     }
 
     pub(super) fn with_global_submissions(mut self) -> Self {
-        self.submissions = SubmissionStore::global().ok();
+        self.submissions = Some(SubmissionStore::global());
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_submissions(mut self, store: SubmissionStore) -> Self {
+        self.submissions = Some(Ok(store));
         self
     }
 
@@ -182,7 +207,7 @@ impl StarStore {
         snapshot: Option<StarSnapshot>,
     ) -> Option<StarSnapshot> {
         let confirmed = self.confirmed(account_id, year);
-        if confirmed.is_empty() {
+        if confirmed.as_ref().is_some_and(Vec::is_empty) {
             return snapshot;
         }
         let mut snapshot = snapshot.unwrap_or_else(|| StarSnapshot {
@@ -191,20 +216,22 @@ impl StarStore {
             synced_at_unix_seconds: None,
             stars_by_day: Vec::new(),
             confirmed: Vec::new(),
+            confirmations_unavailable: false,
         });
-        snapshot.confirmed = confirmed;
+        snapshot.set_confirmed(confirmed);
         Some(snapshot)
     }
 
     pub(super) fn apply_confirmed(&self, account_id: NonZeroU64, snapshot: &mut StarSnapshot) {
-        snapshot.confirmed = self.confirmed(account_id, snapshot.year);
+        snapshot.set_confirmed(self.confirmed(account_id, snapshot.year));
     }
 
-    fn confirmed(&self, account_id: NonZeroU64, year: usize) -> Vec<(usize, u8)> {
-        self.submissions
-            .as_ref()
-            .and_then(|store| store.confirmed(account_id, year).ok())
-            .unwrap_or_default()
+    fn confirmed(&self, account_id: NonZeroU64, year: usize) -> Option<Vec<(usize, u8)>> {
+        match &self.submissions {
+            None => Some(Vec::new()),
+            Some(Ok(store)) => store.confirmed(account_id, year).ok(),
+            Some(Err(_)) => None,
+        }
     }
 
     /// Loads the last successful calendar snapshot and overlays saved confirmations.
@@ -221,7 +248,7 @@ impl StarStore {
         Ok(self.with_confirmed(account_id, year, snapshot))
     }
 
-    fn load_calendar(
+    pub(super) fn load_calendar(
         &self,
         account_id: NonZeroU64,
         year: usize,
@@ -361,8 +388,8 @@ mod submission_tests {
     use super::*;
     use crate::application::progress::{EditionProgress, LocalProgress};
     use crate::application::submission::{
-        Answer, PuzzlePart, SubmissionOutcome, SubmissionTransport, TransportError,
-        TransportResponse,
+        Answer, PuzzlePart, SubmissionError, SubmissionOutcome, SubmissionService,
+        SubmissionTransport, TransportError, TransportResponse,
     };
 
     struct MockTransport(NonZeroU64);
@@ -389,7 +416,7 @@ mod submission_tests {
         let other = NonZeroU64::new(2).unwrap();
         let store = StarStore {
             root: directory.path().join("stars"),
-            submissions: Some(SubmissionStore::at_root(submissions.clone())),
+            submissions: Some(Ok(SubmissionStore::at_root(submissions.clone()))),
         };
         let local = LocalProgress::default();
 
@@ -439,14 +466,70 @@ mod submission_tests {
     fn invalid_submission_overlay_does_not_break_calendar_progress() {
         let directory = tempfile::tempdir().unwrap();
         let submissions = directory.path().join("submissions");
-        fs::write(&submissions, "synthetic-invalid-store").unwrap();
+        fs::create_dir(&submissions).unwrap();
+        fs::write(submissions.join("1.json"), "synthetic-invalid-state").unwrap();
         let store = StarStore {
             root: directory.path().join("stars"),
-            submissions: Some(SubmissionStore::at_root(submissions)),
+            submissions: Some(Ok(SubmissionStore::at_root(submissions))),
         };
         let account = NonZeroU64::MIN;
         let snapshot = StarSnapshot::new(2025, 100, vec![1]).unwrap();
         store.save(account, &snapshot).unwrap();
-        assert_eq!(store.load(account, 2025).unwrap(), Some(snapshot));
+        let incomplete = store.load(account, 2025).unwrap().unwrap();
+        let report = crate::application::progress::EditionProgress::new(
+            2025,
+            None,
+            &crate::application::progress::LocalProgress::default(),
+            Some(&incomplete),
+        );
+        assert_eq!(incomplete.star(1, 1), VerifiedStar::Earned);
+        assert_eq!(incomplete.star(1, 2), VerifiedStar::Unknown);
+        assert!(report.confirmations_unavailable);
+        assert_eq!(report.synced_at_unix_seconds, Some(100));
+        assert_eq!(report.earned_stars(), 1);
+        assert_eq!(report.completion_percent(), None);
+        assert!(!report.has_complete_star_coverage());
+        assert_eq!(store.load_calendar(account, 2025).unwrap(), Some(snapshot));
+
+        let sparse = store.load(account, 2024).unwrap().unwrap();
+        let report = crate::application::progress::EditionProgress::new(
+            2024,
+            None,
+            &crate::application::progress::LocalProgress::default(),
+            Some(&sparse),
+        );
+        assert_eq!(report.synced_at_unix_seconds, None);
+        assert!(report.confirmations_unavailable);
+        assert_eq!(report.completion_percent(), None);
+        assert!(!report.has_complete_star_coverage());
+    }
+
+    #[test]
+    fn unavailable_submission_store_reaches_progress_and_blocks_submission() {
+        let directory = tempfile::tempdir().unwrap();
+        let stars = StarStore {
+            root: directory.path().join("stars"),
+            submissions: Some(Err(SubmissionStoreError::DirectoryUnavailable)),
+        };
+        let account = NonZeroU64::MIN;
+        let sparse = stars.load(account, 2025).unwrap().unwrap();
+        assert!(sparse.confirmations_unavailable());
+        assert_eq!(sparse.star(1, 1), VerifiedStar::Unknown);
+
+        let service = SubmissionService::new(
+            SubmissionStore::at_root(directory.path().join("submissions")),
+            stars,
+            MockTransport(account),
+            || 1_767_225_600,
+        );
+        assert!(matches!(
+            service.prepare(
+                PuzzlePart::new(2025, 1, 1).unwrap(),
+                Answer::new("synthetic-answer").unwrap()
+            ),
+            Err(SubmissionError::Stars(
+                StarStoreError::SubmissionConfirmationsUnavailable
+            ))
+        ));
     }
 }

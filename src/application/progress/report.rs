@@ -12,6 +12,8 @@ pub struct EditionProgress {
     pub year: usize,
     pub days: Vec<ProgressDayReport>,
     pub synced_at_unix_seconds: Option<u64>,
+    /// Local submission confirmations could not be read.
+    pub confirmations_unavailable: bool,
 }
 
 impl EditionProgress {
@@ -40,6 +42,8 @@ impl EditionProgress {
             year,
             days,
             synced_at_unix_seconds: snapshot.and_then(StarSnapshot::calendar_synced_at),
+            confirmations_unavailable: snapshot
+                .is_some_and(StarSnapshot::confirmations_unavailable),
         };
         if let Some(snapshot) = snapshot {
             report.apply_confirmed(snapshot.confirmed());
@@ -87,7 +91,10 @@ impl EditionProgress {
     #[must_use]
     pub fn completion_percent(&self) -> Option<usize> {
         let possible = self.possible_stars();
-        if (self.synced_at_unix_seconds.is_none() && self.earned_stars() == 0) || possible == 0 {
+        if self.confirmations_unavailable
+            || (self.synced_at_unix_seconds.is_none() && self.earned_stars() == 0)
+            || possible == 0
+        {
             return None;
         }
 
@@ -97,7 +104,8 @@ impl EditionProgress {
     /// Returns whether the snapshot covers every currently unlocked day.
     #[must_use]
     pub fn has_complete_star_coverage(&self) -> bool {
-        self.synced_at_unix_seconds.is_some()
+        !self.confirmations_unavailable
+            && self.synced_at_unix_seconds.is_some()
             && self.days.iter().all(|day| {
                 day.local.availability != super::DayAvailability::Unlocked
                     || (day.star_one != VerifiedStar::Unknown

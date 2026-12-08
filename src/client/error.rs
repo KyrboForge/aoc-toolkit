@@ -74,6 +74,16 @@ pub enum ClientError {
          Retry manually in {retry_after_seconds}s"
     )]
     RequestDeferred { retry_after_seconds: u64 },
+    #[error(
+        "No HTTP request was sent. An earlier Advent of Code request did not record its outcome \
+         and a server backoff may be unknown. Check the site in your browser, then run `aoc recover-requests`"
+    )]
+    RequestUnsettled,
+    #[error(
+        "Advent of Code asked you to wait {retry_after_seconds}s. The wait could not be saved. \
+         After waiting, check the site in your browser, then run `aoc recover-requests`"
+    )]
+    BackoffNotRecorded { retry_after_seconds: u64 },
 
     #[error("Advent of Code request policy state is invalid")]
     InvalidRequestState,

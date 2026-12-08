@@ -175,7 +175,7 @@ fn sync_snapshot(
 
     let _guard = cache::lock(&path.with_extension("sync.lock"))?;
 
-    if let Some(snapshot) = store.load(account_id, year)?
+    if let Some(snapshot) = store.load_calendar(account_id, year)?
         && snapshot.is_complete()
     {
         return Ok(StarSyncOutcome::Cached(snapshot));
@@ -189,7 +189,7 @@ fn sync_snapshot(
 
             let elapsed = now.saturating_sub(last_attempt);
             if elapsed < SYNC_INTERVAL_SECONDS {
-                if let Some(snapshot) = store.load(account_id, year)? {
+                if let Some(snapshot) = store.load_calendar(account_id, year)? {
                     return Ok(StarSyncOutcome::Cached(snapshot));
                 }
 
@@ -216,7 +216,7 @@ fn sync_snapshot(
         retry_after_seconds,
     })) = &result
     {
-        if let Some(snapshot) = store.load(account_id, year)? {
+        if let Some(snapshot) = store.load_calendar(account_id, year)? {
             return Ok(StarSyncOutcome::Deferred {
                 snapshot,
                 retry_after_seconds: *retry_after_seconds,

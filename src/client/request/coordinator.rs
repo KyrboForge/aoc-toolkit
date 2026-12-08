@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::clock::unix_timestamp;
-use super::policy::RequestKind;
+use super::policy::{RATE_LIMIT_BACKOFF, RequestKind};
 use super::state::RequestState;
 
 use crate::client::{cache, error::ClientError};
@@ -50,6 +50,9 @@ impl RequestCoordinator {
 
         let path = self.root.join("state.json");
         let mut state = Self::load(&path)?;
+        if state.unsettled_since.is_some() {
+            return Err(ClientError::RequestUnsettled);
+        }
         let now = clock()?;
 
         let retry_after = state.retry_after(kind, now);
@@ -69,18 +72,48 @@ impl RequestCoordinator {
 
         let result = operation(&mut retry_after);
 
-        if matches!(
+        let backoff = if matches!(
             &result,
             Err(ClientError::RateLimited | ClientError::Forbidden)
         ) {
             let response_time = clock().unwrap_or(now).max(now);
-
-            state.record_rate_limit(response_time, retry_after);
-
-            Self::save(&path, &state)?;
+            Some(state.record_rate_limit(response_time, retry_after))
+        } else {
+            None
+        };
+        state.unsettled_since = None;
+        // A failed settlement leaves the reservation and marker on disk.
+        if Self::save(&path, &state).is_err()
+            && let Some(retry_after_seconds) = backoff
+        {
+            return Err(ClientError::BackoffNotRecorded {
+                retry_after_seconds,
+            });
         }
 
         result
+    }
+
+    pub(super) fn recover_with_clock(
+        &self,
+        clock: impl FnOnce() -> Result<u64, ClientError>,
+    ) -> Result<bool, ClientError> {
+        let _guard = cache::lock(&self.root.join("request.lock"))?;
+        let path = self.root.join("state.json");
+        let mut state = Self::load(&path)?;
+        let Some(since) = state.unsettled_since else {
+            return Ok(false);
+        };
+        let elapsed = clock()?.saturating_sub(since);
+        let retry_after_seconds = RATE_LIMIT_BACKOFF.as_secs().saturating_sub(elapsed);
+        if retry_after_seconds > 0 {
+            return Err(ClientError::RequestDeferred {
+                retry_after_seconds,
+            });
+        }
+        state.unsettled_since = None;
+        Self::save(&path, &state)?;
+        Ok(true)
     }
 
     fn load(path: &Path) -> Result<RequestState, ClientError> {

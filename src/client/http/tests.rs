@@ -608,3 +608,49 @@ fn parses_retry_after_http_date() {
 
     assert!((3_590..=3_600).contains(&seconds));
 }
+
+#[test]
+fn get_reports_unsaved_server_backoff_and_holds_followup_requests() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let path = root.join("state.json");
+    let state_path = path.clone();
+    let reserved = root.join("reserved.json");
+    let saved_reservation = reserved.clone();
+    let (url, server) = crate::client::test_support::serve_once_before_response(
+        "429 Too Many Requests",
+        "Content-Type: text/plain\r\nRetry-After: 3600\r\n",
+        b"rate-limited",
+        move || {
+            std::fs::rename(&state_path, saved_reservation).unwrap();
+            std::fs::create_dir(&state_path).unwrap();
+        },
+    );
+    let client = AocHttpClient::build(
+        &url,
+        Client::builder().no_proxy(),
+        HeaderValue::from_static(USER_AGENT),
+        RequestCoordinator::at_root(root.to_owned()),
+    )
+    .unwrap();
+    assert!(matches!(
+        client.fetch_input(2025, 1, "test-session"),
+        Err(ClientError::BackoffNotRecorded {
+            retry_after_seconds: 3_600
+        })
+    ));
+    assert!(server.join().unwrap().starts_with("GET "));
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(reserved, path).unwrap();
+    let reopened = AocHttpClient::build(
+        &url,
+        Client::builder().no_proxy(),
+        HeaderValue::from_static(USER_AGENT),
+        RequestCoordinator::at_root(root.to_owned()),
+    )
+    .unwrap();
+    assert!(matches!(
+        reopened.fetch_input(2025, 2, "test-session"),
+        Err(ClientError::RequestUnsettled)
+    ));
+}

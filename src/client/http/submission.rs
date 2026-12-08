@@ -42,9 +42,11 @@ impl AocHttpClient {
             .map_err(|_| NOT_SENT)?;
 
         let mut backoff_response = None;
+        let mut reached_execute = false;
         let result = self
             .coordinator
             .execute(RequestKind::Submission, |retry_after| {
+                reached_execute = true;
                 let response = self.client.execute(request)?;
                 let status = response.status();
                 let server_wait = response
@@ -89,13 +91,16 @@ impl AocHttpClient {
             Ok(response) => response,
             Err(ClientError::RequestDeferred {
                 retry_after_seconds,
-            }) => Err(TransportError::NotSent {
+            }) if !reached_execute => Err(TransportError::NotSent {
                 retry_after_seconds: Some(retry_after_seconds),
             }),
-            Err(ClientError::Http(error)) if !error.is_connect() && !error.is_builder() => {
-                Err(TransportError::Ambiguous)
+            Err(_) if !reached_execute => Err(NOT_SENT),
+            // Redirects and reqwest retries are disabled. Hyper only retries a
+            // pooled send when it returns the original, unsent request.
+            Err(ClientError::Http(error)) if error.is_connect() || error.is_builder() => {
+                Err(NOT_SENT)
             }
-            Err(_) => Err(NOT_SENT),
+            Err(_) => Err(TransportError::Ambiguous),
         }
     }
 }

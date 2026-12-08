@@ -245,3 +245,154 @@ fn failed_request_still_reserves_cooldown() {
         })
     ));
 }
+
+#[test]
+fn failed_settlement_blocks_later_operations_even_after_cooldown() {
+    for (outcome, wait, expected_wait) in [
+        (Err(ClientError::RateLimited), Some(3_600), Some(3_600)),
+        (Err(ClientError::Forbidden), None, Some(900)),
+        (Ok(42), None, None),
+        (Err(ClientError::InvalidResponse), None, None),
+    ] {
+        let directory = tempdir().unwrap();
+        let root = directory.path();
+        let path = root.join("state.json");
+        let coordinator = RequestCoordinator::at_root(root.to_owned());
+        let mut reserved = Vec::new();
+        let expected_success = outcome.is_ok();
+        let result = coordinator.execute_with_clock(
+            RequestKind::Input,
+            || Ok(1_000),
+            |retry_after| {
+                *retry_after = wait;
+                reserved = std::fs::read(&path).unwrap();
+                std::fs::remove_file(&path).unwrap();
+                std::fs::create_dir(&path).unwrap();
+                outcome
+            },
+        );
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, reserved).unwrap();
+        let reopened = RequestCoordinator::at_root(root.to_owned());
+        assert!(matches!(
+            reopened.execute_with_clock::<()>(
+                RequestKind::Input,
+                || Ok(50_000),
+                |_| panic!("The hold must block requests"),
+            ),
+            Err(ClientError::RequestUnsettled)
+        ));
+        if let Some(expected) = expected_wait {
+            assert!(matches!(
+                result,
+                Err(ClientError::BackoffNotRecorded { retry_after_seconds })
+                    if retry_after_seconds == expected
+            ));
+        } else if expected_success {
+            assert_eq!(result.unwrap(), 42);
+        } else {
+            assert!(matches!(result, Err(ClientError::InvalidResponse)));
+        }
+    }
+}
+
+#[test]
+fn interrupted_operation_leaves_a_persistent_hold() {
+    let directory = tempdir().unwrap();
+    let coordinator = RequestCoordinator::at_root(directory.path().to_owned());
+    let attempt = std::panic::catch_unwind(|| {
+        coordinator.execute_with_clock::<()>(
+            RequestKind::Input,
+            || Ok(1_000),
+            |_| {
+                panic!("simulated interruption");
+            },
+        )
+    });
+    assert!(attempt.is_err());
+    let reopened = RequestCoordinator::at_root(directory.path().to_owned());
+    let error = reopened
+        .execute_with_clock(RequestKind::Input, || Ok(50_000), |_| Ok(()))
+        .unwrap_err();
+    assert!(error.to_string().contains("aoc recover-requests"));
+}
+
+#[test]
+fn settled_state_is_readable_without_an_unsettled_field() {
+    let directory = tempdir().unwrap();
+    let coordinator = RequestCoordinator::at_root(directory.path().to_owned());
+    coordinator
+        .execute_with_clock(RequestKind::Input, || Ok(1_000), |_| Ok(()))
+        .unwrap();
+    let state: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(directory.path().join("state.json")).unwrap())
+            .unwrap();
+    assert_eq!(state["schema_version"], 1);
+    assert_eq!(state["state"].as_object().unwrap().len(), 3);
+}
+
+#[test]
+fn recovery_waits_fifteen_minutes_and_preserves_every_cooldown() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("state.json");
+    let state = r#"{"schema_version":1,"state":{"next_request_at":1060,"next_progress_at":2500,"blocked_until":3000,"unsettled_since":1000}}"#;
+    std::fs::write(&path, state).unwrap();
+    let coordinator = RequestCoordinator::at_root(directory.path().to_owned());
+    assert!(matches!(
+        coordinator.recover_with_clock(|| Ok(1_899)),
+        Err(ClientError::RequestDeferred {
+            retry_after_seconds: 1
+        })
+    ));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), state);
+    assert!(coordinator.recover_with_clock(|| Ok(1_900)).unwrap());
+    let recovered = std::fs::read(&path).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&recovered).unwrap();
+    assert_eq!(
+        json["state"],
+        serde_json::json!({"next_request_at":1060,"next_progress_at":2500,"blocked_until":3000})
+    );
+    assert!(!coordinator.recover_with_clock(|| Ok(2_900)).unwrap());
+    assert_eq!(std::fs::read(&path).unwrap(), recovered);
+    assert!(matches!(
+        coordinator.execute_with_clock::<()>(
+            RequestKind::Input,
+            || Ok(2_900),
+            |_| panic!("Recorded backoff must still apply"),
+        ),
+        Err(ClientError::RequestDeferred {
+            retry_after_seconds: 100
+        })
+    ));
+}
+
+#[test]
+fn recovery_keeps_missing_and_invalid_state_unchanged() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("state.json");
+    let coordinator = RequestCoordinator::at_root(directory.path().to_owned());
+    assert!(!coordinator.recover_with_clock(|| Ok(5_000)).unwrap());
+    assert!(!path.exists());
+    std::fs::write(&path, "invalid state").unwrap();
+    assert!(matches!(
+        coordinator.recover_with_clock(|| Ok(5_000)),
+        Err(ClientError::InvalidRequestState)
+    ));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "invalid state");
+}
+
+#[test]
+fn failed_presend_write_prevents_operation() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("state.json");
+    let coordinator = RequestCoordinator::at_root(directory.path().to_owned());
+    let result = coordinator.execute_with_clock::<()>(
+        RequestKind::Input,
+        || {
+            std::fs::create_dir(&path).unwrap();
+            Ok(1_000)
+        },
+        |_| panic!("An unreserved request must not execute"),
+    );
+    assert!(matches!(result, Err(ClientError::Io { .. })));
+}

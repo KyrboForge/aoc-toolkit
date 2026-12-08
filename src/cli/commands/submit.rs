@@ -156,7 +156,7 @@ fn submit(
     };
     println!("{}", outcome_message(outcome));
     if outcome == SubmissionOutcome::Correct {
-        if let Err(error) = update_readme(project.as_ref(), account) {
+        if let Err(error) = update_readme(project.as_ref(), service.stars(), account) {
             output::error::print_readme_warning(&error);
         }
         Ok(ExitCode::SUCCESS)
@@ -184,7 +184,11 @@ fn confirm_and_submit<T: SubmissionTransport, C: Fn() -> u64>(
     Ok(Some(service.submit(pending.confirm())?))
 }
 
-fn update_readme(project: Option<&Project>, account: NonZeroU64) -> Result<(), CliError> {
+fn update_readme(
+    project: Option<&Project>,
+    stars: &StarStore,
+    account: NonZeroU64,
+) -> Result<(), CliError> {
     let owned;
     let project = if let Some(project) = project {
         project
@@ -199,7 +203,7 @@ fn update_readme(project: Option<&Project>, account: NonZeroU64) -> Result<(), C
     };
     let store = LocalProgressStore::new(&project.root, project.config.project.language);
     if let Some(changed) =
-        super::progress::update_readme_after_submission(project, &store, account)?
+        super::progress::update_readme_after_submission(project, &store, stars, account)?
     {
         output::progress::print_readme_result(changed);
     }
@@ -285,7 +289,7 @@ fn confirm(
 }
 
 fn confirm_with(
-    mut input: impl BufRead,
+    input: impl BufRead,
     mut output: impl Write,
     account: NonZeroU64,
     target: PuzzlePart,
@@ -300,11 +304,7 @@ fn confirm_with(
         target.part(),
         answer.as_str()
     )?;
-    write!(output, "{action}? Type yes to confirm: ")?;
-    output.flush()?;
-    let mut reply = String::new();
-    input.read_line(&mut reply)?;
-    Ok(matches!(reply.as_str(), "yes\n" | "yes\r\n" | "yes"))
+    super::confirm_yes(input, output, action)
 }
 
 fn cancelled() -> ExitCode {
@@ -365,9 +365,10 @@ mod tests {
     fn posts_once_and_only_for_a_confirmed_answer_from_the_same_account() {
         let directory = tempfile::tempdir().unwrap();
         let posts = Cell::new(0);
+        let submissions = SubmissionStore::at_root(directory.path().join("submissions"));
         let service = SubmissionService::new(
             SubmissionStore::at_root(directory.path().join("submissions")),
-            StarStore::at_cache_root(directory.path()),
+            StarStore::at_cache_root(directory.path()).with_submissions(submissions),
             CountingTransport(&posts),
             || 1_767_225_600,
         );
@@ -390,6 +391,33 @@ mod tests {
         assert_eq!(posts.get(), 0);
         assert_eq!(run(None, true).unwrap(), Some(SubmissionOutcome::Correct));
         assert_eq!(posts.get(), 1);
+
+        let repeat = confirm_and_submit(
+            &service,
+            None,
+            target,
+            Answer::new("synthetic-answer").unwrap(),
+            |_| panic!("A solved part must be refused before confirmation"),
+        );
+        assert!(matches!(
+            repeat,
+            Err(CliError::Submission(SubmissionError::AlreadyConfirmed))
+        ));
+        assert_eq!(posts.get(), 1);
+
+        std::fs::write(
+            directory.path().join("aoc.toml"),
+            "schema_version = 1\n[project]\nlanguage = \"rust\"\nsolutions = \"src\"\n\
+             [runner]\nmanifest = \"Cargo.toml\"\nprofile = \"release\"\n\
+             [progress.readme]\nenabled = true\n",
+        )
+        .unwrap();
+        let readme = directory.path().join("README.md");
+        std::fs::write(&readme, "# Synthetic project\n").unwrap();
+        let project = Project::discover(directory.path()).unwrap();
+        update_readme(Some(&project), service.stars(), NonZeroU64::MIN).unwrap();
+        let updated = std::fs::read_to_string(readme).unwrap();
+        assert!(updated.contains("⭐ ≥1/"), "{updated}");
     }
 
     #[test]

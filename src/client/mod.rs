@@ -6,6 +6,7 @@ pub(crate) mod error;
 pub mod inputs;
 
 mod request;
+pub use request::recover_requests;
 
 #[cfg(test)]
 mod test_support;

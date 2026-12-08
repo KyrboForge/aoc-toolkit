@@ -92,6 +92,7 @@ fn execute(command: Commands) -> Result<ExitCode, CliError> {
             Ok(process_exit_code(execution.status))
         }
         Commands::Submit(args) => commands::submit::execute(args),
+        Commands::RecoverRequests => commands::recover_requests::execute(),
         Commands::Test(args) => commands::testing::execute(args),
         Commands::Watch(args) => commands::watch::execute(&args),
         Commands::Bench(args) => commands::bench::execute(args),

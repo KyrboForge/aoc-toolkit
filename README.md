@@ -195,6 +195,10 @@ aoc fetch --year 2025 --all         # All unlocked days of that edition
 
 The command uses the Advent of Code unlock calendar (midnight UTC-5 in December). Editions 2015–2024 have 25 days; the current policy for 2025 onward is 12 days. Before the current year's event, specify an earlier year. Bulk fetching runs sequentially and stops on the first acquisition error, returning a nonzero exit status. The command reports whether each attempted input was cached or downloaded. All toolkit HTTP requests share a cross-process coordinator in the platform cache directory, independent of `AOC_TOOLKIT_CACHE_DIR`. Request starts are spaced by at least 60 seconds; calendar requests are additionally spaced by at least 15 minutes. Cooldowns persist across restarts. HTTP 429 and 403 impose at least 15 minutes of backoff, honoring a longer valid `Retry-After`. No automatic retry is performed; a deferred request must be retried manually. Cache hits do not need the network lock. Use `--force` to refresh a single input while preserving the previous cached copy if a download fails. Combining `--all` and `--force` is rejected. Forced downloads obey the same limits. Keep inputs and credentials private; never publish them in version control.
 
+### Request recovery
+
+Before each request the coordinator records that its outcome is not yet saved, and clears that mark afterwards together with any server backoff. If the save fails, or the process is interrupted or crashes during a request, the mark stays and every later `aoc` process refuses to send requests. It does not expire, because a server-requested backoff may have been lost. Fix the cause, check the site in your browser and wait out any limit it reports, then run `aoc recover-requests` in an interactive terminal and type `yes`. Recovery is refused until 15 minutes after the unfinished request, sends nothing and keeps every saved cooldown. A longer `Retry-After` that could not be saved is not restored.
+
 ## Progress tracking (0.1.0-alpha.4)
 
 The development CLI records local part outcomes after `aoc run`. Use `aoc progress` to view the current edition, `aoc progress --year 2025` for a specific edition, or `aoc progress --all` for all editions. To refresh verified stars for one edition, add `--sync`.
@@ -209,7 +213,8 @@ and `aoc run --year Y --day D --part P --submit` print that URL before any
 solver or prompt runs.
 
 `aoc submit history --year Y` shows account-specific attempts and cooldowns
-without displaying answers. After checking an uncertain attempt on the puzzle
+without displaying answers. The stored data can still reveal them: numeric
+bounds give rejected integer guesses exactly. After checking an uncertain attempt on the puzzle
 page, use `aoc submit reconcile --year Y --day D --part P` to release its
 hold. It uses hidden answer entry and shows the exact answer, account and
 puzzle part for confirmation by typing `yes`. The same confirmation applies

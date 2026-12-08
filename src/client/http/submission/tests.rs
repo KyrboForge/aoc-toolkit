@@ -137,14 +137,38 @@ fn one_post_has_the_exact_form_and_redirect_is_not_followed() {
 
 #[test]
 fn peer_closing_after_receiving_the_post_leaves_an_ambiguous_attempt() {
-    let (base, worker) = serve(|_| {});
+    assert_attempt_stays_reserved(|_| {}, None);
+}
+
+#[test]
+fn timeout_after_sending_the_post_leaves_an_ambiguous_attempt() {
+    assert_attempt_stays_reserved(
+        |_| thread::sleep(Duration::from_millis(600)),
+        Some(Duration::from_millis(200)),
+    );
+}
+
+fn assert_attempt_stays_reserved(
+    respond: impl FnOnce(&mut TcpStream) + Send + 'static,
+    timeout: Option<Duration>,
+) {
+    let (base, worker) = serve(respond);
     let directory = tempfile::tempdir().unwrap();
     let store = SubmissionStore::at_root(directory.path().join("submissions"));
     let stars = [VerifiedStar::Unknown; 2];
     let pending = store
         .prepare(ACCOUNT, target(), answer(), stars, NOW)
         .unwrap();
-    let transport = LocalTransport(AocHttpClient::for_test(&base).unwrap());
+    let mut client = AocHttpClient::for_test(&base).unwrap();
+    if let Some(timeout) = timeout {
+        // The production timeout is too long to wait out in a test.
+        client.client = Client::builder()
+            .no_proxy()
+            .timeout(timeout)
+            .build()
+            .unwrap();
+    }
+    let transport = LocalTransport(client);
     assert_eq!(
         store
             .submit(pending.confirm(), stars, &transport, || NOW)
@@ -217,9 +241,12 @@ fn rate_limited_and_forbidden_responses_are_classified_and_backoff_is_shared() {
 fn backoff_write_failure_does_not_discard_the_response() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("state.json");
+    let reserved = directory.path().join("reserved.json");
+    let state_path = path.clone();
+    let saved_reservation = reserved.clone();
     let (base, worker) = serve(move |stream| {
-        std::fs::remove_file(&path).unwrap();
-        std::fs::create_dir(&path).unwrap();
+        std::fs::rename(&state_path, saved_reservation).unwrap();
+        std::fs::create_dir(&state_path).unwrap();
         write_response(stream, "429 Too Many Requests", "Retry-After: 1000\r\n", "");
     });
     let response = http(&base, directory.path())
@@ -230,6 +257,15 @@ fn backoff_write_failure_does_not_discard_the_response() {
         (SubmissionOutcome::Cooldown, 1000)
     );
     worker.join().unwrap();
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(reserved, path).unwrap();
+    let reopened = RequestCoordinator::at_root(directory.path().to_owned());
+    assert!(matches!(
+        reopened.execute::<()>(RequestKind::Input, |_| panic!(
+            "The hold must block requests"
+        )),
+        Err(ClientError::RequestUnsettled)
+    ));
 }
 
 #[test]
@@ -249,6 +285,14 @@ fn bound_service_records_correct_and_incorrect_responses_without_raw_data() {
     for (article, outcome) in [
         ("That's the right answer!", SubmissionOutcome::Correct),
         ("That's not the right answer.", SubmissionOutcome::Incorrect),
+        (
+            "That's not the right answer; your answer is too high.",
+            SubmissionOutcome::TooHigh,
+        ),
+        (
+            "That's not the right answer; your answer is too low.",
+            SubmissionOutcome::TooLow,
+        ),
         ("Unrecognized response.", SubmissionOutcome::Unknown),
     ] {
         let (base, worker) = serve(move |stream| {
@@ -259,7 +303,7 @@ fn bound_service_records_correct_and_incorrect_responses_without_raw_data() {
         let service = crate::application::submission::SubmissionService::new(
             SubmissionStore::at_root(directory.path().join("submissions")),
             crate::application::progress::StarStore::at_cache_root(directory.path()),
-            LocalTransport(AocHttpClient::for_test(&base).unwrap()),
+            LocalTransport(http(&base, &directory.path().join("network"))),
             || NOW,
         );
         let pending = service.prepare(target(), answer()).unwrap();
@@ -272,6 +316,8 @@ fn bound_service_records_correct_and_incorrect_responses_without_raw_data() {
         assert!(!persisted.contains(answer().as_str()));
         assert!(!persisted.contains(article));
         assert!(!persisted.contains(SESSION));
+        let network = std::fs::read_to_string(directory.path().join("network/state.json")).unwrap();
+        assert!(network.contains(r#""next_progress_at": 0,"#), "{network}");
     }
 }
 
@@ -303,4 +349,43 @@ fn retry_after_is_usable_when_rate_limit_body_is_truncated() {
         (SubmissionOutcome::Cooldown, 1200)
     );
     worker.join().unwrap();
+}
+
+#[test]
+fn invalid_response_after_sending_is_ambiguous() {
+    for reply in [
+        &b"not an HTTP response\r\n\r\n"[..],
+        &b"HTTP/1.1 200 OK\r\nContent-Length: 42\r\nConnection: close\r\n\r\nshort"[..],
+    ] {
+        let (base, worker) = serve(move |stream| stream.write_all(reply).unwrap());
+        let client = AocHttpClient::for_test(&base).unwrap();
+        assert_eq!(
+            client.post_answer(SESSION, target(), &answer()).err(),
+            Some(TransportError::Ambiguous)
+        );
+        worker.join().unwrap();
+    }
+}
+
+#[test]
+fn unsettled_request_prevents_even_connecting_for_submission() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("state.json"),
+        r#"{"schema_version":1,"state":{"next_request_at":1060,"next_progress_at":0,"blocked_until":0,"unsettled_since":1000}}"#,
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    assert_eq!(
+        http(&base, directory.path())
+            .post_answer(SESSION, target(), &answer())
+            .err(),
+        Some(NOT_SENT)
+    );
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
 }

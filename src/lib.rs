@@ -7,6 +7,7 @@ pub mod benchmark;
 pub use client::{
     error::ClientError,
     inputs::{InputSource, InputStore},
+    recover_requests,
 };
 
 #[cfg(feature = "client")]
