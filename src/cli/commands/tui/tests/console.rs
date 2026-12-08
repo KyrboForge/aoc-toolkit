@@ -50,8 +50,10 @@ fn console_keeps_the_exact_target_and_evicts_the_oldest_attempt() {
     let mut picker = loaded_picker();
     show_solver_result(&mut picker, 2, [Some("cached answer"), None]);
     let tasks = [
-        (RUN, b"displayed run\n".as_slice()),
-        (Request::Run((2025, 12), Some(1)), b"different part\n"),
+        (
+            Request::Run((2025, 12), Some(1)),
+            b"different part\n".as_slice(),
+        ),
         (Request::Test((2025, 12), None), b"different operation\n"),
     ];
     for (request, line) in tasks {
@@ -64,10 +66,27 @@ fn console_keeps_the_exact_target_and_evicts_the_oldest_attempt() {
         picker.finish_task(task);
     }
     press(&mut picker, CONSOLE);
+    let display = screen(&mut picker, 80, 20);
+    assert!(display.contains("Run 2025/12 Both"), "{display}");
+    assert!(display.contains("No captured output"), "{display}");
+    assert!(!display.contains("different operation"), "{display}");
+    let rerun = press(&mut picker, KeyCode::Char('R')).unwrap();
+    assert!(matches!(rerun, Request::Run((2025, 12), None)));
+    let attempt = task(rerun, |_| Ok(Update::Cancelled));
+    attempt
+        .output
+        .as_ref()
+        .unwrap()
+        .push(OutputStream::Stdout, b"displayed run\n");
+    picker.task_started(&attempt);
+    picker.finish_task(attempt);
+    assert!(screen(&mut picker, 80, 20).contains("displayed run"));
+    press(&mut picker, KeyCode::Esc);
+    press(&mut picker, CONSOLE);
     assert!(screen(&mut picker, 80, 20).contains("displayed run"));
     press(&mut picker, KeyCode::Esc);
     assert!(screen(&mut picker, 80, 20).contains("cached answer"));
-    for day in 1..=6 {
+    for day in 1..=8 {
         let task = task(Request::Run((2025, day), None), |_| Ok(Update::Cancelled));
         task.output
             .as_ref()
@@ -76,6 +95,18 @@ fn console_keeps_the_exact_target_and_evicts_the_oldest_attempt() {
         picker.task_started(&task);
         picker.finish_task(task);
     }
+    press(&mut picker, CONSOLE);
+    let display = screen(&mut picker, 80, 20);
+    assert!(display.contains("Run 2025/12 Both"), "{display}");
+    assert!(display.contains("No captured output"), "{display}");
+    assert!(!display.contains("displayed run"), "{display}");
+    assert!(!display.contains("latest attempt"), "{display}");
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('R')),
+        Some(Request::Run((2025, 12), None))
+    ));
+    press(&mut picker, KeyCode::Esc);
+    press(&mut picker, KeyCode::Esc);
     press(&mut picker, CONSOLE);
     assert!(screen(&mut picker, 80, 20).contains("latest attempt"));
 }

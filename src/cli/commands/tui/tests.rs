@@ -29,7 +29,8 @@ fn console_opens_while_busy_and_returns_to_the_result() {
     picker.handle_key(KeyCode::Char('l').into(), true);
     let console = screen(&mut picker, 28, 10);
     assert!(console.contains("Console"), "{console}");
-    assert!(console.contains("No execution output"), "{console}");
+    assert!(console.contains("Run 2025/12 Both"), "{console}");
+    assert!(console.contains("No captured output"), "{console}");
     press(&mut picker, KeyCode::Esc);
     assert!(screen(&mut picker, 80, 20).contains("synthetic answer"));
 }

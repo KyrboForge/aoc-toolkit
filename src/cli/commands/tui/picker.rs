@@ -302,11 +302,19 @@ impl Picker {
             return self.handle_console_key(code, busy);
         }
         if code == KeyCode::Char('l') {
-            let attempt = self
-                .result_target()
-                .and_then(|target| self.output.iter().find(|(stored, _)| *stored == target))
-                .or_else(|| self.output.back());
-            self.console = Some(Console::new(attempt.cloned()));
+            let selection = if let Some(target) = self.result_target() {
+                let log = self
+                    .output
+                    .iter()
+                    .find(|(stored, _)| *stored == target)
+                    .map(|(_, log)| log.clone());
+                Some((target, log))
+            } else {
+                self.output
+                    .back()
+                    .map(|(target, log)| (*target, Some(log.clone())))
+            };
+            self.console = Some(Console::new(selection));
             return None;
         }
         if code == KeyCode::Char('D')
@@ -574,7 +582,7 @@ impl Picker {
             if let Some(console) = &mut self.console
                 && console.target().is_none_or(|current| current == target)
             {
-                *console = Console::new(Some((target, log.clone())));
+                *console = Console::new(Some((target, Some(log.clone()))));
             }
         }
     }

@@ -41,23 +41,23 @@ struct Viewport {
 }
 
 pub(super) struct Console {
-    attempt: Option<(Target, OutputLog)>,
+    selection: Option<(Target, Option<OutputLog>)>,
     // Absent while following. A byte offset keeps wrapped rows anchored on resize.
     anchor: Option<Position>,
     viewport: Viewport,
 }
 
 impl Console {
-    pub fn new(attempt: Option<(Target, OutputLog)>) -> Self {
+    pub fn new(selection: Option<(Target, Option<OutputLog>)>) -> Self {
         Self {
-            attempt,
+            selection,
             anchor: None,
             viewport: Viewport::default(),
         }
     }
 
     pub fn target(&self) -> Option<Target> {
-        self.attempt.as_ref().map(|(target, _)| *target)
+        self.selection.as_ref().map(|(target, _)| *target)
     }
 
     pub fn scroll(&mut self, key: KeyCode) {
@@ -80,8 +80,16 @@ impl Console {
         let block = components::panel(theme, " Console ", true);
         let inner = block.inner(area);
         frame.render_widget(block, area);
-        let Some((target, log)) = &self.attempt else {
-            frame.render_widget(Paragraph::new("No execution output yet."), inner);
+        let Some((target, Some(log))) = &self.selection else {
+            let lines = if let Some(target) = self.target() {
+                vec![
+                    Line::styled(target_label(target), theme.accent),
+                    Line::raw("No captured output."),
+                ]
+            } else {
+                vec![Line::raw("No execution output yet.")]
+            };
+            frame.render_widget(Paragraph::new(lines), inner);
             return;
         };
         let view = &mut self.viewport;
@@ -140,6 +148,18 @@ impl Console {
     }
 }
 
+fn target_label(target: Target) -> String {
+    let (year, day) = target.puzzle;
+    let operation = match target.operation {
+        Operation::Run => "Run",
+        Operation::Test => "Test",
+    };
+    let part = target
+        .part
+        .map_or_else(|| "Both".to_owned(), |part| format!("P{part}"));
+    format!("{operation} {year}/{day:02} {part}")
+}
+
 fn heading(
     theme: Theme,
     target: Target,
@@ -149,14 +169,6 @@ fn heading(
     follow: bool,
     width: u16,
 ) -> Vec<Line<'static>> {
-    let (year, day) = target.puzzle;
-    let operation = match target.operation {
-        Operation::Run => "Run",
-        Operation::Test => "Test",
-    };
-    let part = target
-        .part
-        .map_or_else(|| "Both".to_owned(), |part| format!("P{part}"));
     let separator = theme.icons.separator;
     let (status, style) = match status {
         OutputStatus::Running => ("Running", theme.info),
@@ -168,7 +180,7 @@ fn heading(
     let status_separator = if width < 32 { " " } else { separator };
     vec![
         Line::styled(
-            format!("{operation} {year}/{day:02} {part}{separator}#{attempt}"),
+            format!("{}{separator}#{attempt}", target_label(target)),
             theme.accent,
         ),
         Line::from(vec![

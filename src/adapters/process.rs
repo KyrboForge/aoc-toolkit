@@ -1,5 +1,7 @@
 use std::collections::VecDeque;
 use std::io::{self, Read, Seek, SeekFrom};
+#[cfg(unix)]
+use std::os::fd::AsFd;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -227,8 +229,6 @@ pub(super) fn live_output_observing<T: Default + Send + 'static>(
         drain_pipes_until(readers_finished);
         interrupted |= cancelled.load(Ordering::Relaxed);
     }
-    // shortcut: Descendants that escaped the group can still hold inherited pipes open.
-    // Taking the captures revokes their readers' access to this phase's log.
     let stdout = stdout.take();
     let stderr = stderr.take();
     if matches!(stdout_mode, LiveStdout::Human) {
@@ -274,7 +274,8 @@ struct PipeReader<T> {
 
 impl<T: Default + Send + 'static> PipeReader<T> {
     fn spawn(
-        mut pipe: impl Read + Send + 'static,
+        #[cfg(unix)] mut pipe: impl Read + AsFd + Send + 'static,
+        #[cfg(not(unix))] mut pipe: impl Read + Send + 'static,
         log: Option<(OutputLog, OutputStream)>,
         observe: fn(&mut T, &[u8]),
     ) -> Self {
@@ -290,9 +291,30 @@ impl<T: Default + Send + 'static> PipeReader<T> {
         let thread = thread::spawn(move || {
             let mut chunk = [0; 8192];
             loop {
+                #[cfg(unix)]
+                let ready = {
+                    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+                    // This thread owns the read end. Polling bounds the wait even
+                    // when a descendant leaves the process group with a write end.
+                    poll(
+                        &mut [PollFd::new(&pipe, PollFlags::IN)],
+                        Some(&Timespec {
+                            tv_sec: 0,
+                            tv_nsec: 25_000_000,
+                        }),
+                    )
+                };
+                #[cfg(not(unix))]
                 let read = pipe.read(&mut chunk);
                 let mut guard = reader.lock().unwrap();
                 let Some(capture) = guard.as_mut() else { break };
+                #[cfg(unix)]
+                let read = match ready {
+                    Ok(0) | Err(rustix::io::Errno::INTR) => continue,
+                    Ok(_) => pipe.read(&mut chunk),
+                    Err(error) => Err(error.into()),
+                };
                 let bytes = match read {
                     Ok(0) => break,
                     Ok(size) => &chunk[..size],
@@ -315,7 +337,15 @@ impl<T: Default + Send + 'static> PipeReader<T> {
     }
 
     fn take(self) -> PipeCapture<T> {
-        self.capture.lock().unwrap().take().unwrap()
+        let capture = self.capture.lock().unwrap().take().unwrap();
+        // Unix readers see the revocation within one poll interval. A Windows read
+        // returns once every write end closes, which terminating the job does.
+        // shortcut: a Windows reader still blocked here is left detached, cancel its
+        // read if a process outside the job is ever seen holding the pipe.
+        if cfg!(unix) || self.thread.is_finished() {
+            self.thread.join().unwrap();
+        }
+        capture
     }
 }
 
@@ -640,6 +670,84 @@ pub(super) mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn escaped_descendants_lose_both_pipe_readers_after_each_attempt() {
+        // Isolate the pipes from concurrent tests' fork/exec windows.
+        let output = fixture_command()
+            .arg("--nocapture")
+            .env(LIVE_MODE, "check escaped pipes")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[cfg(unix)]
+    fn check_escaped_pipes() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        for mode in ["escaped", "escaped writing", "escaped"] {
+            let mut command = fixture_command();
+            command
+                .arg("--nocapture")
+                .env(LIVE_MODE, mode)
+                .env(FIXTURE_ADDRESS, listener.local_addr().unwrap().to_string());
+            let started = Instant::now();
+            let output = live_output(
+                command,
+                &AtomicBool::new(false),
+                &OutputLog::new(),
+                LiveStdout::Machine,
+            )
+            .unwrap()
+            .unwrap();
+            let elapsed = started.elapsed();
+            let mut descendant = accept_fixture(&listener).unwrap();
+            descendant
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            descendant.write_all(b"1").unwrap();
+            let mut broken = [0; 2];
+            descendant.read_exact(&mut broken).unwrap();
+            assert!(closed(&mut descendant));
+            assert!(output.status.success());
+            assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+            assert_eq!(broken, [1, 1], "the escaped writer still has a reader");
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn job_object_prevents_or_cleans_up_descendant_breakaway() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut command = fixture_command();
+        command
+            .arg("--nocapture")
+            .env(LIVE_MODE, "breakaway")
+            .env(FIXTURE_ADDRESS, listener.local_addr().unwrap().to_string());
+        let started = Instant::now();
+        let output = live_output(
+            command,
+            &AtomicBool::new(false),
+            &OutputLog::new(),
+            LiveStdout::Machine,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(output.status.success());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        if !output.stdout.ends_with(b"breakaway denied\n") {
+            let mut descendant = accept_fixture(&listener).unwrap();
+            assert!(closed(&mut descendant));
+        }
+    }
+
+    #[test]
     fn kills_lingering_descendant_and_preserves_success() {
         let (output, disconnected) = descendant_attempt(|_, _| {});
         assert!(output.unwrap().status.success());
@@ -746,6 +854,50 @@ pub(super) mod tests {
                 eprintln!("diagnostic tail");
                 std::process::exit(1);
             }
+            #[cfg(unix)]
+            "check escaped pipes" => check_escaped_pipes(),
+            #[cfg(unix)]
+            "escaped" | "escaped writing" => {
+                use std::os::unix::process::CommandExt;
+
+                let leaf_mode = if mode == "escaped" {
+                    "probe pipes"
+                } else {
+                    "probe busy pipe"
+                };
+                let _ = fixture_command()
+                    .arg("--nocapture")
+                    .env(LIVE_MODE, leaf_mode)
+                    .stdout(Stdio::inherit())
+                    .stderr(Stdio::inherit())
+                    .process_group(0)
+                    .spawn()
+                    .unwrap();
+                std::process::exit(0);
+            }
+            #[cfg(unix)]
+            "probe pipes" | "probe busy pipe" => probe_pipes(mode == "probe busy pipe"),
+            #[cfg(windows)]
+            "breakaway" => {
+                use std::os::windows::process::CommandExt;
+
+                const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+                match fixture_command()
+                    .arg("--nocapture")
+                    .env(LIVE_MODE, "inherited")
+                    .stdout(Stdio::inherit())
+                    .stderr(Stdio::inherit())
+                    .creation_flags(CREATE_BREAKAWAY_FROM_JOB)
+                    .spawn()
+                {
+                    Ok(_) => {}
+                    Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                        println!("breakaway denied");
+                    }
+                    Err(error) => panic!("unexpected breakaway error: {error}"),
+                }
+                std::process::exit(0);
+            }
             "descendant" => {
                 let mut leader = TcpStream::connect(env::var(FIXTURE_ADDRESS).unwrap()).unwrap();
                 leader
@@ -785,5 +937,29 @@ pub(super) mod tests {
             }
             _ => panic!("unexpected fixture mode"),
         }
+    }
+
+    #[cfg(unix)]
+    fn probe_pipes(write_continuously: bool) -> ! {
+        let mut socket = TcpStream::connect(env::var(FIXTURE_ADDRESS).unwrap()).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        if write_continuously {
+            thread::spawn(|| {
+                while io::stdout().write_all(b"descendant output\n").is_ok() {
+                    thread::sleep(Duration::from_millis(10));
+                }
+            });
+        }
+        if socket.read_exact(&mut [0]).is_ok() {
+            let stdout = io::stdout().write_all(b"late stdout\n");
+            let stderr = io::stderr().write_all(b"late stderr\n");
+            let broken = [stdout, stderr].map(|result| {
+                u8::from(result.is_err_and(|error| error.kind() == io::ErrorKind::BrokenPipe))
+            });
+            socket.write_all(&broken).unwrap();
+        }
+        std::process::exit(0);
     }
 }

@@ -46,10 +46,11 @@ compares files larger than 64 MiB by size and modification time.
 
 Press `l` on the dashboard, puzzle picker, result, or diagnostics screen to
 open the Console during or after a run or test. It opens the displayed result's
-attempt when available, or the latest attempt otherwise. The demo shows the
-empty state. The header shows the target, attempt number, status, elapsed time,
-and whether the view is following new output. Each row is labelled `out`
-(stdout) or `err` (stderr).
+attempt or an empty console naming its target if no output is retained.
+From screens without a result target, it opens the latest attempt. The demo
+shows the empty state. The header shows the target, attempt number, status,
+elapsed time, and whether the view is following new output. Each row is
+labelled `out` (stdout) or `err` (stderr).
 
 | Key | Action |
 | --- | --- |
@@ -74,11 +75,16 @@ memory for the TUI session and is never persisted by the Console.
 Rust stdout is line-buffered. Output from `print!` may wait for a newline or
 an explicit flush. Stdout and stderr are read separately, so their relative
 order is approximate. TUI tests run with `--nocapture`, and parallel tests may
-interleave their output. CLI `aoc test` keeps its existing behavior. Benchmarks
-do not stream output to the Console.
+interleave their output. Live test counts come from libtest summaries. Output
+that mimics a complete summary followed by a blank line and a harness header
+can skew the counts, as can custom Cargo targets with `harness = false`.
+CLI `aoc test` keeps its existing behavior. Benchmarks do not stream output to
+the Console.
 
-A helper process that keeps stdout or stderr open after a solver or test exits
-is stopped after a short grace period.
+If a helper keeps stdout or stderr open after a solver or test exits, the
+toolkit gives the pipes a short grace period to drain before terminating the
+process group or job and closing its read ends. Descendants that leave the
+Unix process group can survive this cleanup.
 
 ## Calendar legend
 

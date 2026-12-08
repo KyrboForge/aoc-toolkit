@@ -172,8 +172,10 @@ fn counts(stdout: &str) -> TestCounts {
 #[derive(Default)]
 struct Summaries {
     line: Vec<u8>,
+    line_truncated: bool,
     counts: TestCounts,
     pending: TestCounts,
+    awaiting_header: bool,
 }
 
 impl Summaries {
@@ -182,6 +184,7 @@ impl Summaries {
         // Uncaptured tests can put arbitrary text before the harness summary.
         for chunk in bytes.split_inclusive(|&byte| byte == b'\n') {
             const LIMIT: usize = 512;
+            self.line_truncated |= self.line.len() + chunk.len() > LIMIT;
             let chunk = &chunk[chunk.len().saturating_sub(LIMIT)..];
             let omit = (self.line.len() + chunk.len()).saturating_sub(LIMIT);
             self.line.drain(..omit);
@@ -194,24 +197,31 @@ impl Summaries {
 
     fn end_line(&mut self) {
         let line = String::from_utf8_lossy(&self.line);
-        // Cargo runs each libtest binary in turn. Its final summary supersedes
-        // any result lines printed by tests before the next harness starts.
-        if line
-            .trim_end()
-            .strip_prefix("running ")
-            .and_then(|line| {
-                line.strip_suffix(" tests")
-                    .or_else(|| line.strip_suffix(" test"))
-            })
-            .is_some_and(|count| count.parse::<usize>().is_ok())
-        {
-            self.finish_harness();
-        } else if let Some((_, summary)) = line.rsplit_once("test result: ")
+        // Cargo runs libtest harnesses sequentially. Only blank lines separate
+        // a real summary from the next harness header.
+        if let Some((_, summary)) = line.rsplit_once("test result: ")
             && let Some(counts) = harness_counts(summary)
         {
             self.pending = counts;
+            self.awaiting_header = true;
+        } else if self.line_truncated || !line.trim_end().is_empty() {
+            if self.awaiting_header
+                && !self.line_truncated
+                && line
+                    .trim_end()
+                    .strip_prefix("running ")
+                    .and_then(|line| {
+                        line.strip_suffix(" tests")
+                            .or_else(|| line.strip_suffix(" test"))
+                    })
+                    .is_some_and(|count| count.parse::<usize>().is_ok())
+            {
+                self.finish_harness();
+            }
+            self.awaiting_header = false;
         }
         self.line.clear();
+        self.line_truncated = false;
     }
 
     fn finish_harness(&mut self) {
@@ -433,6 +443,37 @@ profile = "release"
         assert!(report.process_success);
         assert_eq!(report.counts.passed, 0);
         assert!(report.diagnostics.contains("No tests found for part 1"));
+    }
+
+    #[test]
+    fn debug_output_does_not_close_a_harness() {
+        const HEADER: &str = "running 1 test\n";
+        const FAKE: &str = "test result: ok. 99 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
+        const REAL: &str = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
+
+        for debug in [
+            HEADER.to_owned(),
+            FAKE.to_owned(),
+            format!("{FAKE}debug output\n{HEADER}"),
+        ] {
+            let mut summaries = Summaries::default();
+            summaries.push(format!("{HEADER}{REAL}\n{HEADER}{debug}{REAL}").as_bytes());
+            assert_eq!(summaries.finish().passed, 2, "{debug:?}");
+        }
+    }
+
+    #[test]
+    fn reads_crlf_summaries_and_commits_the_last_one_at_eof() {
+        let mut summaries = Summaries::default();
+        summaries.push(concat!(
+            "running 1 test\r\n",
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\r\n",
+            "\r\n\r\n",
+            "running 2 tests\r\n",
+            "test result: FAILED. 0 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        ).as_bytes());
+        let counts = summaries.finish();
+        assert_eq!((counts.passed, counts.failed, counts.ignored), (1, 1, 1));
     }
 
     #[test]
