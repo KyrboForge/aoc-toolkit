@@ -15,6 +15,9 @@ use crate::application::{
 use super::{
     benchmark::{BenchmarkResultView, BenchmarkWorkspace, WorkspaceAction},
     console::Console,
+    palette::Palette,
+    settings::Settings,
+    support::Support,
     theme::Theme,
     watch::Watch,
     work::{Account, Operation, ProjectData, Request, Target, Task, Update},
@@ -45,8 +48,17 @@ pub(super) enum ResultView {
     Registry,
 }
 
+/// A screen or dialog on top of the current context; it owns the keyboard.
+pub(super) enum Overlay {
+    Palette(Palette),
+    Settings(usize),
+    Support(Support),
+}
+
 pub(super) struct Picker {
     pub demo: bool,
+    pub overlay: Option<Overlay>,
+    pub settings: Settings,
     pub theme: Theme,
     screen: Screen,
     pub last_target: Option<Target>,
@@ -88,6 +100,8 @@ impl Picker {
         }
         let mut picker = Self {
             demo,
+            overlay: None,
+            settings: Settings::default(),
             theme: Theme::default(),
             screen: if demo {
                 Screen::Puzzles
@@ -248,6 +262,10 @@ impl Picker {
             KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down
         ) || (self.console.is_some()
             && matches!(key.code, KeyCode::PageUp | KeyCode::PageDown));
+        if self.overlay.is_none() && self.opens_palette(key) {
+            self.overlay = Some(Overlay::Palette(Palette::default()));
+            return None;
+        }
         if key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
@@ -258,6 +276,9 @@ impl Picker {
                     && !self.benchmark.is_editing()))
         {
             return None;
+        }
+        if self.overlay.is_some() {
+            return self.handle_overlay_key(key, busy);
         }
         if key.code == KeyCode::Char('W') {
             if self.watch.take().is_some() {
@@ -271,17 +292,7 @@ impl Picker {
             };
         }
         if self.show_help {
-            match key.code {
-                KeyCode::Esc | KeyCode::Char('?') => {
-                    self.show_help = false;
-                    self.help_scroll = 0;
-                }
-                KeyCode::Up => self.help_scroll = self.help_scroll.saturating_sub(1),
-                KeyCode::Down => self.help_scroll = self.help_scroll.saturating_add(1),
-                KeyCode::PageUp => self.help_scroll = self.help_scroll.saturating_sub(6),
-                KeyCode::PageDown => self.help_scroll = self.help_scroll.saturating_add(6),
-                _ => {}
-            }
+            self.handle_help_key(key.code);
             return None;
         }
         if self.confirm_create {
@@ -291,6 +302,10 @@ impl Picker {
             } else {
                 None
             };
+        }
+
+        if self.open_overlay(key.code) {
+            return None;
         }
 
         if self.benchmark.open {
@@ -326,7 +341,7 @@ impl Picker {
         if self.result_view.is_some() {
             return self.handle_result_key(code, busy);
         }
-        if code == KeyCode::Tab {
+        if matches!(code, KeyCode::Tab | KeyCode::BackTab) {
             self.screen = match self.screen {
                 Screen::Dashboard => Screen::Puzzles,
                 Screen::Puzzles => Screen::Dashboard,
@@ -337,6 +352,59 @@ impl Picker {
             return self.handle_dashboard_key(code, busy);
         }
         self.handle_puzzle_key(code, busy)
+    }
+
+    fn open_overlay(&mut self, code: KeyCode) -> bool {
+        if self.benchmark.is_editing() {
+            return false;
+        }
+        self.overlay = match code {
+            KeyCode::Char(',') => Some(Overlay::Settings(0)),
+            KeyCode::Char('a') => Some(Overlay::Support(Support::default())),
+            _ => None,
+        };
+        self.overlay.is_some()
+    }
+
+    fn handle_overlay_key(&mut self, key: KeyEvent, busy: bool) -> Option<Request> {
+        match self.overlay {
+            Some(Overlay::Settings(row)) => {
+                self.handle_settings_key(key, row);
+                None
+            }
+            Some(Overlay::Support(support)) => self.handle_support_key(key, support, busy),
+            // Palette input is consumed by `route_input`.
+            Some(Overlay::Palette(_)) | None => None,
+        }
+    }
+
+    fn handle_help_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Esc | KeyCode::Char('?') => {
+                self.show_help = false;
+                self.help_scroll = 0;
+            }
+            KeyCode::Up => self.help_scroll = self.help_scroll.saturating_sub(1),
+            KeyCode::Down => self.help_scroll = self.help_scroll.saturating_add(1),
+            KeyCode::PageUp => self.help_scroll = self.help_scroll.saturating_sub(6),
+            KeyCode::PageDown => self.help_scroll = self.help_scroll.saturating_add(6),
+            _ => {}
+        }
+    }
+
+    fn opens_palette(&self, key: KeyEvent) -> bool {
+        let wanted = match key.code {
+            KeyCode::Char('k') => key.modifiers == KeyModifiers::CONTROL,
+            KeyCode::Char(':') => !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT),
+            _ => false,
+        };
+        wanted
+            && key.kind == KeyEventKind::Press
+            && !self.show_help
+            && !self.confirm_create
+            && !self.benchmark.is_editing()
     }
 
     fn handle_console_key(&mut self, code: KeyCode, busy: bool) -> Option<Request> {

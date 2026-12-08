@@ -52,6 +52,16 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, loadi
     // Keep the content and its cards at readable widths on very wide terminals.
     area.width = area.width.min(116);
     let [title, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+    let width = usize::from(title.width);
+    let mut heading = heading;
+    if let Some(pointer) = ["a Support Advent of Code", "a Support AoC"]
+        .into_iter()
+        .find(|pointer| heading.width() + pointer.len() < width)
+    {
+        let padding = width - heading.width() - pointer.len();
+        heading.spans.push(Span::raw(" ".repeat(padding.min(4))));
+        heading.spans.push(Span::styled(pointer, theme.muted));
+    }
     frame.render_widget(Paragraph::new(heading), title);
 
     let latest = days

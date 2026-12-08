@@ -7,6 +7,7 @@ use std::sync::{
     mpsc,
 };
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use crate::adapters::browser::SystemBrowser;
 use crate::application::{
@@ -114,6 +115,7 @@ pub(super) enum Request {
     Test(Puzzle, Option<u8>),
     Create(Puzzle),
     Open(Puzzle),
+    OpenUrl(String),
     Sync(usize),
     Fetch {
         puzzle: Puzzle,
@@ -156,6 +158,7 @@ impl Request {
             Self::Test(..) => "Running unit tests…",
             Self::Create(_) => "Creating solver files…",
             Self::Open(_) => "Opening puzzle…",
+            Self::OpenUrl(_) => "Opening browser…",
             Self::Sync(_) => "Refreshing verified stars…",
             Self::Fetch { force: true, .. } => "Refreshing puzzle input…",
             Self::Fetch { force: false, .. } => "Fetching puzzle input…",
@@ -237,6 +240,10 @@ impl Request {
                 SystemBrowser::open(&format!("https://adventofcode.com/{year}/day/{day}"))
                     .map_err(message)?;
                 Ok(Update::Notice("Puzzle opened in browser"))
+            }
+            Self::OpenUrl(url) => {
+                SystemBrowser::open(&url).map_err(message)?;
+                Ok(Update::Notice("Link opened in browser"))
             }
             Self::Fetch {
                 puzzle: (year, day),
@@ -519,6 +526,7 @@ pub(super) enum Update {
 pub(super) struct Task {
     pub request: Request,
     pub output: Option<OutputLog>,
+    pub started: Instant,
     cancelled: Arc<AtomicBool>,
     updates: mpsc::Receiver<Update>,
     handle: JoinHandle<Result<Update, String>>,
@@ -538,6 +546,7 @@ impl Task {
         Ok(Self {
             request,
             output,
+            started: Instant::now(),
             cancelled,
             updates: rx,
             handle,
@@ -632,6 +641,7 @@ pub(super) mod tests {
         Task {
             output: request.target().map(|_| OutputLog::new()),
             request,
+            started: std::time::Instant::now(),
             cancelled,
             updates,
             handle: thread::spawn(move || job(&flag)),

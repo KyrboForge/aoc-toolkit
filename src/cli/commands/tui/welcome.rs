@@ -12,6 +12,7 @@ use crate::cli::error::CliError;
 
 use super::{
     components::{badge, dialog, panel},
+    settings::Settings,
     should_quit,
     theme::Theme,
 };
@@ -23,13 +24,17 @@ struct Form {
 }
 
 /// Returns whether to also install privacy hooks, or `None` to leave without initializing.
+fn user_theme() -> Theme {
+    Settings::from_user(false).theme()
+}
+
 pub(super) fn choose_init(cwd: &Path) -> Result<Option<bool>, CliError> {
-    with_terminal(|terminal| event_loop(terminal, cwd, Theme::from_env()))
+    with_terminal(|terminal| event_loop(terminal, cwd, user_theme()))
 }
 
 /// Reports a failed hook install; returns whether to go on into the TUI.
 pub(super) fn continue_without_hooks(error: &CliError) -> Result<bool, CliError> {
-    let theme = Theme::from_env();
+    let theme = user_theme();
     let reason = error.to_string();
     with_terminal(|terminal| {
         loop {

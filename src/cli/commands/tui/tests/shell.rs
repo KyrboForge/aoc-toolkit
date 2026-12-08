@@ -1,0 +1,221 @@
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{Terminal, backend::TestBackend};
+
+use super::super::{
+    Flow, dispatch_key,
+    picker::{Overlay, Picker},
+    settings::{IconChoice, Settings, ThemeChoice},
+    view,
+    work::{Request, Task, Update, tests::task},
+};
+use super::{ascii_theme, loaded_picker, press, screen};
+
+fn send(picker: &mut Picker, running: Option<&Task>, key: impl Into<KeyEvent>) -> Flow {
+    dispatch_key(picker, running, key.into(), |_| {
+        panic!("nothing should be copied")
+    })
+}
+
+fn request(flow: Flow) -> Option<Request> {
+    match flow {
+        Flow::Continue(request) => request,
+        Flow::Quit => panic!("unexpected quit"),
+    }
+}
+
+fn type_text(picker: &mut Picker, running: Option<&Task>, text: &str) {
+    for ch in text.chars() {
+        assert!(request(send(picker, running, KeyCode::Char(ch))).is_none());
+    }
+}
+
+fn control(ch: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
+}
+
+#[test]
+fn palette_runs_the_same_request_as_the_key() {
+    for open in [control('k'), KeyCode::Char(':').into()] {
+        let mut picker = loaded_picker();
+        send(&mut picker, None, open);
+        type_text(&mut picker, None, "native tests");
+        let frame = screen(&mut picker, 80, 20);
+        assert!(frame.contains("Run native tests"), "{frame}");
+        assert!(matches!(
+            request(send(&mut picker, None, KeyCode::Enter)),
+            Some(Request::Test((2025, 12), _))
+        ));
+        assert!(picker.overlay.is_none());
+    }
+}
+
+#[test]
+fn palette_text_never_quits_cancels_or_copies() {
+    let mut picker = loaded_picker();
+    let running = task(Request::Run((2025, 12), None), |_| {
+        Ok(Update::Notice("done"))
+    });
+    send(&mut picker, Some(&running), control('k'));
+    type_text(&mut picker, Some(&running), "qxc12");
+    assert!(!running.is_cancelled());
+    assert!(screen(&mut picker, 60, 16).contains("No matching action"));
+    send(&mut picker, Some(&running), KeyCode::Esc);
+    assert!(picker.overlay.is_none() && !running.is_cancelled());
+
+    send(&mut picker, Some(&running), control('k'));
+    assert!(matches!(
+        send(&mut picker, Some(&running), control('c')),
+        Flow::Quit
+    ));
+    send(&mut picker, Some(&running), KeyCode::Esc);
+    send(&mut picker, Some(&running), control('k'));
+    type_text(&mut picker, Some(&running), "cancel running");
+    send(&mut picker, Some(&running), KeyCode::Enter);
+    assert!(running.is_cancelled());
+}
+
+#[test]
+fn palette_lists_unavailable_actions_without_running_them() {
+    let mut picker = Picker::new(true);
+    send(&mut picker, None, control('k'));
+    type_text(&mut picker, None, "fetch");
+    let frame = screen(&mut picker, 80, 20);
+    assert!(
+        frame.contains("Fetch input (unavailable: demo mode)"),
+        "{frame}"
+    );
+    assert!(request(send(&mut picker, None, KeyCode::Enter)).is_none());
+    assert!(matches!(picker.overlay, Some(Overlay::Palette(_))));
+}
+
+#[test]
+fn palette_selection_wraps_and_stays_visible_on_small_terminals() {
+    let mut picker = loaded_picker();
+    picker.theme = ascii_theme();
+    send(&mut picker, None, control('k'));
+    send(&mut picker, None, KeyCode::BackTab);
+    let frame = screen(&mut picker, 28, 10);
+    assert!(frame.contains("Support Advent"), "{frame}");
+    assert!(frame.is_ascii(), "{frame}");
+}
+
+#[test]
+fn shift_tab_switches_screens_like_tab() {
+    let mut picker = loaded_picker();
+    press(&mut picker, KeyCode::BackTab);
+    assert!(picker.is_dashboard());
+    press(&mut picker, KeyCode::BackTab);
+    assert!(!picker.is_dashboard());
+}
+
+#[test]
+fn settings_are_saved_and_environment_wins() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("nested").join("tui.toml");
+    let mut picker = loaded_picker();
+    picker.settings = Settings::load(Some(path.clone()), BTreeMap::new(), true);
+    press(&mut picker, KeyCode::Char(','));
+    press(&mut picker, KeyCode::Right);
+    press(&mut picker, KeyCode::Tab);
+    press(&mut picker, KeyCode::Left);
+    assert!(screen(&mut picker, 80, 20).contains("Icons           ascii"));
+    assert!(screen(&mut picker, 80, 20).is_ascii());
+    press(&mut picker, KeyCode::Esc);
+    assert!(picker.overlay.is_none());
+
+    let loaded = Settings::load(Some(path.clone()), BTreeMap::new(), true);
+    assert_eq!(loaded.saved.theme, ThemeChoice::Terminal);
+    assert_eq!(loaded.saved.icons, IconChoice::Ascii);
+    assert!(loaded.saved.mouse && loaded.warning.is_none());
+
+    let env = BTreeMap::from([
+        ("AOC_ICONS", "unicode".to_owned()),
+        ("NO_COLOR", "1".to_owned()),
+        ("AOC_REDUCED_MOTION", "1".to_owned()),
+    ]);
+    let overridden = Settings::load(Some(path), env, true);
+    assert_eq!(overridden.theme().icons.busy, "●");
+    assert_eq!(overridden.theme().success.fg, None);
+    assert!(overridden.reduced_motion());
+}
+
+#[test]
+fn unreadable_preferences_warn_and_read_only_settings_never_write() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("tui.toml");
+    std::fs::write(&path, "theme = 12").unwrap();
+    let mut picker = Picker::new(true);
+    picker.settings = Settings::load(Some(path.clone()), BTreeMap::new(), false);
+    press(&mut picker, KeyCode::Char(','));
+    press(&mut picker, KeyCode::Enter);
+    let frame = screen(&mut picker, 80, 20);
+    assert!(frame.contains("Preferences unreadable"), "{frame}");
+    assert!(frame.contains("Demo mode"), "{frame}");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "theme = 12");
+}
+
+#[test]
+fn busy_spinner_moves_unless_motion_is_reduced() {
+    let theme = ascii_theme();
+    assert_ne!(
+        theme.spinner(Duration::ZERO),
+        theme.spinner(Duration::from_millis(100))
+    );
+    let mut running = task(Request::Load, |_| Ok(Update::Notice("done")));
+    running.started -= Duration::from_secs(60);
+    let mut picker = loaded_picker();
+    picker.theme = theme;
+    let frame = |picker: &mut Picker| {
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        terminal
+            .draw(|frame| view::draw(frame, picker, Some(&running)))
+            .unwrap();
+        format!("{:?}", terminal.backend().buffer())
+    };
+    assert!(!frame(&mut picker).contains("* Loading"));
+    picker.settings = Settings::load(
+        None,
+        BTreeMap::from([("AOC_REDUCED_MOTION", "1".to_owned())]),
+        false,
+    );
+    assert!(frame(&mut picker).contains("* Loading"));
+}
+
+#[test]
+fn support_screen_opens_links_only_on_request() {
+    let mut picker = loaded_picker();
+    press(&mut picker, KeyCode::Char('a'));
+    let frame = screen(&mut picker, 100, 30);
+    for expected in [
+        "Eric Wastl",
+        "We build the tools. Eric makes the magic happen.",
+        "not to AoC Toolkit or KyrboForge",
+        "https://adventofcode.com/support",
+        "https://adventofcode.com/2025/sponsors",
+    ] {
+        assert!(frame.contains(expected), "{expected}: {frame}");
+    }
+    press(&mut picker, KeyCode::Down);
+    let narrow = screen(&mut picker, 28, 10);
+    assert!(narrow.contains("/support"), "{narrow}");
+    assert!(matches!(
+        press(&mut picker, KeyCode::Enter),
+        Some(Request::OpenUrl(url)) if url == "https://adventofcode.com/support"
+    ));
+
+    let mut demo = Picker::new(true);
+    press(&mut demo, KeyCode::Char('a'));
+    assert!(press(&mut demo, KeyCode::Enter).is_none());
+    assert!(screen(&mut demo, 80, 24).contains("does not open a browser"));
+}
+
+#[test]
+fn dashboard_points_to_support() {
+    let mut picker = loaded_picker();
+    press(&mut picker, KeyCode::Tab);
+    let frame = screen(&mut picker, 120, 40);
+    assert!(frame.contains("a Support Advent of Code"), "{frame}");
+}

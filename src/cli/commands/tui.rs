@@ -1,10 +1,14 @@
+mod actions;
 mod benchmark;
 mod calendar;
 mod components;
 mod console;
 mod dashboard;
+mod palette;
 mod picker;
 mod result;
+mod settings;
+mod support;
 mod theme;
 mod view;
 mod watch;
@@ -60,7 +64,11 @@ pub(crate) fn execute(demo: bool) -> Result<(), CliError> {
     };
 
     let mut picker = Picker::new(demo);
-    picker.theme = theme::Theme::from_env();
+    picker.settings = settings::Settings::from_user(demo);
+    picker.theme = picker.settings.theme();
+    if let Some(warning) = &picker.settings.warning {
+        picker.notice.clone_from(warning);
+    }
     let mut task = None;
     let result = event_loop(&mut terminal, &mut picker, project.as_ref(), &mut task);
     let monitor = stop_work(&mut picker, task.as_ref());
@@ -138,17 +146,14 @@ fn event_loop(
             }
         }
         if let Event::Key(key) = event::read()? {
-            if should_quit(key) {
-                return Ok(());
-            }
-            if task.is_none()
-                && handle_copy(picker, key, |answer| {
-                    copy_answer(&mut clipboard, answer).is_ok()
-                })
-            {
-                continue;
-            }
-            if let Some(request) = handle_task_key(picker, task.as_ref(), key)
+            let flow = dispatch_key(picker, task.as_ref(), key, |answer| {
+                copy_answer(&mut clipboard, answer).is_ok()
+            });
+            let request = match flow {
+                Flow::Quit => return Ok(()),
+                Flow::Continue(request) => request,
+            };
+            if let Some(request) = request
                 && task.is_none()
                 && let Some(project) = project
             {
@@ -158,6 +163,30 @@ fn event_loop(
     }
 }
 
+enum Flow {
+    Quit,
+    Continue(Option<Request>),
+}
+
+/// The single path for keyboard input, including palette-chosen actions.
+fn dispatch_key(
+    picker: &mut Picker,
+    task: Option<&Task>,
+    key: KeyEvent,
+    copy: impl FnOnce(&str) -> bool,
+) -> Flow {
+    let Some(key) = picker.route_input(key, task) else {
+        return Flow::Continue(None);
+    };
+    if should_quit(key) {
+        return Flow::Quit;
+    }
+    if task.is_none() && handle_copy(picker, key, copy) {
+        return Flow::Continue(None);
+    }
+    Flow::Continue(handle_task_key(picker, task, key))
+}
+
 fn start_task(picker: &mut Picker, project: &Arc<Project>, request: Request) -> io::Result<Task> {
     let task = Task::spawn(Arc::clone(project), request)?;
     picker.task_started(&task);
@@ -165,7 +194,9 @@ fn start_task(picker: &mut Picker, project: &Arc<Project>, request: Request) -> 
 }
 
 fn handle_task_key(picker: &mut Picker, task: Option<&Task>, key: KeyEvent) -> Option<Request> {
-    if let Some(active) = task.filter(|task| should_cancel_task(&task.request, key)) {
+    if let Some(active) =
+        task.filter(|task| picker.overlay.is_none() && should_cancel_task(&task.request, key))
+    {
         active.cancel();
         if active.request.is_benchmark() {
             picker.benchmark.mark_cancelling();
@@ -188,7 +219,7 @@ fn handle_task_key(picker: &mut Picker, task: Option<&Task>, key: KeyEvent) -> O
 }
 
 fn handle_copy(picker: &mut Picker, key: KeyEvent, copy: impl FnOnce(&str) -> bool) -> bool {
-    if key.kind != KeyEventKind::Press || !key.modifiers.is_empty() {
+    if key.kind != KeyEventKind::Press || !key.modifiers.is_empty() || picker.overlay.is_some() {
         return false;
     }
     let Some((part, answer)) = picker.copy_target(key.code) else {
