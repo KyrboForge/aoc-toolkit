@@ -93,6 +93,9 @@ fn benchmark_tabs_and_rows_select_through_the_drawn_regions() {
     use super::super::benchmark::{BenchmarkTab, config::RunFocus};
 
     let mut picker = Picker::new(true);
+    for _ in 0..4 {
+        press(&mut picker, KeyCode::Down);
+    }
     let frame = screen(&mut picker, 100, 28);
     assert!(click(&mut picker, None, find(&frame, "Benchmark")).is_none());
     assert!(picker.benchmark.open);
@@ -114,6 +117,19 @@ fn benchmark_tabs_and_rows_select_through_the_drawn_regions() {
     assert_eq!(picker.benchmark.history.list_state.selected(), Some(1));
     assert_eq!(picker.benchmark.tab, BenchmarkTab::History);
     assert_eq!(picker.benchmark.puzzle, puzzle);
+
+    let compact = screen(&mut picker, 50, 20);
+    assert!(!compact.contains("COMPARABILITY"), "{compact}");
+    let first = picker
+        .mouse
+        .hits
+        .borrow()
+        .iter()
+        .find_map(|&(area, hit)| (hit == Hit::BenchmarkHistory(0)).then_some(area))
+        .unwrap();
+    assert_ne!(area, first);
+    assert!(click(&mut picker, None, (first.x, first.y)).is_none());
+    assert_eq!(picker.benchmark.history.list_state.selected(), Some(0));
 }
 
 #[test]
@@ -182,10 +198,13 @@ fn calendar_cells_select_the_drawn_day_at_every_size() {
             .collect();
         assert_eq!(cells.len(), picker.days.len(), "{width}x{height}");
         for &(area, index) in &cells {
-            let text: String = [0, 1]
-                .map(|dx| buffer[Position::new(area.x + dx, area.y)].symbol())
-                .concat();
-            assert_eq!(text, format!("{:02}", picker.days[index].day));
+            let text: String = (area.x..area.right())
+                .map(|x| buffer[Position::new(x, area.y)].symbol())
+                .collect();
+            assert!(
+                text.contains(&format!("{:02}", picker.days[index].day)),
+                "{text}"
+            );
         }
         let (area, index) = cells[2];
         assert!(click(&mut picker, None, (area.x + 1, area.y)).is_none());
@@ -199,7 +218,7 @@ fn rows_select_without_running() {
     for width in [60, 100] {
         let mut picker = loaded_picker();
         let frame = screen(&mut picker, width, 30);
-        assert!(click(&mut picker, None, find(&frame, "Day 10 ")).is_none());
+        assert!(click(&mut picker, None, find(&frame, "10  No solver")).is_none());
         assert_eq!(selected_day(&picker), 10);
         press(&mut picker, KeyCode::Enter);
         let frame = screen(&mut picker, width, 30);
@@ -243,28 +262,50 @@ fn clicks_during_a_task_leave_it_and_its_target_alone() {
         .draw(|frame| view::draw(frame, &mut picker, Some(&running)))
         .unwrap();
     assert!(!hits(&picker).contains(&Hit::Key(KeyCode::Char('r'))));
-    assert!(click(&mut picker, Some(&running), find(&frame, "Day 10 ")).is_none());
+    assert!(click(&mut picker, Some(&running), find(&frame, "10  No solver")).is_none());
     assert!(!running.is_cancelled());
     assert!(matches!(running.request, Request::Run((2025, 12), None)));
 }
 
 #[test]
+fn benchmark_run_chip_dispatches_the_same_request_as_enter() {
+    for (width, height) in [(50, 20), (100, 30)] {
+        let mut picker = loaded_picker();
+        press(&mut picker, KeyCode::Char('b'));
+        let frame = screen(&mut picker, width, height);
+        assert!(matches!(
+            click(&mut picker, None, find(&frame, "Run benchmark")),
+            Some(Request::Benchmark(_))
+        ));
+    }
+}
+
+#[test]
 fn palette_rows_run_like_enter_and_cover_what_is_below() {
     let mut picker = loaded_picker();
-    press(&mut picker, KeyCode::Char(':'));
-    let frame = screen(&mut picker, 100, 40);
-    assert!(
-        hits(&picker)
-            .iter()
-            .all(|hit| matches!(hit, Hit::Palette(_) | Hit::Key(KeyCode::Esc))),
-        "{:?}",
-        hits(&picker)
-    );
-    assert!(matches!(
-        click(&mut picker, None, find(&frame, "Run native tests")),
-        Some(Request::Test((2025, 12), _))
-    ));
-    assert!(picker.overlay.is_none());
+    for (width, height) in [(50, 20), (100, 40)] {
+        press(&mut picker, KeyCode::Char(':'));
+        let frame = screen(&mut picker, width, height);
+        assert!(
+            frame
+                .lines()
+                .any(|line| line.contains("Search actions:") && line.contains("Esc Close")),
+            "{frame}"
+        );
+        assert!(frame.contains("nothing to cancel"), "{frame}");
+        assert!(
+            hits(&picker)
+                .iter()
+                .all(|hit| matches!(hit, Hit::Palette(_) | Hit::Key(KeyCode::Esc))),
+            "{:?}",
+            hits(&picker)
+        );
+        assert!(matches!(
+            click(&mut picker, None, find(&frame, "Run native tests")),
+            Some(Request::Test((2025, 12), _))
+        ));
+        assert!(picker.overlay.is_none());
+    }
 }
 
 #[test]
@@ -272,7 +313,7 @@ fn settings_rows_change_and_turning_mouse_off_stops_input() {
     let mut picker = loaded_picker();
     press(&mut picker, KeyCode::Char(','));
     let frame = screen(&mut picker, 80, 24);
-    click(&mut picker, None, find(&frame, "Theme "));
+    click(&mut picker, None, find(&frame, "◀ auto ▶"));
     assert_ne!(picker.settings.saved.theme, ThemeChoice::Auto);
     click(&mut picker, None, find(&frame, "Mouse "));
     assert!(!picker.settings.saved.mouse);
@@ -326,4 +367,96 @@ fn only_clicks_and_wheel_are_worth_a_redraw() {
     ] {
         assert!(!mouse::is_noise(&Event::Mouse(event(kind, (0, 0)))));
     }
+}
+
+#[test]
+fn resizing_replaces_day_and_chip_hit_rectangles() {
+    let mut picker = loaded_picker();
+    press(&mut picker, KeyCode::Tab);
+    let mut terminal = Terminal::new(TestBackend::new(120, 38)).unwrap();
+    terminal
+        .draw(|frame| view::draw(frame, &mut picker, None))
+        .unwrap();
+    let area_for = |picker: &Picker, hit| {
+        picker
+            .mouse
+            .hits
+            .borrow()
+            .iter()
+            .find_map(|&(area, item)| (item == hit).then_some(area))
+            .unwrap()
+    };
+    let wide_day = area_for(&picker, Hit::Day(11));
+    let wide_tab = area_for(&picker, Hit::Key(KeyCode::Tab));
+    terminal.backend_mut().resize(50, 20);
+    terminal
+        .draw(|frame| view::draw(frame, &mut picker, None))
+        .unwrap();
+    let compact_day = area_for(&picker, Hit::Day(11));
+    let compact_tab = area_for(&picker, Hit::Key(KeyCode::Tab));
+    assert_ne!(wide_day, compact_day);
+    assert_ne!(wide_tab, compact_tab);
+    assert!(
+        picker
+            .mouse
+            .hits
+            .borrow()
+            .iter()
+            .all(|(area, _)| area.right() <= 50 && area.bottom() <= 20)
+    );
+    assert!(click(&mut picker, None, (compact_day.x, compact_day.y)).is_none());
+    assert_eq!(picker.puzzle(), Some((2025, 12)));
+    assert!(picker.is_dashboard());
+    assert!(click(&mut picker, None, (compact_tab.x, compact_tab.y)).is_none());
+    assert!(!picker.is_dashboard());
+}
+
+#[test]
+fn palette_action_hit_regions_follow_resized_rows() {
+    let mut picker = loaded_picker();
+    press(&mut picker, KeyCode::Char(':'));
+    let wide = screen(&mut picker, 120, 38);
+    let old = find(&wide, "Open day details");
+    let compact = screen(&mut picker, 50, 20);
+    let current = find(&compact, "Open day details");
+    assert_ne!(old, current);
+    let cancelled = find(&compact, "Cancel running task");
+    assert!(click(&mut picker, None, cancelled).is_none());
+    assert!(matches!(picker.overlay, Some(Overlay::Palette(_))));
+    assert!(click(&mut picker, None, current).is_none());
+    assert!(picker.overlay.is_none());
+    assert!(picker.panel == Panel::Parts);
+}
+
+#[test]
+fn benchmark_config_hit_regions_follow_wide_results_and_compact_form() {
+    use super::super::benchmark::config::RunFocus;
+
+    let mut picker = Picker::new(true);
+    picker.benchmark.open_for((2026, 12), Some(2));
+    press(&mut picker, KeyCode::Enter);
+    let wide = screen(&mut picker, 120, 38);
+    let large_warmup = find(&wide, "Warmup [10]");
+    let large_iterations = find(&wide, "Iterations [100]");
+    assert_eq!(large_warmup.1, large_iterations.1);
+    assert_ne!(large_warmup.0, large_iterations.0);
+    assert!(click(&mut picker, None, large_warmup).is_none());
+    assert_eq!(picker.benchmark.run_focus, RunFocus::Warmup);
+
+    let compact = screen(&mut picker, 50, 20);
+    let compact_iterations = find(&compact, "Iterations:");
+    assert_ne!(large_iterations, compact_iterations);
+    assert!(click(&mut picker, None, compact_iterations).is_none());
+    assert_eq!(picker.benchmark.run_focus, RunFocus::Iterations);
+
+    let wide = screen(&mut picker, 120, 38);
+    assert!(wide.contains("› Iterations [100]"), "{wide}");
+    press(&mut picker, KeyCode::Char('e'));
+    let editing = screen(&mut picker, 120, 38);
+    assert!(editing.contains("› Iterations [100_]"), "{editing}");
+    assert!(
+        !hits(&picker)
+            .iter()
+            .any(|hit| matches!(hit, Hit::BenchmarkFocus(_)))
+    );
 }

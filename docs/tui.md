@@ -24,13 +24,14 @@ makes no Advent of Code request.
 ### Dashboard
 
 The dashboard shows the year selected in Puzzles, which starts at the current
-edition, and `s` syncs that year. It has totals (verified stars, days run, solvers,
-unlocked days), a verified star bar, the season calendar and an activity panel
-with the latest or selected puzzle and its last run and test. Warnings have
-their own space above the dashboard details. Use `PgUp` / `PgDn` to scroll
-long warnings in a compact terminal. When there is room the dashboard also
-lists registered and unregistered counts, unfinished
-puzzles, input cache status and up to five recent executions from this session.
+edition, and `s` syncs that year. The heading counts unlocked days. Below it are
+totals (verified stars, days with both parts verified, days run, solvers), a
+verified season progress bar and the season calendar. A wide terminal adds
+panels for the selected puzzle (availability, solver, input cache and verified
+stars), up to three recent executions from this session and a Support Advent of
+Code note. Smaller terminals show a shorter form and drop what does not fit.
+Warnings have their own space above the dashboard details. Use `PgUp` / `PgDn`
+to scroll long warnings in a compact terminal.
 
 Verified stars read `?` while no part is known (for example without a cached
 snapshot) and `N+` when only some parts are known.
@@ -52,7 +53,7 @@ the solver returned it. Cards sit side by side when wide, stack when there is
 height, and otherwise show the selected part only. `1` / `2` copy a part's
 answer and `c` copies the selected or only available one. `d` reopens the
 result or diagnostics. A failed or cancelled attempt leaves the last successful
-answer and time for each affected part visible with a **Stale** label. If only
+answer and time for each affected part visible, marked `STALE`. If only
 one part fails in a both-parts run, the other part shows its fresh result. This
 works across single-part and both-parts runs. The result view scrolls through
 the latest attempt's outcome and diagnostics and any retained answers. `R` and
@@ -61,11 +62,12 @@ local execution only; stars come from Advent of Code.
 
 ## Command palette
 
-`Ctrl+K` or `:` opens a list of the current screen's actions. Type to filter,
-Up / Down or Tab / Shift+Tab to select, Enter to run, and Esc or `Ctrl+K` to
-close. An unavailable action stays listed with the reason. A palette entry does
-exactly what its key does. The palette does not open over help, the create
-confirmation or a benchmark field being edited.
+`Ctrl+K` or `:` opens the current screen's actions. Type to filter. Opening the
+palette or changing the query selects the first available match. Unavailable
+actions stay listed with their reasons. Use Up, Down, Tab or Shift+Tab to select,
+Enter to run, and Esc or `Ctrl+K` to close. Each action uses its usual shortcut.
+The palette stays closed over help, create confirmation, and while editing a
+benchmark field.
 
 ## Keyboard shortcuts
 
@@ -171,7 +173,7 @@ wins over automatic detection. Settings marks an overridden row with
 
 | Variable | Effect |
 | --- | --- |
-| `AOC_THEME` | `catppuccin` (dark RGB palette), `terminal` (named ANSI colors on the terminal's background) or `mono` (text emphasis only). Other values are ignored. |
+| `AOC_THEME` | `catppuccin` (the dark RGB "AoC Winter" palette), `terminal` (named ANSI colors on the terminal's background) or `mono` (text emphasis only). Other values are ignored. |
 | `NO_COLOR` | Non-empty selects `mono`, unless `AOC_THEME` has a supported value. |
 | `AOC_ICONS` | `unicode` or `ascii`. Other values are ignored. |
 | `AOC_REDUCED_MOTION` | Non-empty overrides the saved value: `0` or `false` keeps motion, anything else reduces it. |
@@ -280,8 +282,8 @@ Unix process group can survive this cleanup.
 ## Calendar legend
 
 Each calendar cell shows the day number, one local status marker, and two
-verified star slots in part order. The puzzle picker uses the same markers at
-the end of each day row.
+verified star slots in part order. Wide cells add a word after the marker. The
+puzzle picker lists each day's solver status and star slots.
 
 | Local status | Unicode | ASCII |
 | --- | --- | --- |
@@ -363,11 +365,11 @@ has no solver. Do not press `s`, `f` or `F`.
    `stty -g` lines should match.
 
 The [review screenshots](assets/review/) were captured on macOS at 50x20,
-100x30 and 160x45 from the real binary in a pseudoterminal, using the demo
+100x30, 120x38 and 160x45 from the real binary in a pseudoterminal, using the demo
 sandbox and synthetic data. A terminal emulation library drew them, so fonts,
 colors and glyph widths can differ in your terminal.
 
-## Still open for issue #57
+## Known limitations
 
 - Live submission stays disabled; see [before live submission](submission.md#before-live-submission).
 - No toasts, transitions or new-star celebration; the spinner is the only motion.

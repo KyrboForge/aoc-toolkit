@@ -4,22 +4,20 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
-    text::{Line, Text},
+    text::{Line, Span, Text},
     widgets::{List, ListState, Paragraph, Wrap},
 };
 
 use super::{
-    components::panel,
+    components::{dialog_area, filled_panel},
     picker::{Overlay, Picker},
     work::Request,
 };
 
-const COPY: [&str; 4] = [
-    "AoC Toolkit wouldn't exist without Advent of Code and the incredible work of Eric Wastl.",
-    "If this toolkit makes your Advent of Code experience a little better, consider supporting the person who makes the adventure possible in the first place.",
-    "We build the tools. Eric makes the magic happen.",
-    "Support goes to Eric and Advent of Code, not to AoC Toolkit or KyrboForge.",
-];
+const CREDIT: &str = "AoC Toolkit exists thanks to Advent of Code and the work of Eric Wastl.";
+const MOTTO: &str = "We build the tools. Eric makes the magic happen.";
+const NOTICE: &str = "Support goes to Eric and Advent of Code, not to AoC Toolkit or KyrboForge.";
+const LINK_LABELS: [&str; 3] = ["Visit Advent of Code", "Support Eric", "Official sponsors"];
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Support {
@@ -71,35 +69,73 @@ impl Picker {
 
 pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, support: Support, area: Rect) {
     let theme = picker.theme;
-    let block = panel(theme, " Support Advent of Code ", true);
+    let width = area.width.min(90);
+    let block = filled_panel(theme, " Support Advent of Code ", true);
+    let text_width = block.inner(Rect { width, ..area }).width;
+    let link_width = usize::from(text_width)
+        .saturating_sub(Span::raw(theme.icons.highlight).width())
+        .max(1);
+    let items = links(picker.year)
+        .into_iter()
+        .zip(LINK_LABELS)
+        .map(|(url, label)| {
+            let mut lines = Vec::new();
+            if link_width >= 22 + url.len() {
+                lines.push(Line::from(vec![
+                    Span::styled(format!("{label:<20}  "), theme.info.bold()),
+                    Span::styled(url, theme.muted),
+                ]));
+            } else {
+                if width >= 45 {
+                    lines.push(Line::styled(label, theme.info.bold()));
+                }
+                // URLs are ASCII and must remain readable at narrow widths.
+                lines.extend(url.as_bytes().chunks(link_width).map(|row| {
+                    Line::styled(String::from_utf8_lossy(row).into_owned(), theme.info)
+                }));
+            }
+            Text::from(lines)
+        })
+        .collect::<Vec<_>>();
+    let heights: Vec<_> = items
+        .iter()
+        .map(|item| u16::try_from(item.height()).unwrap_or(u16::MAX))
+        .collect();
+    let links_height = heights.iter().sum::<u16>();
+
+    let spacious = area.height >= 20 && width >= 64;
+    let mut copy = vec![
+        Line::styled(MOTTO, theme.success.bold()).centered(),
+        Line::raw(CREDIT),
+    ];
+    if spacious {
+        copy.insert(1, Line::default());
+        copy.push(Line::default());
+        copy.push(Line::raw("If the toolkit helps you, consider supporting the person who makes Advent of Code possible."));
+    }
+    let copy = Paragraph::new(copy).wrap(Wrap { trim: true });
+    let notice = Paragraph::new(Line::styled(NOTICE, theme.warning)).wrap(Wrap { trim: true });
+    let copy_height = u16::try_from(copy.line_count(text_width)).unwrap_or(u16::MAX);
+    let notice_height = u16::try_from(notice.line_count(text_width)).unwrap_or(u16::MAX);
+    let area = dialog_area(
+        area,
+        width,
+        copy_height + links_height + notice_height + 2 + 3 * u16::from(spacious),
+    );
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    // Narrow terminals wrap each URL so it stays readable.
-    let width = usize::from(inner.width)
-        .saturating_sub(theme.icons.highlight.chars().count())
-        .max(1);
-    let items = links(picker.year).map(|url| {
-        let rows = url.as_bytes().chunks(width);
-        Text::from_iter(rows.map(|row| Line::from(String::from_utf8_lossy(row).into_owned())))
-    });
-    let heights = items
-        .each_ref()
-        .map(|item| u16::try_from(item.height()).unwrap_or(u16::MAX));
-    let [text, list] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(heights.iter().sum())])
-            .areas(inner);
-    let lines: Vec<_> = COPY
-        .into_iter()
-        .flat_map(|paragraph| [Line::from(paragraph), Line::default()])
-        .collect();
-    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: true });
-    let maximum = paragraph
-        .line_count(text.width)
-        .saturating_sub(usize::from(text.height));
-    let scroll = support
-        .scroll
-        .min(u16::try_from(maximum).unwrap_or(u16::MAX));
-    frame.render_widget(paragraph.scroll((scroll, 0)), text);
+
+    let notice_rows = notice_height.min(inner.height.saturating_sub(links_height + 1));
+    let [text, list, warning] = Layout::vertical([
+        Constraint::Min(0),
+        Constraint::Length(links_height.min(inner.height)),
+        Constraint::Length(notice_rows),
+    ])
+    .areas(inner);
+    let scroll = support.scroll.min(copy_height.saturating_sub(text.height));
+    frame.render_widget(copy.scroll((scroll, 0)), text);
+    frame.render_widget(notice, warning);
+
     let mut state = ListState::default().with_selected(Some(support.selected));
     frame.render_stateful_widget(
         List::new(items)
@@ -110,11 +146,15 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, support: Support, are
     );
     let mut y = list.y;
     for (index, height) in heights.into_iter().enumerate().skip(state.offset()) {
-        if y + height > list.bottom() {
+        if y >= list.bottom() {
             break;
         }
         picker.mouse.region(
-            Rect { y, height, ..list },
+            Rect {
+                y,
+                height: height.min(list.bottom() - y),
+                ..list
+            },
             super::mouse::Hit::Support(index),
         );
         y += height;

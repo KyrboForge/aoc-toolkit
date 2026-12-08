@@ -2,16 +2,18 @@ use crate::cli::commands::tui::theme::Theme;
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
-    style::{Modifier, Style, Stylize},
-    text::Line,
+    style::Stylize,
+    text::{Line, Span},
     widgets::{List, ListState, Paragraph, Wrap},
 };
 
 use crate::benchmark::history::{
-    BenchmarkRecord, HistoryWarning, PhaseRecord, RecordStatus, RunId,
+    BenchmarkRecord, Comparability, ComparePolicy, HistoryWarning, PhaseRecord, RecordStatus,
+    RunId, compare_scoped,
 };
 use crate::cli::commands::tui::picker::Puzzle;
 
+use super::super::components;
 use super::format;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -155,49 +157,65 @@ pub(crate) fn draw(
         usize::from(area.width),
     );
     let header_height = u16::try_from(header_lines.len()).unwrap_or(2);
-    let detail_height = if !filtered.is_empty() && area.height >= 10 {
-        3
-    } else {
-        0
-    };
-
-    let [header_area, list_area, detail_area] = Layout::vertical([
-        Constraint::Length(header_height),
-        Constraint::Min(1),
-        Constraint::Length(detail_height),
-    ])
-    .areas(area);
-
+    let mut list_area = area;
+    let header_area = components::take_top(&mut list_area, header_height);
     frame.render_widget(
         Paragraph::new(header_lines).wrap(Wrap { trim: false }),
         header_area,
     );
-
     if filtered.is_empty() {
         let lines = empty_state_lines(theme, has_any, workspace.history.part_filter);
         frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), list_area);
         return;
     }
+    let wide = area.width >= 76;
+    let selected = workspace
+        .history
+        .list_state
+        .selected()
+        .and_then(|idx| filtered.get(idx));
+    let detail = selected.map(|record| selected_run_detail(theme, record, puzzle, wide));
+    let detail_height = detail.as_ref().map_or(0, |lines| {
+        let body = Paragraph::new(lines.clone()).wrap(Wrap { trim: false });
+        let height = body
+            .line_count(area.width.saturating_sub(4))
+            .saturating_add(2);
+        u16::try_from(height)
+            .unwrap_or(u16::MAX)
+            .min(list_area.height.saturating_sub(3))
+    });
+    let count = u16::try_from(filtered.len()).unwrap_or(u16::MAX);
+    let list_height = (count + 1).min(list_area.height.saturating_sub(detail_height));
+    let [mut list_area, detail_area, _] = Layout::vertical([
+        Constraint::Length(list_height),
+        Constraint::Length(detail_height),
+        Constraint::Min(0),
+    ])
+    .areas(list_area);
 
-    let width = usize::from(list_area.width);
-    let items: Vec<String> = filtered
-        .iter()
-        .map(|record| {
-            format_history_row(
-                theme,
-                record,
-                puzzle,
-                workspace.history.part_filter,
-                workspace.history.selected_baseline.as_ref(),
-                workspace.compare.target_id.as_ref(),
-                width,
-            )
-        })
-        .collect();
-
+    let width = usize::from(list_area.width).saturating_sub(2);
+    let columns = history_columns(wide, width);
+    draw_column_headings(theme, frame, &mut list_area, columns);
+    let baseline = workspace
+        .history
+        .selected_baseline
+        .as_ref()
+        .or(workspace.compare.baseline_id.as_ref())
+        .and_then(|id| workspace.records.iter().find(|record| &record.run_id == id));
+    let items = filtered.iter().map(|record| {
+        format_history_row(
+            theme,
+            record,
+            puzzle,
+            &workspace.history,
+            workspace.compare.target_id.as_ref(),
+            baseline,
+            columns,
+        )
+    });
     let list = List::new(items)
         .highlight_symbol(theme.icons.highlight)
-        .highlight_style(Style::new().add_modifier(Modifier::REVERSED));
+        .highlight_style(theme.selection);
     frame.render_stateful_widget(list, list_area, &mut workspace.history.list_state);
     mouse.rows(
         list_area,
@@ -205,19 +223,39 @@ pub(crate) fn draw(
         filtered.len(),
         |index| Some(super::super::mouse::Hit::BenchmarkHistory(index)),
     );
-
-    if detail_height > 0
-        && let Some(selected) = workspace
-            .history
-            .list_state
-            .selected()
-            .and_then(|idx| filtered.get(idx))
+    if let Some(detail) = detail
+        && detail_area.height >= 3
     {
-        let detail = selected_run_detail(theme, selected, puzzle, usize::from(detail_area.width));
+        let block = components::filled_panel(theme, " SELECTED RECORD ", false);
         frame.render_widget(
-            Paragraph::new(detail).wrap(Wrap { trim: true }),
+            Paragraph::new(detail)
+                .wrap(Wrap { trim: false })
+                .block(block),
             detail_area,
         );
+    }
+}
+
+fn draw_column_headings(theme: Theme, frame: &mut Frame<'_>, list: &mut Rect, columns: [usize; 6]) {
+    if list.height >= 2 {
+        let header = components::take_top(list, 1);
+        let mut line = Line::raw("  ");
+        line.spans.extend(table_cells(
+            theme,
+            columns,
+            [
+                "STATE",
+                "RECORDED",
+                "P1 MEDIAN",
+                "P2 MEDIAN",
+                "PROFILE / ENV",
+                "COMPARABILITY",
+            ],
+        ));
+        frame
+            .buffer_mut()
+            .set_style(header, theme.surfaces.elevated);
+        frame.render_widget(components::table_header(theme, line), header);
     }
 }
 
@@ -238,19 +276,40 @@ fn build_header_lines(
     );
     lines.push(Line::from(format::truncate_ellipsis(theme, &filter_line, width)).bold());
 
-    if let Some(error) = history_error {
-        let msg = format!("! Store warning: {error}");
-        lines.push(Line::from(format::truncate_ellipsis(theme, &msg, width)));
+    lines.extend(
+        history_notices(theme, warnings, history_error)
+            .into_iter()
+            .map(|line| {
+                Line::styled(
+                    format::truncate_ellipsis(theme, &line.to_string(), width),
+                    line.style,
+                )
+            }),
+    );
+    lines
+}
+
+pub(super) fn history_notices(
+    theme: Theme,
+    warnings: &[HistoryWarning],
+    history_error: Option<&str>,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    if let Some(err) = history_error {
+        lines.push(Line::styled(
+            format!("History unavailable: {}", format::sanitize_single_line(err)),
+            theme.warning,
+        ));
     }
     if !warnings.is_empty() {
-        let warn_line = format!(
-            "! {} corrupt/unsupported record{} skipped (w to view)",
-            warnings.len(),
-            if warnings.len() == 1 { "" } else { "s" }
-        );
-        lines.push(Line::from(format::truncate_ellipsis(
-            theme, &warn_line, width,
-        )));
+        let suffix = if warnings.len() == 1 { "" } else { "s" };
+        lines.push(Line::styled(
+            format!(
+                "! {} corrupt/unsupported record{suffix} skipped (w to view)",
+                warnings.len()
+            ),
+            theme.warning,
+        ));
     }
     lines
 }
@@ -277,98 +336,153 @@ fn empty_state_lines(
     }
 }
 
+fn history_columns(wide: bool, width: usize) -> [usize; 6] {
+    if wide {
+        let comparability = if width >= 96 { 15 } else { 0 };
+        let environment = width.saturating_sub(61 + comparability);
+        [12, 21, 14, 14, environment, comparability]
+    } else {
+        let timings = width.saturating_sub(22);
+        [9, 13, timings.div_ceil(2), timings / 2, 0, 0]
+    }
+}
+
+pub(super) fn table_cells<const N: usize>(
+    theme: Theme,
+    columns: [usize; N],
+    values: [&str; N],
+) -> impl Iterator<Item = Span<'static>> {
+    columns
+        .into_iter()
+        .zip(values)
+        .filter(|(width, _)| *width > 0)
+        .map(move |(width, value)| {
+            let value = format::truncate_ellipsis(theme, value, width.saturating_sub(1));
+            let padding = width.saturating_sub(Span::raw(value.as_str()).width());
+            Span::raw(format!("{value}{:padding$}", ""))
+        })
+}
+
 fn format_history_row(
     theme: Theme,
     record: &BenchmarkRecord,
     puzzle: Puzzle,
-    filter: HistoryPartFilter,
-    pinned_baseline: Option<&RunId>,
+    state: &HistoryViewState,
     pinned_target: Option<&RunId>,
-    width: usize,
-) -> String {
+    baseline: Option<&BenchmarkRecord>,
+    columns: [usize; 6],
+) -> Line<'static> {
     let year = u16::try_from(puzzle.0).unwrap_or(0);
     let day = u8::try_from(puzzle.1).unwrap_or(0);
-
-    let status_tag = match record.summary.status {
-        RecordStatus::Success => "[OK]",
-        RecordStatus::Partial => "[PARTIAL]",
-        RecordStatus::Failed => "[FAIL]",
+    let (status, tone) = match record.summary.status {
+        RecordStatus::Success => ("OK", theme.success),
+        RecordStatus::Partial => ("Partial", theme.warning),
+        RecordStatus::Failed => ("Failed", theme.error),
     };
-    let pin_tag = if pinned_baseline == Some(&record.run_id) {
-        " [BASE]"
+    let pin = if baseline.is_some_and(|baseline| baseline.run_id == record.run_id) {
+        " Base"
     } else if pinned_target == Some(&record.run_id) {
-        " [TGT]"
+        " Tgt"
     } else {
         ""
     };
-    let ts = if width < 64 {
-        format::timestamp_tight(&record.recorded_at)
-    } else {
+    let status = format!("{status}{pin}");
+    let wide = columns[4] > 0;
+    let timestamp = if wide {
         format::timestamp_compact(&record.recorded_at)
+    } else {
+        format::timestamp_tight(&record.recorded_at)
     };
-    let timings = puzzle_timing_summary(theme, record, year, day, filter);
-    let sep = theme.icons.separator;
-    let env = if width >= 64 {
-        format!(
-            "{sep}{}{sep}{}/{}",
-            format::sanitize_single_line(&record.profile),
-            format::sanitize_single_line(&record.environment.os),
-            format::sanitize_single_line(&record.environment.arch)
+    let [one, two] = [1, 2].map(|part| {
+        if state
+            .part_filter
+            .as_option_u8()
+            .is_some_and(|wanted| wanted != part)
+        {
+            return String::new();
+        }
+        let Some(entry) = record.part(year, day, part) else {
+            return theme.chrome("—").into_owned();
+        };
+        match (&entry.parse, &entry.execute) {
+            (_, PhaseRecord::Measured(exec)) => format::duration(exec.median_ns),
+            (PhaseRecord::Measured(parse), PhaseRecord::Missing) => {
+                format!("{} p", format::duration(parse.median_ns))
+            }
+            _ => "FAIL".to_owned(),
+        }
+    });
+    let env = record_environment(record);
+    let comparability = if columns[5] > 0 {
+        record_comparability(
+            baseline,
+            record,
+            year,
+            day,
+            state.part_filter.as_option_u8(),
         )
     } else {
-        format!("{sep}{}", format::sanitize_single_line(&record.profile))
+        ""
     };
-
-    let row = format!("{status_tag}{pin_tag} {ts}{sep}{timings}{env}");
-    // Reserve 2 chars for highlight symbol `"› "`
-    format::truncate_ellipsis(theme, &row, width.saturating_sub(2))
+    let mut cells = table_cells(
+        theme,
+        columns,
+        [&status, &timestamp, &one, &two, &env, comparability],
+    );
+    let mut spans = Vec::new();
+    if let Some(status) = cells.next() {
+        spans.push(status.style(tone));
+    }
+    spans.extend(cells);
+    Line::from(spans)
 }
 
-fn puzzle_timing_summary(
-    theme: Theme,
+pub(super) const fn comparability_label(comparability: &Comparability) -> &'static str {
+    match comparability {
+        Comparability::Comparable => "Comparable",
+        Comparability::WithCaveats(_) => "With caveats",
+        Comparability::NotValid(_) => "Not valid",
+    }
+}
+
+pub(super) fn record_comparability(
+    baseline: Option<&BenchmarkRecord>,
     record: &BenchmarkRecord,
     year: u16,
     day: u8,
-    filter: HistoryPartFilter,
-) -> String {
-    let wanted_part = filter.as_option_u8();
-    let mut parts = Vec::new();
-    for entry in &record.parts {
-        if entry.year != year || entry.day != day {
-            continue;
-        }
-        if let Some(p) = wanted_part
-            && entry.part != p
-        {
-            continue;
-        }
-        let label = match (&entry.parse, &entry.execute) {
-            (_, PhaseRecord::Measured(exec)) => {
-                format!("P{}: {}", entry.part, format::duration(exec.median_ns))
-            }
-            (PhaseRecord::Measured(parse), PhaseRecord::Missing) => {
-                format!(
-                    "P{}: {} (parse)",
-                    entry.part,
-                    format::duration(parse.median_ns)
-                )
-            }
-            _ => format!("P{}: FAIL", entry.part),
-        };
-        parts.push(label);
+    part: Option<u8>,
+) -> &'static str {
+    let Some(baseline) = baseline else {
+        return "No baseline";
+    };
+    if baseline.run_id == record.run_id {
+        return "Baseline";
     }
-    if parts.is_empty() {
-        theme.chrome("—").into_owned()
-    } else {
-        parts.join(" ")
-    }
+    let comparison = compare_scoped(
+        baseline,
+        record,
+        Some(year),
+        Some(day),
+        part,
+        ComparePolicy::default(),
+    );
+    comparability_label(&comparison.comparability)
+}
+
+fn record_environment(record: &BenchmarkRecord) -> String {
+    format!(
+        "{} / {}/{}",
+        format::sanitize_single_line(&record.profile),
+        format::sanitize_single_line(&record.environment.os),
+        format::sanitize_single_line(&record.environment.arch),
+    )
 }
 
 fn selected_run_detail(
     theme: Theme,
     record: &BenchmarkRecord,
     puzzle: Puzzle,
-    width: usize,
+    wide: bool,
 ) -> Vec<Line<'static>> {
     let year = u16::try_from(puzzle.0).unwrap_or(0);
     let day = u8::try_from(puzzle.1).unwrap_or(0);
@@ -379,36 +493,56 @@ fn selected_run_detail(
         }
         crate::benchmark::history::Metadata::Unavailable(reason) => reason.as_str().to_owned(),
     };
-    let line1 = format!(
-        "Run {}{sep}{} iters / {} warmup{sep}vcs {vcs}",
+    let identity = format!(
+        "{}{sep}{}",
         format::short_run_id(&record.run_id),
+        record_environment(record),
+        sep = theme.icons.separator,
+    );
+    let configuration = format!(
+        "{} iters / {} warmup{sep}vcs {vcs}",
         record.selection.iterations,
         record.selection.warmup,
         sep = theme.icons.separator
     );
 
-    let mut part_details = Vec::new();
-    for entry in record
+    let mut lines = vec![
+        Line::styled(identity, theme.muted),
+        Line::from(configuration),
+    ];
+    let phases: Vec<_> = record
         .parts
         .iter()
         .filter(|p| p.year == year && p.day == day)
-    {
-        let parse = match &entry.parse {
-            PhaseRecord::Measured(s) => format!("parse {}", format::duration(s.median_ns)),
-            PhaseRecord::Failed(f) => format!("parse FAIL({})", format::format_failure_record(f)),
-            PhaseRecord::Missing => "parse -".to_owned(),
-        };
-        let exec = match &entry.execute {
-            PhaseRecord::Measured(s) => format!("exec {}", format::duration(s.median_ns)),
-            PhaseRecord::Failed(f) => format!("exec FAIL({})", format::format_failure_record(f)),
-            PhaseRecord::Missing => "exec -".to_owned(),
-        };
-        part_details.push(format!("P{} [{parse}, {exec}]", entry.part));
+        .map(|entry| {
+            (
+                entry.part,
+                phase_median(&entry.parse),
+                phase_median(&entry.execute),
+            )
+        })
+        .collect();
+    let width = if wide {
+        phases
+            .iter()
+            .map(|(_, parse, _)| parse.len())
+            .max()
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    for (part, parse, exec) in phases {
+        lines.push(Line::from(format!(
+            "P{part}  Parse {parse:<width$}  Exec {exec}"
+        )));
     }
-    let line2 = part_details.join("  ");
+    lines
+}
 
-    vec![
-        Line::from(format::truncate_ellipsis(theme, &line1, width)),
-        Line::from(format::truncate_ellipsis(theme, &line2, width)),
-    ]
+pub(super) fn phase_median(phase: &PhaseRecord) -> String {
+    match phase {
+        PhaseRecord::Measured(stats) => format::duration(stats.median_ns),
+        PhaseRecord::Failed(failure) => format!("FAIL({})", format::format_failure_record(failure)),
+        PhaseRecord::Missing => "-".into(),
+    }
 }

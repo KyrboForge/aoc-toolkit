@@ -293,6 +293,7 @@ pub(crate) fn synthesize_demo_result(
         puzzle,
         iterations,
         warmup,
+        profile: synthetic_record.profile,
         days: vec![BenchmarkDayView {
             year,
             day,

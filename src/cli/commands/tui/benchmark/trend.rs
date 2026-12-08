@@ -1,11 +1,10 @@
 use crate::cli::commands::tui::theme::Theme;
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect},
+    layout::Rect,
     style::Stylize,
-    symbols::Marker,
     text::{Line, Span},
-    widgets::{Axis, Chart, Dataset, GraphType, Paragraph, Sparkline, Wrap},
+    widgets::{Paragraph, Wrap},
 };
 
 use crate::benchmark::history::{
@@ -14,6 +13,7 @@ use crate::benchmark::history::{
 };
 use crate::cli::commands::tui::picker::Puzzle;
 
+use super::super::components;
 use super::format;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,7 +178,11 @@ fn unverified_axes<'a>(
     axes
 }
 
-fn unverified_note(theme: Theme, analysis: &TrendAnalysis<'_>, width: usize) -> Option<String> {
+pub(super) fn unverified_note(
+    theme: Theme,
+    analysis: &TrendAnalysis<'_>,
+    width: usize,
+) -> Option<String> {
     if analysis.unverified.is_empty() {
         return None;
     }
@@ -204,9 +208,9 @@ const fn empty_analysis<'a>() -> TrendAnalysis<'a> {
     }
 }
 
-/// Normalizes raw `u64` nanosecond medians safely to `0..=1_000` using `u128`
+/// Normalizes raw `u64` nanosecond medians to the track width using `u128`
 /// arithmetic so neither `0` nor `u64::MAX` can overflow or divide by zero.
-pub(crate) fn normalize_series(points: &[TrendPoint]) -> (u64, u64, Vec<u16>) {
+pub(crate) fn normalize_series(points: &[TrendPoint], width: u16) -> (u64, u64, Vec<u16>) {
     let Some(min_ns) = points.iter().map(|p| p.median_ns).min() else {
         return (0, 0, Vec::new());
     };
@@ -215,18 +219,12 @@ pub(crate) fn normalize_series(points: &[TrendPoint]) -> (u64, u64, Vec<u16>) {
     if max_ns == 0 {
         return (0, 0, vec![0; points.len()]);
     }
-    if min_ns == max_ns {
-        return (min_ns, max_ns, vec![500; points.len()]);
-    }
-
-    let span = u128::from(max_ns - min_ns);
+    let max = u128::from(max_ns);
     let scaled = points
         .iter()
         .map(|point| {
-            let offset = u128::from(point.median_ns - min_ns);
-            // Map to 100..=1000 so the smallest non-constant point stays visible on Sparkline.
-            let raw = 100 + (offset * 900) / span;
-            u16::try_from(raw.min(1_000)).unwrap_or(1_000)
+            let raw = (u128::from(point.median_ns) * u128::from(width) + max / 2) / max;
+            u16::try_from(raw).unwrap_or(width)
         })
         .collect();
     (min_ns, max_ns, scaled)
@@ -266,7 +264,7 @@ pub(crate) fn draw(
         return;
     }
 
-    draw_series(theme, frame, &analysis, state, &header, width, area);
+    draw_series(theme, frame, &analysis, state, &header, area);
 }
 
 fn draw_insufficient_points(
@@ -325,10 +323,22 @@ fn draw_series(
     analysis: &TrendAnalysis<'_>,
     state: &mut TrendViewState,
     header: &str,
-    width: usize,
-    area: Rect,
+    mut area: Rect,
 ) {
-    let (min_ns, max_ns, scaled) = normalize_series(&analysis.points);
+    let wide = area.width >= 76 && area.height >= 8;
+    let block = components::filled_panel(theme, " MEDIAN TREND ", false);
+    if wide {
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        area = inner;
+    }
+    let bar_width = if wide {
+        area.width.saturating_sub(57).clamp(4, 48)
+    } else {
+        area.width.saturating_sub(2)
+    };
+    let (min_ns, max_ns, scaled) = normalize_series(&analysis.points, bar_width);
+    let width = usize::from(area.width);
     let latest_ns = analysis.points.last().map_or(0, |p| p.median_ns);
     let anchor_desc = analysis.anchor.map_or_else(String::new, |anchor| {
         format!(
@@ -363,57 +373,84 @@ fn draw_series(
         summary_lines.push(Line::from(format::truncate_ellipsis(theme, &note, width)));
     }
 
+    let mut area = area;
     let summary_height = u16::try_from(summary_lines.len()).unwrap_or(2);
-    let show_table = area.height >= summary_height + 11;
-    let table_height = if show_table { 4 } else { 0 };
-    let [summary_area, plot_area, table_area] = Layout::vertical([
-        Constraint::Length(summary_height),
-        Constraint::Min(1),
-        Constraint::Length(table_height),
-    ])
-    .areas(area);
-
     frame.render_widget(
-        Paragraph::new(summary_lines).wrap(Wrap { trim: false }),
-        summary_area,
+        Paragraph::new(summary_lines),
+        components::take_top(&mut area, summary_height),
     );
-
-    if plot_area.height >= 7 && plot_area.width >= 38 {
-        render_chart(
-            theme,
-            frame,
-            &analysis.points,
-            min_ns,
-            max_ns,
-            &scaled,
-            plot_area,
-        );
-    } else {
-        render_sparkline(theme, frame, max_ns, &scaled, plot_area);
+    if area.height >= 5 {
+        let heading = if wide {
+            " RUN   RECORDED      MEDIAN          RELATIVE TO MAXIMUM"
+        } else {
+            " MEDIAN PER RUN"
+        };
+        let row = components::take_top(&mut area, 1);
+        frame.buffer_mut().set_style(row, theme.surfaces.elevated);
+        frame.render_widget(components::table_header(theme, Line::raw(heading)), row);
     }
 
-    if show_table {
-        let mut point_lines = Vec::with_capacity(analysis.points.len());
-        for (idx, point) in analysis.points.iter().enumerate().rev() {
-            let line = format!(
-                "#{:<2} {}{}{} ({})",
-                idx + 1,
-                format::timestamp_tight(&point.ts),
-                theme.icons.separator,
-                format::duration(point.median_ns),
-                format::short_run_id(&point.run_id),
-            );
-            point_lines.push(Line::from(format::truncate_ellipsis(theme, &line, width)));
+    let mut point_lines = Vec::new();
+    for (idx, (point, scale)) in analysis.points.iter().zip(scaled).enumerate().rev() {
+        let time = format::timestamp_tight(&point.ts);
+        let median = format::duration(point.median_ns);
+        let id = format::short_run_id(&point.run_id);
+        let latest = idx + 1 == analysis.points.len();
+        let marker = if latest { "*" } else { " " };
+        let tone = if latest {
+            theme.success.bold()
+        } else {
+            theme.text()
+        };
+        let [bar, track] = plot_bar(theme, scale, bar_width, latest);
+        if wide {
+            let time = format::truncate_ellipsis(theme, &time, 12);
+            let label = format!("{marker}#{:<3} {:<12} {:>14}  ", idx + 1, time, median);
+            point_lines.push(Line::from_iter([
+                Span::styled(label, tone),
+                bar,
+                track,
+                Span::styled(format!("  {id}"), theme.muted),
+            ]));
+        } else {
+            point_lines.push(Line::raw(format!("#{} {time}  {median}  {id}", idx + 1)));
+            point_lines.push(Line::from_iter([Span::raw(" "), bar, track]));
         }
-        let paragraph = Paragraph::new(point_lines).wrap(Wrap { trim: false });
-        let max_scroll = paragraph
-            .line_count(table_area.width)
-            .saturating_sub(usize::from(table_area.height));
-        state.scroll = state
-            .scroll
-            .min(u16::try_from(max_scroll).unwrap_or(u16::MAX));
-        frame.render_widget(paragraph.scroll((state.scroll, 0)), table_area);
     }
+
+    let paragraph = Paragraph::new(point_lines).wrap(Wrap { trim: false });
+    let max_scroll = paragraph
+        .line_count(area.width)
+        .saturating_sub(usize::from(area.height));
+    state.scroll = state
+        .scroll
+        .min(u16::try_from(max_scroll).unwrap_or(u16::MAX));
+    frame.render_widget(paragraph.scroll((state.scroll, 0)), area);
+}
+
+pub(super) fn plot_bar(theme: Theme, filled: u16, width: u16, latest: bool) -> [Span<'static>; 2] {
+    let (bar, track) = if theme.is_ascii() {
+        ("#", ".")
+    } else {
+        ("█", "·")
+    };
+    let tone = if latest {
+        theme.success.bold()
+    } else {
+        theme.info
+    };
+    let track = if theme.surfaces.shell.bg.is_some() && !theme.is_ascii() {
+        " "
+    } else {
+        track
+    };
+    [
+        Span::styled(bar.repeat(usize::from(filled)), tone),
+        Span::styled(
+            track.repeat(usize::from(width - filled)),
+            theme.surfaces.shell.patch(theme.muted),
+        ),
+    ]
 }
 
 fn format_stats_line(
@@ -452,90 +489,7 @@ fn format_stats_line(
     }
 }
 
-fn render_sparkline(theme: Theme, frame: &mut Frame<'_>, max_ns: u64, scaled: &[u16], area: Rect) {
-    let data: Vec<u64> = scaled.iter().copied().map(u64::from).collect();
-    let max_bound = if max_ns == 0 { 1 } else { 1_000 };
-    let spark = Sparkline::default()
-        .data(&data)
-        .max(max_bound)
-        .style(theme.info);
-    frame.render_widget(spark, area);
-    theme.ascii_plot(frame, area);
-}
-
-fn render_chart(
-    theme: Theme,
-    frame: &mut Frame<'_>,
-    points: &[TrendPoint],
-    min_ns: u64,
-    max_ns: u64,
-    scaled: &[u16],
-    area: Rect,
-) {
-    let coords: Vec<(f64, f64)> = scaled
-        .iter()
-        .enumerate()
-        .map(|(idx, &val)| {
-            let x = f64::from(u16::try_from(idx).unwrap_or(u16::MAX));
-            let y = f64::from(val) / 10.0;
-            (x, y)
-        })
-        .collect();
-    let max_x =
-        f64::from(u16::try_from(points.len().saturating_sub(1)).unwrap_or(u16::MAX)).max(1.0);
-
-    let y_labels = if min_ns == max_ns {
-        if max_ns == 0 {
-            vec![Span::from("0 ns"), Span::from("0 ns")]
-        } else {
-            vec![
-                Span::from(format::duration(min_ns)),
-                Span::from(format::duration(min_ns)),
-            ]
-        }
-    } else {
-        let center_ns = min_ns + (max_ns - min_ns) / 2;
-        vec![
-            Span::from(format::duration(min_ns)),
-            Span::from(format::duration(center_ns)),
-            Span::from(format::duration(max_ns)),
-        ]
-    };
-
-    let first_ts = points
-        .first()
-        .map_or_else(String::new, |p| format::timestamp_tight(&p.ts));
-    let last_ts = points
-        .last()
-        .map_or_else(String::new, |p| format::timestamp_tight(&p.ts));
-
-    let datasets = vec![
-        Dataset::default()
-            .marker(Marker::Braille)
-            .graph_type(GraphType::Line)
-            .style(theme.info)
-            .data(&coords),
-    ];
-
-    let chart = Chart::new(datasets)
-        .x_axis(
-            Axis::default()
-                .bounds([0.0, max_x])
-                .labels(vec![Span::from(first_ts), Span::from(last_ts)]),
-        )
-        .y_axis(Axis::default().bounds([0.0, 100.0]).labels(y_labels));
-    frame.render_widget(chart, area);
-    // Ratatui draws the history timestamps on the bottom row.
-    theme.ascii_plot(
-        frame,
-        Rect {
-            height: area.height - 1,
-            ..area
-        },
-    );
-}
-
-fn exclusion_note(analysis: &TrendAnalysis<'_>) -> Option<String> {
+pub(super) fn exclusion_note(analysis: &TrendAnalysis<'_>) -> Option<String> {
     let mut notes = Vec::new();
     if analysis.excluded_failed_or_missing > 0 {
         notes.push(format!(

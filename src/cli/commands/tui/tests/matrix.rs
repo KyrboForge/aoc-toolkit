@@ -20,11 +20,11 @@ fn every_screen_draws_at_every_size_in_every_theme() {
     // neither navigation nor rendering can start a request.
     let screens: [(&[KeyCode], &str); 9] = [
         (&[KeyCode::Tab], "Dashboard"),
-        (&[KeyCode::Tab, KeyCode::Tab], "Days"),
+        (&[KeyCode::Tab, KeyCode::Tab], "SEASON"),
         (&[KeyCode::Char('l')], "Console"),
         (&[KeyCode::Char(',')], "Settings"),
         (&[KeyCode::Char('a')], "Support"),
-        (&[KeyCode::Char(':')], "Actions"),
+        (&[KeyCode::Char(':')], "Command palette"),
         (&[KeyCode::Char('?')], "Keyboard shortcuts"),
         (&[KeyCode::Char('b')], "Bench"),
         (&[KeyCode::Char('S')], "Submit answer"),
@@ -40,7 +40,12 @@ fn every_screen_draws_at_every_size_in_every_theme() {
             }
             for (width, height) in [(28, 10), (80, 24), (140, 40)] {
                 let frame = screen(&mut picker, width, height);
-                assert!(frame.contains(title), "{title} {width}x{height}: {frame}");
+                let heading = if title == "Console" && width >= 80 {
+                    "LIVE CONSOLE"
+                } else {
+                    title
+                };
+                assert!(frame.contains(heading), "{title} {width}x{height}: {frame}");
                 assert!(!ascii || frame.is_ascii(), "{title}: {frame}");
             }
         }
@@ -49,7 +54,12 @@ fn every_screen_draws_at_every_size_in_every_theme() {
 
 #[test]
 fn loading_empty_failed_and_cancelled_look_different() {
-    const MARKERS: [&str; 4] = ["Reading", "Registered 0", "Fixture failed", "Cancelled"];
+    const MARKERS: [&str; 4] = [
+        "Reading",
+        "No registered solvers yet",
+        "Fixture failed",
+        "Cancelled",
+    ];
 
     let loading = {
         let mut picker = Picker::new(false);

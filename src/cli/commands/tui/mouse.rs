@@ -32,6 +32,7 @@ pub(super) enum Hit {
     Key(KeyCode),
     Day(usize),
     Part(usize),
+    PartDetails(usize),
     Palette(usize),
     Setting(usize),
     BenchmarkFocus(RunFocus),
@@ -48,6 +49,36 @@ pub(super) struct Mouse {
 }
 
 impl Mouse {
+    /// Positions the visible chips and records the same cells as action targets.
+    pub fn chips<'a>(
+        &self,
+        area: Rect,
+        chips: impl IntoIterator<Item = (Span<'a>, Option<Hit>)>,
+    ) -> Line<'a> {
+        let mut line = Line::default();
+        for (chip, hit) in chips {
+            let gap = usize::from(!line.spans.is_empty());
+            let start = line.width() + gap;
+            if start + chip.width() > usize::from(area.width) {
+                continue;
+            }
+            if let Some(hit) = hit.filter(|hit| !matches!(hit, Hit::Key(code) if !clickable(*code)))
+            {
+                let x = u16::try_from(start).unwrap_or(area.width);
+                let width = u16::try_from(chip.width()).unwrap_or_default();
+                self.region(
+                    Rect::new(area.x + x, area.y, width, 1).intersection(area),
+                    hit,
+                );
+            }
+            if gap > 0 {
+                line.spans.push(Span::raw(" "));
+            }
+            line.spans.push(chip);
+        }
+        line
+    }
+
     pub fn clear(&self) {
         self.hits.borrow_mut().clear();
     }
@@ -209,10 +240,14 @@ fn click(
             }
             return nothing;
         }
-        Hit::Part(index) => {
+        Hit::Part(index) | Hit::PartDetails(index) => {
             picker.panel = Panel::Parts;
             picker.part.select(Some(index));
-            return nothing;
+            if matches!(hit, Hit::PartDetails(_)) {
+                KeyCode::Char('d')
+            } else {
+                return nothing;
+            }
         }
         Hit::Palette(index) => {
             let Some(Overlay::Palette(palette)) = &mut picker.overlay else {

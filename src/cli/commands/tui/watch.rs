@@ -136,6 +136,10 @@ impl Watch {
         self.pending = false;
     }
 
+    pub(super) fn marked_status(&self, theme: super::theme::Theme, task: Option<&Task>) -> String {
+        format!("{} {}", theme.icons.watch, self.status(task))
+    }
+
     pub(super) fn status(&self, task: Option<&Task>) -> String {
         let phase = if self.prepared.is_none() {
             "setup"

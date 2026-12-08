@@ -3,7 +3,7 @@ use std::{collections::VecDeque, ops::RangeBounds};
 use crossterm::event::KeyCode;
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect},
+    layout::Rect,
     style::Style,
     text::{Line, Span},
     widgets::Paragraph,
@@ -77,9 +77,12 @@ impl Console {
     }
 
     pub fn draw(&mut self, theme: Theme, frame: &mut Frame<'_>, area: Rect) {
-        let block = components::panel(theme, " Console ", true);
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
+        let mut area = components::shell_content(area);
+        let roomy = area.height >= 20;
+        if roomy {
+            components::take_top(&mut area, 1);
+        }
+        let split = area.width >= 36 && area.height >= 9;
         let Some((target, Some(log))) = &self.selection else {
             let lines = if let Some(target) = self.target() {
                 vec![
@@ -89,7 +92,8 @@ impl Console {
             } else {
                 vec![Line::raw("No execution output yet.")]
             };
-            frame.render_widget(Paragraph::new(lines), inner);
+            let (header, inner) = console_panels(theme, frame, area, split, roomy, 2);
+            frame.render_widget(Paragraph::new(lines), header.unwrap_or(inner));
             return;
         };
         let view = &mut self.viewport;
@@ -103,24 +107,40 @@ impl Console {
             }
             (output.attempt, output.status, output.elapsed)
         });
-        let [header, marker, body] = Layout::vertical([
-            Constraint::Length(2),
-            Constraint::Length(u16::from(view.omission.is_some())),
-            Constraint::Min(0),
-        ])
-        .areas(inner);
-        frame.render_widget(
-            Paragraph::new(heading(
-                theme,
-                *target,
-                attempt,
-                status,
-                elapsed,
-                self.anchor.is_none(),
-                header.width,
-            )),
-            header,
+        let content_width = area.width.saturating_sub(if split { 4 } else { 2 });
+        let [target, meta] = heading(
+            theme,
+            *target,
+            attempt,
+            status,
+            elapsed,
+            self.anchor.is_none(),
+            content_width,
         );
+        let single_row =
+            content_width >= 76 && target.width() + meta.width() + 2 <= usize::from(content_width);
+        let rows = if single_row { 1 } else { 2 };
+        let (header, mut inner) = console_panels(theme, frame, area, split, roomy, rows);
+        let header = header.unwrap_or_else(|| components::take_top(&mut inner, rows));
+        if single_row {
+            frame.render_widget(target, header);
+            frame.render_widget(meta.right_aligned(), header);
+        } else {
+            frame.render_widget(Paragraph::new(vec![target, meta]), header);
+        }
+        let columns = if split {
+            components::take_top(&mut inner, 1)
+        } else {
+            Rect::default()
+        };
+        let marker = components::take_top(&mut inner, u16::from(view.omission.is_some()));
+        let body = inner;
+        if split {
+            frame.render_widget(
+                components::table_header(theme, Line::raw("TAG MESSAGE")),
+                columns,
+            );
+        }
         if let Some((text, count)) = &view.omission {
             let line = if text.len() <= usize::from(marker.width) {
                 Line::styled(text.as_str(), theme.warning)
@@ -132,20 +152,57 @@ impl Console {
         view.width = usize::from(body.width).saturating_sub(LABEL_WIDTH).max(1);
         view.height = usize::from(body.height);
         let top = view.top(self.anchor);
-        let lines: Vec<_> = view
+        let rows = view
             .rows(view.index(top)..)
-            .skip_while(|row| row.position < top)
-            .take(view.height)
-            .map(|row| {
-                let label = match row.stream {
-                    OutputStream::Stdout => Span::styled("out ", theme.info),
-                    OutputStream::Stderr => Span::styled("err ", theme.error),
-                };
-                Line::from(vec![label, Span::raw(row.text)])
-            })
-            .collect();
-        frame.render_widget(Paragraph::new(lines), body);
+            .skip_while(|row| row.position < top);
+        for (index, (row, y)) in rows.zip(body.y..body.bottom()).enumerate() {
+            let label = match row.stream {
+                OutputStream::Stdout => Span::styled("out", theme.surfaces.info_fill),
+                OutputStream::Stderr => {
+                    Span::styled("err", theme.surfaces.elevated.patch(theme.warning))
+                }
+            };
+            let background = if index % 2 == 0 {
+                theme.surfaces.shell
+            } else {
+                theme.base
+            };
+            let area = Rect::new(body.x, y, body.width, 1);
+            frame.buffer_mut().set_style(area, background);
+            frame.render_widget(
+                Line::from(vec![label, Span::raw(" "), Span::raw(row.text)]),
+                area,
+            );
+        }
     }
+}
+
+fn console_panels(
+    theme: Theme,
+    frame: &mut Frame<'_>,
+    mut area: Rect,
+    split: bool,
+    roomy: bool,
+    rows: u16,
+) -> (Option<Rect>, Rect) {
+    if !split {
+        let block = components::panel(theme, " Console ", true).style(theme.surfaces.surface);
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        return (None, inner);
+    }
+
+    let execution = components::take_top(&mut area, rows + 2);
+    let block = components::filled_panel(theme, " EXECUTION / LIVE CONSOLE ", true);
+    let header = block.inner(execution);
+    frame.render_widget(block, execution);
+    if roomy {
+        components::take_top(&mut area, 1);
+    }
+    let block = components::filled_panel(theme, " OUTPUT ", false);
+    let body = block.inner(area);
+    frame.render_widget(block, area);
+    (Some(header), body)
 }
 
 fn target_label(target: Target) -> String {
@@ -168,30 +225,44 @@ fn heading(
     elapsed: std::time::Duration,
     follow: bool,
     width: u16,
-) -> Vec<Line<'static>> {
+) -> [Line<'static>; 2] {
     let separator = theme.icons.separator;
-    let (status, style) = match status {
-        OutputStatus::Running => ("Running", theme.info),
-        OutputStatus::Finished => ("Finished", theme.success),
-        OutputStatus::Failed => ("Failed", theme.error),
-        OutputStatus::Cancelled => ("Cancelled", theme.warning),
+    let (label, tone) = match status {
+        OutputStatus::Running => ("Running", components::Status::Running),
+        OutputStatus::Finished => ("Finished", components::Status::Success),
+        OutputStatus::Failed => ("Failed", components::Status::Error),
+        OutputStatus::Cancelled => ("Cancelled", components::Status::Warning),
     };
-    let follow = if follow { "Follow" } else { "Manual" };
+    let follow = match (follow, width >= 45) {
+        (true, true) => "Follow on",
+        (false, true) => "Manual scroll",
+        (true, false) => "Follow",
+        (false, false) => "Manual",
+    };
     let status_separator = if width < 32 { " " } else { separator };
-    vec![
-        Line::styled(
-            format!("{}{separator}#{attempt}", target_label(target)),
-            theme.accent,
-        ),
+    let target = target_label(target);
+    let id = if width >= 45 {
+        format!("Attempt #{attempt}")
+    } else {
+        format!("#{attempt}")
+    };
+    [
+        Line::styled(format!("{target}{separator}{id}"), theme.accent),
         Line::from(vec![
-            Span::styled(status, style),
+            if width >= 38 {
+                components::status_chip(theme, tone, label)
+            } else {
+                Span::styled(label, theme.text().bold())
+            },
             Span::styled(
                 format!(
-                    "{status_separator}{}{status_separator}{follow}",
-                    theme.elapsed(elapsed)
+                    "{status_separator}{}{elapsed}{status_separator}",
+                    if width >= 45 { "Elapsed " } else { "" },
+                    elapsed = theme.elapsed(elapsed),
                 ),
                 theme.muted,
             ),
+            Span::styled(follow, theme.surfaces.info_fill.bold()),
         ]),
     ]
 }
