@@ -145,7 +145,6 @@ which this repository can show yet:
 - A review of the current Advent of Code rules and automation guidance.
 - A monitored maintainer contact in the User-Agent
   (`AOC_TOOLKIT_MAINTAINER_CONTACT`) for release builds.
-- TUI confirmation, status and history ([#61]).
 - Confirmation of the server behavior assumed below.
 
 Response classification and final-day handling have been checked with synthetic

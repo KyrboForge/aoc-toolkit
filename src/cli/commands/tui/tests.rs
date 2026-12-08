@@ -731,5 +731,6 @@ fn test_action_matches_day_and_part_and_can_repeat_report() {
 mod console;
 mod dashboard;
 mod lifecycle;
+mod matrix;
 mod mouse;
 mod shell;

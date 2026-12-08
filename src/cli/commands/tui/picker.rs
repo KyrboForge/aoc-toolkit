@@ -426,7 +426,7 @@ impl Picker {
 
     fn handle_help_key(&mut self, code: KeyCode) {
         match code {
-            KeyCode::Esc | KeyCode::Char('?') => {
+            KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('?') => {
                 self.show_help = false;
                 self.help_scroll = 0;
             }
@@ -455,7 +455,7 @@ impl Picker {
 
     fn handle_console_key(&mut self, code: KeyCode, busy: bool) -> Option<Request> {
         match code {
-            KeyCode::Esc => self.console = None,
+            KeyCode::Esc | KeyCode::Backspace => self.console = None,
             KeyCode::Char('?') => {
                 self.show_help = true;
                 self.help_scroll = 0;
@@ -490,7 +490,7 @@ impl Picker {
             (Panel::Days, KeyCode::Enter) if self.selected().is_some() => {
                 self.panel = Panel::Parts;
             }
-            (Panel::Parts, KeyCode::Esc) => self.panel = Panel::Days,
+            (Panel::Parts, KeyCode::Esc | KeyCode::Backspace) => self.panel = Panel::Days,
             (Panel::Days, KeyCode::Left | KeyCode::Right) => self.move_year(code),
             (Panel::Days, KeyCode::Up | KeyCode::Down) => {
                 if let Some(last) = self.days.len().checked_sub(1)
@@ -594,7 +594,7 @@ impl Picker {
 
     fn handle_result_key(&mut self, code: KeyCode, busy: bool) -> Option<Request> {
         match code {
-            KeyCode::Esc => self.result_view = None,
+            KeyCode::Esc | KeyCode::Backspace => self.result_view = None,
             KeyCode::Char('?') => {
                 self.show_help = true;
                 self.help_scroll = 0;
