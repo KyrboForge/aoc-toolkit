@@ -33,6 +33,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
     theme.begin_frame(frame);
     picker.mouse.clear();
     if area.width < 28 || area.height < 10 {
+        picker.submission.details_hidden.set(true);
         frame.render_widget(wrapped(theme.chrome("Resize terminal · q Quit")), area);
         return;
     }
@@ -126,7 +127,10 @@ fn draw_body(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Task>, bo
     } else if let Some(Overlay::Support(state)) = picker.overlay {
         support::draw(frame, picker, state, body);
     } else if let Some(Overlay::Submission(dialog)) = &picker.overlay {
-        submission::draw(frame, theme, dialog, body);
+        picker
+            .submission
+            .details_hidden
+            .set(submission::draw(frame, theme, dialog, body));
     } else if picker.show_help {
         draw_help(frame, picker, body);
     } else if let Some(console) = &mut picker.console {

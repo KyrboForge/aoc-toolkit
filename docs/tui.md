@@ -23,12 +23,15 @@ makes no Advent of Code request.
 
 ### Dashboard
 
-The dashboard shows the current edition; in demo mode it follows the year
-selected in Puzzles. It has totals (verified stars, days run, solvers,
+The dashboard shows the year selected in Puzzles, which starts at the current
+edition, and `s` syncs that year. It has totals (verified stars, days run, solvers,
 unlocked days), a verified star bar, the season calendar and an activity panel
 with the latest or selected puzzle and its last run and test. When there is
 room it also lists warnings, registered and unregistered counts, unfinished
 puzzles, input cache status and up to five recent executions from this session.
+
+Verified stars read `?` while no part is known (for example without a cached
+snapshot) and `N+` when only some parts are known.
 
 Arrows select a calendar day and Enter opens it in Puzzles. Run, create, fetch,
 open, test results, benchmark and submit actions are in the footer and command
@@ -40,14 +43,15 @@ Left / Right changes the year and Up / Down the day. Enter opens the day's
 parts, where Enter runs the selected part. A narrow terminal shows one of the
 two panels at a time.
 
-The parts panel and the run result show one card per part: execution status
+The parts panel shows one card per part: execution status
 (for example Running, Ran OK, Panicked, Run failed or Cancelled), the measured
 duration, the verified star (earned, not earned or unknown) and the answer as
 the solver returned it. Cards sit side by side when wide, stack when there is
 height, and otherwise show the selected part only. `1` / `2` copy a part's
 answer and `c` copies the selected or only available one. `d` reopens the
 result or diagnostics. Earlier results from this session stay visible after a
-compile failure, panic or cancellation. "Ran OK" and "Tests passed" describe
+compile failure, panic or cancellation. The run result is a scrolling view of
+the same answers and diagnostics. "Ran OK" and "Tests passed" describe
 local execution only; stars come from Advent of Code.
 
 ## Command palette
@@ -68,7 +72,7 @@ confirmation or a benchmark field being edited.
 | | `,` / `a` | Settings / Support Advent of Code |
 | | `l` | Console (outside the benchmark workspace) |
 | | `W` / `D` | Start or stop watch / open the watched result |
-| | `x` | Cancel registry loading, a run, tests or a benchmark |
+| | `x` | Cancel registry loading, a run, tests or a benchmark (not while an overlay is open) |
 | Dashboard and Puzzles | `Tab` / `Shift+Tab` | Switch screen |
 | | `r` | Run both parts (dashboard, day list) |
 | | `n`, then `y` | Create and register a solver; any other key cancels |
@@ -176,9 +180,11 @@ a run result opens a dialog that says so and shows the official puzzle URL;
 Enter opens it in your browser so you can submit there. Nothing is sent.
 
 `H` shows the local submission history and cooldown for the account of the
-configured session, and `r` there releases a local hold on an attempt with an
+configured session for the year on screen, and `r` there releases a local hold on an attempt with an
 uncertain outcome after you enter the answer and type `yes`. Neither sends a
-request. Neither `S` nor `H` is available in demo mode. See the
+request. A confirmation is accepted only while the terminal is large enough to
+show the account, puzzle and whole answer. After a failed or cancelled rerun,
+`S` does not prefill the earlier answer. Neither `S` nor `H` is available in demo mode. See the
 [submission guide](submission.md) for the policy and confirmation rules.
 
 ## Support Advent of Code
@@ -187,7 +193,8 @@ Press `a` for a short note about Advent of Code, made by Eric Wastl, and three
 official links: <https://adventofcode.com>,
 <https://adventofcode.com/support> and the selected year's
 `/sponsors` page. The URLs carry no tracking parameters. A browser opens only
-when you press Enter on a link, and never in demo mode. Support goes to Advent
+when you press Enter on a link or click the `Enter Open` hint, and never in
+demo mode. Support goes to Advent
 of Code, not to this toolkit.
 
 ## Watch mode

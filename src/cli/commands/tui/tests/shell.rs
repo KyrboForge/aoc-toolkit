@@ -219,3 +219,22 @@ fn dashboard_points_to_support() {
     let frame = screen(&mut picker, 120, 40);
     assert!(frame.contains("a Support Advent of Code"), "{frame}");
 }
+
+#[test]
+fn two_instances_do_not_overwrite_each_others_preferences() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("tui.toml");
+    let mut first = loaded_picker();
+    let mut second = loaded_picker();
+    for picker in [&mut first, &mut second] {
+        picker.settings = Settings::load(Some(path.clone()), BTreeMap::new(), true);
+        press(picker, KeyCode::Char(','));
+    }
+    press(&mut first, KeyCode::Right);
+    press(&mut second, KeyCode::Down);
+    press(&mut second, KeyCode::Left);
+
+    let saved = Settings::load(Some(path), BTreeMap::new(), true).saved;
+    assert_eq!(saved.theme, ThemeChoice::Terminal);
+    assert_eq!(saved.icons, IconChoice::Ascii);
+}

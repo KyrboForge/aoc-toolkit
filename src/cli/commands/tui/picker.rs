@@ -55,6 +55,8 @@ pub(super) struct Card {
     /// Part selection of the stored run holding the newest result of this part.
     pub shown: Option<Selection>,
     pub last: Outcome,
+    /// The latest attempt left an earlier result on screen.
+    pub stale: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -670,7 +672,7 @@ impl Picker {
                 self.help_scroll = 0;
             }
             KeyCode::Char('s') if self.data.is_some() && !busy => {
-                return Some(Request::Sync(current_edition_year()));
+                return Some(Request::Sync(self.year));
             }
             KeyCode::Char('R') if !busy => return self.last_target.map(|last| self.rerun(last)),
             KeyCode::Char('u') if !self.demo && !busy => return Some(Request::Load),
@@ -709,13 +711,14 @@ impl Picker {
             let card = self.cards.entry((target.puzzle, part)).or_insert(Card {
                 shown: None,
                 last: outcome,
+                stale: false,
             });
             card.last = outcome;
             // A failed or cancelled attempt leaves an earlier result in place;
             // a failure without a report has already removed its own stale run.
-            if outcome != Outcome::Cancelled
-                && self.runs.contains_key(&(target.puzzle, target.part))
-            {
+            card.stale = outcome == Outcome::Cancelled
+                || !self.runs.contains_key(&(target.puzzle, target.part));
+            if !card.stale {
                 card.shown = Some(target.part);
             }
         }

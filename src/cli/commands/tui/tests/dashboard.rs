@@ -177,3 +177,15 @@ fn dashboard_and_workspace_fit_every_size_and_theme() {
         }
     }
 }
+
+#[test]
+fn dashboard_marks_unknown_stars_and_syncs_the_shown_year() {
+    let mut picker = dashboard();
+    picker.year = 2015;
+    let frame = screen(&mut picker, 120, 30);
+    assert!(frame.contains("?/"), "{frame}");
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('s')),
+        Some(Request::Sync(2015))
+    ));
+}

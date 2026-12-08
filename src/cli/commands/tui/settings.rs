@@ -179,6 +179,13 @@ impl Settings {
     }
 
     fn change(&mut self, row: usize, backwards: bool) {
+        // Another instance may have saved since the file was read; only this row changes.
+        // After a warning the session values are newer than the file.
+        if self.warning.is_none()
+            && let Some(latest) = self.path.as_deref().and_then(|path| read(path).ok())
+        {
+            self.saved = latest;
+        }
         let saved = &mut self.saved;
         match row {
             0 => saved.theme = cycle(&ThemeChoice::ALL, saved.theme, backwards),

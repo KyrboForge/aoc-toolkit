@@ -15,7 +15,7 @@ use crate::application::submission::{TransportError, TransportResponse};
 use super::super::{
     Flow, dispatch_key,
     tests::{loaded_picker, press, screen},
-    work::Update,
+    work::{Update, tests::task},
 };
 
 const ANSWER: &str = "synthetic-7q";
@@ -391,4 +391,42 @@ fn the_mouse_never_submits_or_confirms() {
     assert!(matches!(flow, Flow::Continue(None)));
     assert!(picker.is_typing());
     assert_eq!(world.posts.get(), 0);
+}
+
+#[test]
+fn a_confirmation_that_was_not_shown_whole_cannot_be_sent() {
+    let world = World::new();
+    let mut picker = solved();
+    confirming(&world, &mut picker);
+    text(&mut picker, "yes");
+    for (width, height) in [(20, 8), (28, 10)] {
+        screen(&mut picker, width, height);
+        assert!(send(&mut picker, KeyCode::Enter).is_none());
+        assert!(picker.is_typing() && picker.notice == TOO_SMALL);
+    }
+    screen(&mut picker, 80, 24);
+    assert!(send(&mut picker, KeyCode::Enter).is_some());
+}
+
+#[test]
+fn a_cancelled_rerun_does_not_prefill_the_earlier_answer() {
+    let mut picker = solved();
+    picker.finish_task(task(Request::Run((2025, 12), Some(1)), |_| {
+        Ok(Update::Cancelled)
+    }));
+    assert!(send(&mut picker, KeyCode::Char('S')).is_none());
+    assert!(matches!(
+        picker.overlay,
+        Some(Overlay::Submission(Dialog::Entry { .. }))
+    ));
+}
+
+#[test]
+fn history_follows_the_year_of_the_shown_result() {
+    let mut picker = solved();
+    picker.year = 2024;
+    assert!(matches!(
+        send(&mut picker, KeyCode::Char('H')),
+        Some(Request::Submission(Job::History(2025)))
+    ));
 }

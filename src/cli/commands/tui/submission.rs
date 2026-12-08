@@ -1,6 +1,7 @@
 //! Answer submission and local submission history. Only a typed `yes` in the
 //! confirmation dialog creates a send job; the session never leaves the worker.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
@@ -32,6 +33,7 @@ use super::{
 };
 
 const MAX_ANSWER_BYTES: usize = 1024;
+const TOO_SMALL: &str = "Enlarge the terminal to review the submission";
 // shortcut: only the newest attempts are kept for display; page if anyone needs older ones.
 const MAX_ROWS: usize = 100;
 const NOT_SENT: &str = "Cancelled. No submission was sent.";
@@ -41,6 +43,8 @@ pub(super) struct SubmissionState {
     pub live: bool,
     /// Asks the event loop to discard keys typed before a confirmation appeared.
     pub flush_input: bool,
+    /// Set by the last draw when a confirmation did not fit on screen.
+    pub details_hidden: Cell<bool>,
     /// Input account of each stored run; an answer without one is not submittable.
     pub input_accounts: BTreeMap<(Puzzle, Option<u8>), u64>,
 }
@@ -50,6 +54,7 @@ impl Default for SubmissionState {
         Self {
             live: LIVE_SUBMISSION_ENABLED,
             flush_input: false,
+            details_hidden: Cell::new(false),
             input_accounts: BTreeMap::new(),
         }
     }
@@ -249,7 +254,6 @@ pub(super) enum Dialog {
     Confirm {
         what: Confirmation,
         typed: String,
-        scroll: u16,
     },
     History(History),
     Message(String),
@@ -262,7 +266,7 @@ impl Dialog {
             Self::Entry { release: None, .. } => "Enter Continue · ↑/↓ Part · Esc Cancel",
             Self::Entry { .. } => "Enter Continue · Esc Cancel",
             Self::Waiting(_) => "Esc Close · q Quit",
-            Self::Confirm { .. } => "Type yes · Enter Confirm · ↑/↓ Scroll · Esc Cancel",
+            Self::Confirm { .. } => "Type yes · Enter Confirm · Esc Cancel",
             Self::History(_) => "↑/↓ Select · r Reconcile · Esc Back · q Quit",
             Self::Message(_) => "Esc Back · q Quit",
         }
@@ -293,7 +297,11 @@ impl Picker {
             if busy || !matches!(self.result_view, None | Some(ResultView::Run(..))) {
                 return None;
             }
-            let job = Job::History(self.year);
+            let year = match self.result_view {
+                Some(ResultView::Run((year, _), _)) => year,
+                _ => self.year,
+            };
+            let job = Job::History(year);
             self.show(Dialog::Waiting(job.label()));
             return Some(Request::Submission(job));
         }
@@ -316,7 +324,12 @@ impl Picker {
             return None;
         }
         let target = PuzzlePart::new(puzzle.0, puzzle.1, part).ok()?;
-        let solved = shown.and_then(|run| {
+        // After a failed or cancelled attempt the old answer is never prefilled.
+        let stale = self
+            .cards
+            .get(&(puzzle, part))
+            .is_some_and(|card| card.stale);
+        let solved = shown.filter(|_| !stale).and_then(|run| {
             let input_account = *self.submission.input_accounts.get(&(puzzle, run))?;
             let answer = answer_from_run(self.runs.get(&(puzzle, run))?, target).ok()?;
             Some((answer, input_account))
@@ -359,11 +372,9 @@ impl Picker {
                 text,
                 release,
             } => return self.handle_entry_key(key.code, busy, puzzle, part, text, release),
-            Dialog::Confirm {
-                what,
-                typed,
-                scroll,
-            } => return self.handle_confirm_key(key.code, busy, what, typed, scroll),
+            Dialog::Confirm { what, typed } => {
+                return self.handle_confirm_key(key.code, busy, what, typed);
+            }
             Dialog::History(mut history) => {
                 let last = history.attempts.len().saturating_sub(1);
                 match key.code {
@@ -428,7 +439,6 @@ impl Picker {
                                     answer,
                                 },
                                 typed: String::new(),
-                                scroll: 0,
                             });
                             return None;
                         }
@@ -463,12 +473,8 @@ impl Picker {
         busy: bool,
         what: Confirmation,
         mut typed: String,
-        mut scroll: u16,
     ) -> Option<Request> {
         match code {
-            KeyCode::Up => scroll = scroll.saturating_sub(1),
-            // shortcut: capped by the answer limit, not measured; a long scroll shows blank rows.
-            KeyCode::Down => scroll = scroll.saturating_add(1).min(64),
             KeyCode::Backspace => {
                 typed.pop();
             }
@@ -476,6 +482,9 @@ impl Picker {
             KeyCode::Enter if typed != "yes" => {
                 self.notice = NOT_SENT.into();
                 return None;
+            }
+            KeyCode::Enter if self.submission.details_hidden.get() => {
+                self.notice = TOO_SMALL.into();
             }
             KeyCode::Enter if busy => self.notice = "Wait for the running task".into(),
             KeyCode::Enter => {
@@ -496,11 +505,7 @@ impl Picker {
             }
             _ => {}
         }
-        self.show(Dialog::Confirm {
-            what,
-            typed,
-            scroll,
-        });
+        self.show(Dialog::Confirm { what, typed });
         None
     }
 
@@ -514,7 +519,6 @@ impl Picker {
                 let dialog = Dialog::Confirm {
                     what: Confirmation::Send(pending),
                     typed: String::new(),
-                    scroll: 0,
                 };
                 (Some(dialog), "Nothing is sent until you type yes".into())
             }
@@ -566,7 +570,8 @@ fn outcome_label(outcome: SubmissionOutcome) -> &'static str {
     }
 }
 
-pub(super) fn draw(frame: &mut Frame<'_>, theme: Theme, dialog: &Dialog, area: Rect) {
+/// Returns true when a confirmation does not fit, so it must not be accepted.
+pub(super) fn draw(frame: &mut Frame<'_>, theme: Theme, dialog: &Dialog, area: Rect) -> bool {
     let title = match dialog {
         Dialog::History(_) => " Submission history ",
         Dialog::Confirm {
@@ -617,11 +622,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, theme: Theme, dialog: &Dialog, area: R
         Dialog::Waiting(label) => {
             frame.render_widget(wrapped(vec![Line::from(theme.chrome(label))]), inner);
         }
-        Dialog::Confirm {
-            what,
-            typed,
-            scroll,
-        } => {
+        Dialog::Confirm { what, typed } => {
             let (account, target, answer) = match what {
                 Confirmation::Send(pending) => {
                     (pending.account_id(), pending.target(), pending.answer())
@@ -632,31 +633,34 @@ pub(super) fn draw(frame: &mut Frame<'_>, theme: Theme, dialog: &Dialog, area: R
                     answer,
                 } => (*account, *target, answer),
             };
-            let [head, body, input] = Layout::vertical([
+            let head = [
+                Line::from(format!("Account {account}")),
+                Line::from(format!(
+                    "{}{sep}Day {}{sep}Part {}",
+                    target.year(),
+                    target.day(),
+                    target.part()
+                )),
+            ];
+            // The user's answer is shown as is, also in ASCII themes.
+            let answer =
+                Paragraph::new(format!("Answer: {}", answer.as_str())).wrap(Wrap { trim: false });
+            let fits = head
+                .iter()
+                .all(|line| line.width() <= usize::from(inner.width))
+                && answer.line_count(inner.width) + 3 <= usize::from(inner.height);
+            if !fits {
+                frame.render_widget(wrapped(vec![Line::styled(TOO_SMALL, theme.warning)]), inner);
+                return true;
+            }
+            let [top, body, input] = Layout::vertical([
                 Constraint::Length(2),
                 Constraint::Min(1),
                 Constraint::Length(1),
             ])
             .areas(inner);
-            frame.render_widget(
-                Paragraph::new(vec![
-                    Line::from(format!("Account {account}")),
-                    Line::from(format!(
-                        "{}{sep}Day {}{sep}Part {}",
-                        target.year(),
-                        target.day(),
-                        target.part()
-                    )),
-                ]),
-                head,
-            );
-            // The user's answer is shown as is, also in ASCII themes.
-            frame.render_widget(
-                Paragraph::new(format!("Answer: {}", answer.as_str()))
-                    .wrap(Wrap { trim: false })
-                    .scroll((*scroll, 0)),
-                body,
-            );
+            frame.render_widget(Paragraph::new(head.to_vec()), top);
+            frame.render_widget(answer, body);
             frame.render_widget(
                 Line::styled(format!("Type yes + Enter: {typed}_"), theme.accent),
                 input,
@@ -667,6 +671,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, theme: Theme, dialog: &Dialog, area: R
             frame.render_widget(wrapped(vec![Line::from(text.clone())]), inner);
         }
     }
+    false
 }
 
 fn draw_history(frame: &mut Frame<'_>, theme: Theme, history: &History, area: Rect) {

@@ -22,7 +22,11 @@ use super::{
 };
 
 struct Metrics {
+    /// `None` when no part is known.
     stars: Option<usize>,
+    /// Some parts are unknown, so `stars` is a lower bound.
+    partial: bool,
+    cached: bool,
     ran: usize,
     registered: usize,
     unlocked: usize,
@@ -31,13 +35,20 @@ struct Metrics {
 
 impl Metrics {
     fn new(days: &[ProgressDay], snapshot: Option<&StarSnapshot>) -> Self {
+        let stars: Vec<VerifiedStar> = days
+            .iter()
+            .flat_map(|day| [1, 2].map(|part| calendar::verified(snapshot, day.day, part)))
+            .collect();
+        let known = |star: &VerifiedStar| *star != VerifiedStar::Unknown;
         Self {
-            stars: snapshot.map(|snapshot| {
-                days.iter()
-                    .flat_map(|day| [snapshot.star(day.day, 1), snapshot.star(day.day, 2)])
-                    .filter(|star| *star == VerifiedStar::Earned)
+            stars: stars.iter().any(known).then(|| {
+                stars
+                    .iter()
+                    .filter(|star| **star == VerifiedStar::Earned)
                     .count()
             }),
+            partial: !stars.iter().all(known),
+            cached: snapshot.is_some(),
             ran: days.iter().filter(|day| calendar::has_run(day)).count(),
             registered: days
                 .iter()
@@ -52,9 +63,10 @@ impl Metrics {
     }
 
     fn star_count(&self) -> String {
-        let earned = self
-            .stars
-            .map_or_else(|| "?".into(), |count| count.to_string());
+        let earned = self.stars.map_or_else(
+            || "?".into(),
+            |count| format!("{count}{}", if self.partial { "+" } else { "" }),
+        );
         format!("{earned}/{}", self.days * 2)
     }
 
@@ -214,7 +226,7 @@ fn draw_expanded(
     ])
     .areas(body);
     draw_stats(frame, cards, theme, metrics);
-    let label = if metrics.stars.is_some() {
+    let label = if metrics.cached {
         format!(" Verified stars {}", metrics.star_count())
     } else {
         theme
