@@ -104,7 +104,8 @@ pub(super) fn draw(
     let rows = matching(picker, task, &palette.query);
     let selected = palette.selected.min(rows.len().saturating_sub(1));
     let reason = rows.get(selected).and_then(|action| action.unavailable);
-    let roomy = area.height >= 36 && area.width >= 64;
+    // The body is shorter than the terminal: 38 rows leave 35, 30 leave 27.
+    let roomy = area.height >= 32 && area.width >= 64;
     let pitch = if roomy { 2 } else { 1 };
     let count = u16::try_from(rows.len().clamp(1, if roomy { 10 } else { 15 })).unwrap_or(10);
     let extent = count * pitch + if roomy { 8 } else { 5 };

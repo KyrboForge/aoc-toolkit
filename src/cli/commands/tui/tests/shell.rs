@@ -103,6 +103,18 @@ fn palette_selection_wraps_and_stays_visible_on_small_terminals() {
 }
 
 #[test]
+fn palette_spaces_its_rows_only_on_tall_terminals() {
+    for (width, height, gap) in [(120, 38, 2), (100, 30, 1)] {
+        let mut picker = loaded_picker();
+        send(&mut picker, None, control('k'));
+        let frame = screen(&mut picker, width, height);
+        let row = |label: &str| frame.lines().position(|line| line.contains(label));
+        let first = row("Cancel running task").expect("first action");
+        assert_eq!(row("Open day details"), Some(first + gap), "{frame}");
+    }
+}
+
+#[test]
 fn shift_tab_switches_screens_like_tab() {
     let mut picker = loaded_picker();
     press(&mut picker, KeyCode::BackTab);
