@@ -26,8 +26,10 @@ makes no Advent of Code request.
 The dashboard shows the year selected in Puzzles, which starts at the current
 edition, and `s` syncs that year. It has totals (verified stars, days run, solvers,
 unlocked days), a verified star bar, the season calendar and an activity panel
-with the latest or selected puzzle and its last run and test. When there is
-room it also lists warnings, registered and unregistered counts, unfinished
+with the latest or selected puzzle and its last run and test. Warnings have
+their own space above the dashboard details. Use `PgUp` / `PgDn` to scroll
+long warnings in a compact terminal. When there is room the dashboard also
+lists registered and unregistered counts, unfinished
 puzzles, input cache status and up to five recent executions from this session.
 
 Verified stars read `?` while no part is known (for example without a cached
@@ -49,9 +51,12 @@ duration, the verified star (earned, not earned or unknown) and the answer as
 the solver returned it. Cards sit side by side when wide, stack when there is
 height, and otherwise show the selected part only. `1` / `2` copy a part's
 answer and `c` copies the selected or only available one. `d` reopens the
-result or diagnostics. Earlier results from this session stay visible after a
-compile failure, panic or cancellation. The run result is a scrolling view of
-the same answers and diagnostics. "Ran OK" and "Tests passed" describe
+result or diagnostics. A failed or cancelled attempt leaves the last successful
+answer and time for each affected part visible with a **Stale** label. If only
+one part fails in a both-parts run, the other part shows its fresh result. This
+works across single-part and both-parts runs. The result view scrolls through
+the latest attempt's outcome and diagnostics and any retained answers. `R` and
+`l` use the displayed attempt's target. "Ran OK" and "Tests passed" describe
 local execution only; stars come from Advent of Code.
 
 ## Command palette
@@ -83,6 +88,7 @@ confirmation or a benchmark field being edited.
 | | `R` / `d` | Rerun the last run or test / open the result or diagnostics |
 | | `S` / `H` | Submit answer / submission history |
 | Dashboard | Arrows, Enter | Select a day, open it |
+| | PgUp / PgDn | Scroll warnings |
 | | `t` | Go to the latest puzzle |
 | Puzzles | Left / Right | Change year (day list) |
 | | Up / Down | Select day or part |
@@ -106,6 +112,7 @@ confirmation or a benchmark field being edited.
 | | PgUp / PgDn | Scroll the text |
 | | Enter | Open the link in the browser |
 | | Esc / Backspace | Close |
+| Submission notice or outcome | Up / Down, PgUp / PgDn | Scroll |
 | Submission history | `r` | Release a submission hold |
 | Benchmark | `s`, `h`, `c`, `t`, ... | See the [workspace shortcuts](benchmark-history.md#workspace-keyboard-shortcuts) |
 
@@ -116,13 +123,16 @@ which and why.
 
 Mouse support is on by default and uses the left button and the wheel.
 
-- Clicking the inactive Dashboard or Puzzles header tab switches to it.
-- Clicking a calendar day, day row or part selects it. It does not run it.
-- Clicking a footer hint presses its key. `y`, `S` and `H` are never clickable.
-  In submission dialogs only Esc and, outside text entry, `q` are; under the
-  palette only its Esc hint is.
-- Clicking an available palette entry runs it, except `y`, `S` and `H`.
-  Clicking a setting changes it.
+- The main header opens Dashboard, Puzzles or Benchmark. In Benchmark, click
+  Run, History, Compare or Trend to switch tabs.
+- Click a calendar day, day row, part, benchmark field, benchmark history row
+  or submission history row to select it. Press Enter to open the selected
+  benchmark history row in Compare.
+- Click a footer hint or available palette entry to invoke its key. `y`, `S`
+  and `H` are never clickable. In a submission dialog, the footer supports Esc
+  and, outside text entry, `q`. Under the palette only its Esc hint is
+  clickable. Clicking a setting changes it.
+- Click a Support link to open it.
 - The wheel acts as Up / Down. It does nothing during the create confirmation,
   benchmark field editing or answer entry.
 - The second click of a quick double-click is ignored.
@@ -177,25 +187,29 @@ static marker. An idle TUI does not redraw on a timer.
 
 Live answer submission is disabled in this build. `S` on an unlocked puzzle or
 a run result opens a dialog that says so and shows the official puzzle URL;
-Enter opens it in your browser so you can submit there. Nothing is sent.
+Enter opens it in your browser so you can submit there. Use Up / Down or
+`PgUp` / `PgDn` to read wrapped text on small screens.
 
 `H` shows the local submission history and cooldown for the account of the
 configured session for the year on screen, and `r` there releases a local hold on an attempt with an
 uncertain outcome after you enter the answer and type `yes`. Neither sends a
 request. A confirmation is accepted only while the terminal is large enough to
-show the account, puzzle and whole answer. After a failed or cancelled rerun,
-`S` does not prefill the earlier answer. Neither `S` nor `H` is available in demo mode. See the
-[submission guide](submission.md) for the policy and confirmation rules.
+show the account, puzzle and whole answer. Prefill requires a fresh answer
+with its input account from an eligible attempt. `S` and `H` require project
+mode. See the [submission guide](submission.md) for the policy and
+confirmation rules.
+
+An offline worker test on Unix verifies that a confirmed mock response reloads
+the verified star and updates the project's configured README progress block.
 
 ## Support Advent of Code
 
 Press `a` for a short note about Advent of Code, made by Eric Wastl, and three
 official links: <https://adventofcode.com>,
 <https://adventofcode.com/support> and the selected year's
-`/sponsors` page. The URLs carry no tracking parameters. A browser opens only
-when you press Enter on a link or click the `Enter Open` hint, and never in
-demo mode. Support goes to Advent
-of Code, not to this toolkit.
+`/sponsors` page. The URLs carry no tracking parameters. In project mode,
+press Enter on a link, click the link or click the `Enter Open` hint to open
+it in a browser. Support goes to Advent of Code.
 
 ## Watch mode
 
@@ -341,21 +355,25 @@ has no solver. Do not press `s`, `f` or `F`.
    aligned.
 4. Reduced motion: run day 1 with and without `AOC_REDUCED_MOTION=1`; only the
    former should show a static busy marker.
-5. Mouse: click tabs, a day, footer hints, a palette entry and a setting; use
-   the wheel. Select text with the terminal's modifier, then turn `mouse` off
+5. Click tabs, a day, benchmark rows, footer hints, a palette entry and a
+   setting. Use the wheel. Select text with the terminal's modifier, then turn `mouse` off
    and check normal selection.
 6. Restore: quit with `q`, with `Ctrl+C` and during a run. The prompt, echo and
    cursor should return, moving the pointer should print nothing, and the two
    `stty -g` lines should match.
+
+The [review screenshots](assets/review/) were captured on macOS at 50x20,
+100x30 and 160x45 from the real binary in a pseudoterminal, using the demo
+sandbox and synthetic data. A terminal emulation library drew them, so fonts,
+colors and glyph widths can differ in your terminal.
 
 ## Still open for issue #57
 
 - Live submission stays disabled; see [before live submission](submission.md#before-live-submission).
 - No toasts, transitions or new-star celebration; the spinner is the only motion.
 - Result cards show one duration per part, with no separate parse time.
-- The Benchmark header tab and Support links are not clickable, and the wheel
-  only acts as Up / Down.
 - The session state is a header label; there is no session screen.
-- No screenshots or recordings of this interface.
-- Terminal restoration has no recorded manual verification on macOS, Linux or
-  Windows, and the maintainer has not yet approved the UX.
+- No recordings of this interface.
+- Terminal restoration was checked only in a macOS pseudoterminal, not in a
+  terminal emulator, on Linux or on Windows. The maintainer has not yet
+  approved the UX.

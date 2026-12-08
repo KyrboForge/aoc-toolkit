@@ -23,7 +23,7 @@ const COPY: [&str; 4] = [
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Support {
-    selected: usize,
+    pub selected: usize,
     scroll: u16,
 }
 
@@ -82,10 +82,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, support: Support, are
         let rows = url.as_bytes().chunks(width);
         Text::from_iter(rows.map(|row| Line::from(String::from_utf8_lossy(row).into_owned())))
     });
-    let height = items.iter().map(Text::height).sum::<usize>();
-    let height = u16::try_from(height).unwrap_or(u16::MAX);
+    let heights = items
+        .each_ref()
+        .map(|item| u16::try_from(item.height()).unwrap_or(u16::MAX));
     let [text, list] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(height)]).areas(inner);
+        Layout::vertical([Constraint::Min(0), Constraint::Length(heights.iter().sum())])
+            .areas(inner);
     let lines: Vec<_> = COPY
         .into_iter()
         .flat_map(|paragraph| [Line::from(paragraph), Line::default()])
@@ -106,4 +108,15 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, support: Support, are
         list,
         &mut state,
     );
+    let mut y = list.y;
+    for (index, height) in heights.into_iter().enumerate().skip(state.offset()) {
+        if y + height > list.bottom() {
+            break;
+        }
+        picker.mouse.region(
+            Rect { y, height, ..list },
+            super::mouse::Hit::Support(index),
+        );
+        y += height;
+    }
 }

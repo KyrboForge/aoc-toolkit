@@ -104,21 +104,38 @@ fn text(picker: &mut Picker, text: &str) {
 }
 
 fn ran(picker: &mut Picker, parts: &[u8], input_account: u64) {
+    let parts: Vec<_> = parts.iter().map(|&part| (part, Some(ANSWER))).collect();
+    picker.apply(Ok(reported_run(
+        &parts,
+        ExitStatus::default(),
+        input_account,
+    )));
+}
+
+fn reported_run(parts: &[(u8, Option<&str>)], status: ExitStatus, input_account: u64) -> Update {
     let reported: Vec<_> = parts
         .iter()
-        .map(|part| {
-            serde_json::json!({"part": part, "status": "succeeded", "answer": ANSWER,
-                "duration": {"seconds": 1, "nanoseconds": 0}})
+        .map(|&(part, answer)| {
+            if answer.is_some() {
+                serde_json::json!({"part": part, "status": "succeeded", "answer": answer,
+                    "duration": {"seconds": 1, "nanoseconds": 0}})
+            } else {
+                serde_json::json!({"part": part, "status": "panicked"})
+            }
         })
         .collect();
     let report = serde_json::json!({"kind": "execution", "schema_version": 2,
         "days": [{"year": 2025, "day": 12, "parts": reported}]});
-    picker.apply(Ok(Update::Ran {
+    Update::Ran {
         puzzle: (2025, 12),
-        part: (parts.len() == 1).then(|| parts[0]),
+        part: (parts.len() == 1).then(|| parts[0].0),
         execution: RunExecution {
-            status: ExitStatus::default(),
-            diagnostics: String::new(),
+            status,
+            diagnostics: if status.success() {
+                String::new()
+            } else {
+                "synthetic part panic".into()
+            },
             execution_report: Some(serde_json::from_value(report).unwrap()),
             progress_report: Some(ProgressReport {
                 schema_version: 1,
@@ -127,9 +144,13 @@ fn ran(picker: &mut Picker, parts: &[u8], input_account: u64) {
                     day: 12,
                     parts: parts
                         .iter()
-                        .map(|&part| PartProgress {
+                        .map(|&(part, answer)| PartProgress {
                             part,
-                            status: PartStatus::Succeeded,
+                            status: if answer.is_some() {
+                                PartStatus::Succeeded
+                            } else {
+                                PartStatus::Panicked
+                            },
                         })
                         .collect(),
                     day_error: None,
@@ -140,7 +161,7 @@ fn ran(picker: &mut Picker, parts: &[u8], input_account: u64) {
         account: None,
         input_account: Some(input_account),
         warning: None,
-    }));
+    }
 }
 
 /// A live picker showing the result of part 1 run alone.
@@ -422,6 +443,146 @@ fn a_cancelled_rerun_does_not_prefill_the_earlier_answer() {
 }
 
 #[test]
+fn mixed_run_keeps_single_part_success_stale_and_recovery_prefills_its_own_account() {
+    #[cfg(unix)]
+    use std::os::unix::process::ExitStatusExt;
+    #[cfg(windows)]
+    use std::os::windows::process::ExitStatusExt;
+
+    let mut picker = solved();
+    press(&mut picker, KeyCode::Esc);
+    picker.apply(Ok(reported_run(
+        &[(1, None), (2, Some("fresh second part"))],
+        ExitStatus::from_raw(256),
+        2,
+    )));
+    let display = screen(&mut picker, 80, 24);
+    for expected in [
+        ANSWER,
+        "Stale result",
+        "Panicked",
+        "fresh second part",
+        "synthetic part panic",
+    ] {
+        assert!(display.contains(expected), "{display}");
+    }
+    assert_eq!(display.matches("Stale result").count(), 1);
+    assert_eq!(picker.copy_target(KeyCode::Char('1')), Some((1, ANSWER)));
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('R')),
+        Some(Request::Run((2025, 12), None))
+    ));
+    press(&mut picker, KeyCode::Char('d'));
+    assert!(send(&mut picker, KeyCode::Char('S')).is_none());
+    assert!(
+        matches!(picker.overlay, Some(Overlay::Submission(Dialog::Entry { ref text, .. })) if text.is_empty())
+    );
+    press(&mut picker, KeyCode::Esc);
+
+    press(&mut picker, KeyCode::Esc);
+    picker.apply(Ok(reported_run(
+        &[(1, Some("recovered"))],
+        ExitStatus::default(),
+        3,
+    )));
+    assert!(matches!(
+        send(&mut picker, KeyCode::Char('S')),
+        Some(Request::Submission(Job::Prepare { answer, input_account: Some(3), .. }))
+            if answer.as_str() == "recovered"
+    ));
+}
+
+#[test]
+fn a_single_part_failure_keeps_the_answer_from_a_both_parts_run() {
+    let mut picker = solved();
+    press(&mut picker, KeyCode::Esc);
+    ran(&mut picker, &[1, 2], 1);
+    press(&mut picker, KeyCode::Esc);
+    let target = Request::Run((2025, 12), Some(2)).target().unwrap();
+    picker.apply(Ok(Update::Failed {
+        target,
+        error: "synthetic compile failure".into(),
+    }));
+    let display = screen(&mut picker, 80, 24);
+    assert!(display.contains("synthetic compile failure"), "{display}");
+    assert!(display.contains("Stale result"), "{display}");
+    assert!(display.contains(ANSWER), "{display}");
+    assert!(picker.prefill((2025, 12), 1, None).is_some());
+    assert!(picker.prefill((2025, 12), 2, None).is_none());
+    assert!(picker.prefill((2025, 12), 2, Some(None)).is_none());
+}
+
+#[test]
+fn history_click_selects_without_reconciling_or_sending() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use std::time::Instant;
+
+    let mut picker = loaded_picker();
+    picker.show(Dialog::History(History {
+        account: NonZeroU64::MIN,
+        year: 2025,
+        cooldown: 0,
+        attempts: [1, 2]
+            .map(|part| SubmissionAttempt {
+                timestamp_unix_seconds: NOW,
+                target: PuzzlePart::new(2025, 12, part).unwrap(),
+                outcome: SubmissionOutcome::Unknown,
+            })
+            .to_vec(),
+        confirmations_unavailable: false,
+        selected: 0,
+    }));
+    screen(&mut picker, 80, 24);
+    let area = picker
+        .mouse
+        .hits
+        .borrow()
+        .iter()
+        .find_map(|&(area, hit)| (hit == Hit::SubmissionHistory(1)).then_some(area))
+        .unwrap();
+    let event = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: area.x,
+        row: area.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(matches!(
+        super::super::mouse::dispatch(&mut picker, None, event, Instant::now(), |_| false),
+        Flow::Continue(None)
+    ));
+    assert!(
+        matches!(&picker.overlay, Some(Overlay::Submission(Dialog::History(history))) if history.selected == 1)
+    );
+    assert!(send(&mut picker, KeyCode::Char('r')).is_none());
+    assert!(matches!(
+        picker.overlay,
+        Some(Overlay::Submission(Dialog::Entry {
+            part: 2,
+            release: Some(_),
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn compact_submission_dialogs_keep_the_notice_visible_and_allow_scrolling() {
+    let mut picker = loaded_picker();
+    assert!(send(&mut picker, KeyCode::Char('S')).is_none());
+    let display = screen(&mut picker, 28, 10);
+    assert!(display.contains("Live submission is"), "{display}");
+    assert!(display.contains("unavailable"), "{display}");
+    assert!(send(&mut picker, KeyCode::PageDown).is_none());
+    let display = screen(&mut picker, 28, 10);
+    assert!(display.contains("/day/12"), "{display}");
+    picker.show(Dialog::Message(
+        "Submission error\nfirst detail\nsecond detail\nthird detail\nlast detail".into(),
+    ));
+    assert!(screen(&mut picker, 28, 10).contains("Submission error"));
+    assert!(send(&mut picker, KeyCode::PageDown).is_none());
+    assert!(screen(&mut picker, 28, 10).contains("last detail"));
+}
+
+#[test]
 fn history_follows_the_year_of_the_shown_result() {
     let mut picker = solved();
     picker.year = 2024;
@@ -429,4 +590,116 @@ fn history_follows_the_year_of_the_shown_result() {
         send(&mut picker, KeyCode::Char('H')),
         Some(Request::Submission(Job::History(2025)))
     ));
+}
+
+// shortcut: the Unix child can isolate the platform data directory with HOME.
+// Add Windows coverage when its known-folder path can be isolated for a child.
+#[cfg(unix)]
+#[test]
+fn submission_worker_reloads_verified_star_and_updates_configured_readme() {
+    use std::{fs, process::Command, sync::Arc};
+
+    use sha2::{Digest, Sha256};
+
+    use crate::application::progress::VerifiedStar;
+
+    use super::super::{calendar, work::Task};
+
+    const CHILD: &str = "AOC_TUI_SUBMISSION_WORKER_CHILD";
+    const TOKEN: &str = "synthetic-worker-session";
+    const NAME: &str = "cli::commands::tui::submission::tests::submission_worker_reloads_verified_star_and_updates_configured_readme";
+    if std::env::var_os(CHILD).is_none() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME, "--nocapture"])
+            .current_dir(root)
+            .env_clear()
+            .env(CHILD, "1")
+            .env("SESSION_ID", TOKEN)
+            .env("HOME", root)
+            .env("XDG_DATA_HOME", root.join("data"))
+            .env("XDG_CACHE_HOME", root.join("cache"))
+            .env("AOC_TOOLKIT_CACHE_DIR", root.join("toolkit"))
+            // No registry executable is needed to render verified stars.
+            .env("PATH", root)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let root = std::env::current_dir().unwrap();
+    let sessions = root.join("toolkit/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let fingerprint = hex::encode(Sha256::digest(TOKEN.as_bytes()));
+    fs::write(sessions.join(format!("{fingerprint}.txt")), "1").unwrap();
+    fs::write(
+        root.join("aoc.toml"),
+        "schema_version = 1\n[project]\nlanguage = 'rust'\nsolutions = 'src'\n\
+         [runner]\nmanifest = 'Cargo.toml'\nprofile = 'dev'\n\
+         [progress.readme]\nenabled = true\nupdate_on_sync = true\npath = 'progress.md'\n",
+    )
+    .unwrap();
+    let readme_path = root.join("progress.md");
+    fs::write(
+        &readme_path,
+        "Project introduction\n<!-- aoc-toolkit:progress:start -->\nOld progress\n<!-- aoc-toolkit:progress:end -->\nProject notes\n",
+    ).unwrap();
+    let project = Arc::new(Project::discover(&root).unwrap());
+    let run_worker = |picker: &mut Picker, request| {
+        let task = Task::spawn_with_submission(Arc::clone(&project), request, |project, job| {
+            let sending = matches!(job, Job::Send(_));
+            let posts = Cell::new(0);
+            let reply = execute_with_transport(project, job, |session| {
+                assert_eq!(session.account_id(), NonZeroU64::MIN);
+                Ok(Fake {
+                    posts: &posts,
+                    account: session.account_id().get(),
+                    lost: false,
+                })
+            });
+            assert_eq!(posts.get(), u32::from(sending));
+            reply
+        })
+        .unwrap();
+        picker.task_started(&task);
+        picker.finish_task(task);
+    };
+
+    let mut picker = solved();
+    picker.data.as_mut().unwrap().account = Account::load();
+    let star = |picker: &Picker| calendar::verified(calendar::snapshot(picker, 2025), 12, 1);
+    assert_eq!(star(&picker), VerifiedStar::Unknown);
+    let prepare = send(&mut picker, KeyCode::Char('S')).unwrap();
+    run_worker(&mut picker, prepare);
+    assert!(matches!(
+        picker.overlay,
+        Some(Overlay::Submission(Dialog::Confirm { .. }))
+    ));
+    assert!(screen(&mut picker, 80, 24).contains(ANSWER));
+    text(&mut picker, "yes");
+    let confirmed = send(&mut picker, KeyCode::Enter).unwrap();
+    run_worker(&mut picker, confirmed);
+    assert!(screen(&mut picker, 80, 24).contains("Correct"));
+    assert_eq!(star(&picker), VerifiedStar::Earned);
+    let history = SubmissionStore::global()
+        .unwrap()
+        .history(NonZeroU64::MIN, 2025)
+        .unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].outcome, SubmissionOutcome::Correct);
+    assert_eq!(history[0].target, PuzzlePart::new(2025, 12, 1).unwrap());
+    let readme = fs::read_to_string(readme_path).unwrap();
+    assert!(
+        readme.contains("[⭐?](https://adventofcode.com/2025/day/12)"),
+        "{readme}"
+    );
+    assert!(readme.starts_with("Project introduction\n") && readme.ends_with("Project notes\n"));
+    assert!(!readme.contains("Old progress") && !readme.contains(ANSWER));
 }

@@ -89,6 +89,78 @@ fn tabs_switch_screens_and_the_active_one_is_inert() {
 }
 
 #[test]
+fn benchmark_tabs_and_rows_select_through_the_drawn_regions() {
+    use super::super::benchmark::{BenchmarkTab, config::RunFocus};
+
+    let mut picker = Picker::new(true);
+    let frame = screen(&mut picker, 100, 28);
+    assert!(click(&mut picker, None, find(&frame, "Benchmark")).is_none());
+    assert!(picker.benchmark.open);
+    let puzzle = picker.benchmark.puzzle;
+    let frame = screen(&mut picker, 100, 28);
+    assert!(click(&mut picker, None, find(&frame, "Iterations:")).is_none());
+    assert_eq!(picker.benchmark.run_focus, RunFocus::Iterations);
+    assert!(click(&mut picker, None, find(&frame, "History")).is_none());
+    assert_eq!(picker.benchmark.tab, BenchmarkTab::History);
+    screen(&mut picker, 100, 28);
+    let area = picker
+        .mouse
+        .hits
+        .borrow()
+        .iter()
+        .find_map(|&(area, hit)| (hit == Hit::BenchmarkHistory(1)).then_some(area))
+        .unwrap();
+    assert!(click(&mut picker, None, (area.x, area.y)).is_none());
+    assert_eq!(picker.benchmark.history.list_state.selected(), Some(1));
+    assert_eq!(picker.benchmark.tab, BenchmarkTab::History);
+    assert_eq!(picker.benchmark.puzzle, puzzle);
+}
+
+#[test]
+fn benchmark_navigation_preserves_the_active_run_and_watch_targets() {
+    use super::super::watch::Watch;
+
+    let mut picker = loaded_picker();
+    let watched = Request::Run((2025, 12), Some(2)).target().unwrap();
+    picker.watch = Some(Watch::new(watched));
+    let running = task(Request::Run((2025, 12), Some(1)), |_| Ok(Update::Cancelled));
+    let active = running.request.target().unwrap();
+    picker.task_started(&running);
+    let mut terminal = Terminal::new(TestBackend::new(100, 26)).unwrap();
+    terminal
+        .draw(|frame| view::draw(frame, &mut picker, Some(&running)))
+        .unwrap();
+    let area = picker
+        .mouse
+        .hits
+        .borrow()
+        .iter()
+        .find_map(|&(area, hit)| (hit == Hit::Key(KeyCode::Char('b'))).then_some(area))
+        .unwrap();
+    assert!(click(&mut picker, Some(&running), (area.x, area.y)).is_none());
+    assert!(picker.benchmark.open);
+    assert_eq!(picker.last_target, Some(active));
+    assert_eq!(picker.watch.as_ref().unwrap().target, watched);
+    assert!(!running.is_cancelled());
+    picker.finish_task(running);
+}
+
+#[test]
+fn support_link_click_matches_enter() {
+    let mut picker = loaded_picker();
+    press(&mut picker, KeyCode::Char('a'));
+    let frame = screen(&mut picker, 80, 24);
+    assert!(matches!(
+        click(&mut picker, None, find(&frame, "https://adventofcode.com/support")),
+        Some(Request::OpenUrl(url)) if url == "https://adventofcode.com/support"
+    ));
+    assert!(matches!(
+        press(&mut picker, KeyCode::Enter),
+        Some(Request::OpenUrl(url)) if url == "https://adventofcode.com/support"
+    ));
+}
+
+#[test]
 fn calendar_cells_select_the_drawn_day_at_every_size() {
     for (width, height) in [(40, 24), (80, 30), (160, 45)] {
         let mut picker = loaded_picker();

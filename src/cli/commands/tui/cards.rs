@@ -1,7 +1,5 @@
 //! Result cards of the puzzle workspace, one per part.
 
-use std::time::Duration;
-
 use crossterm::event::KeyCode;
 use ratatui::{
     Frame,
@@ -10,11 +8,11 @@ use ratatui::{
     widgets::{Paragraph, Wrap},
 };
 
-use crate::application::{progress::VerifiedStar, run::PartStatus};
+use crate::application::progress::VerifiedStar;
 
 use super::{
     calendar,
-    components::{execution_part, outcome_badge, panel, part_badge},
+    components::{outcome_badge, panel, part_badge},
     picker::{Outcome, Panel, Picker, Puzzle},
     result::plain_lines,
     work::{Operation, Task},
@@ -61,13 +59,7 @@ fn card(
     let sep = theme.icons.separator;
     let selected = picker.part.selected() == Some(usize::from(part - 1));
     let state = picker.cards.get(&(puzzle, part));
-    let run = state
-        .and_then(|state| state.shown)
-        .and_then(|shown| picker.runs.get(&(puzzle, shown)));
-    let status = run
-        .and_then(|run| run.progress_report.as_ref()?.days.first())
-        .and_then(|day| day.parts.iter().find(|result| result.part == part))
-        .map(|result| result.status);
+    let retained = picker.run_part(puzzle, part, None);
     let running = task
         .and_then(|task| task.request.target())
         .is_some_and(|target| {
@@ -80,21 +72,17 @@ fn card(
     } else {
         state.map_or_else(
             || part_badge(theme, None),
-            |state| {
-                let outcome = match (state.last, status) {
-                    (Outcome::Cancelled | Outcome::RunFailed, _) | (_, None) => state.last,
-                    (_, Some(PartStatus::Succeeded)) => Outcome::RanOk,
-                    (_, Some(PartStatus::Panicked)) => Outcome::Panicked,
-                };
-                outcome_badge(theme, outcome)
-            },
+            |state| outcome_badge(theme, state.last),
         )
     };
-    let title = Line::from(vec![
-        Span::raw(format!(" Part {part}{sep}")),
-        badge,
-        Span::raw(" "),
-    ]);
+    let mut title = vec![Span::raw(format!(" Part {part}{sep}")), badge];
+    // In the title, where it survives narrow cards that cut the summary line.
+    if retained.is_some_and(|(_, stale)| stale) {
+        title.push(Span::raw(sep));
+        title.push(Span::styled("Stale", theme.warning));
+    }
+    title.push(Span::raw(" "));
+    let title = Line::from(title);
     let block = panel(theme, title, selected && picker.panel == Panel::Parts);
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -105,12 +93,10 @@ fn card(
     ])
     .areas(inner);
 
-    let execution = run.and_then(|run| execution_part(run, part));
     let mut spans = Vec::new();
-    if let Some(duration) = execution.and_then(|result| result.duration.as_ref()) {
-        let time = Duration::new(duration.seconds, duration.nanoseconds);
+    if let Some(time) = retained.and_then(|(success, _)| success.elapsed()) {
         spans.push(Span::styled(
-            format!("{}{sep}", theme.elapsed(time)),
+            format!("Time {}{sep}", theme.elapsed(time)),
             theme.info,
         ));
     }
@@ -122,14 +108,14 @@ fn card(
     });
     frame.render_widget(Line::from(spans), summary);
 
-    let lines = match execution.and_then(|result| result.answer.as_deref()) {
+    let lines = match retained.and_then(|(success, _)| success.answer()) {
         Some("") => vec![Line::from("Answer is empty")],
         // The user's answer is shown as is, also in ASCII themes.
         Some(answer) => plain_lines(answer),
-        None if status == Some(PartStatus::Panicked) => {
+        None if state.is_some_and(|state| state.last == Outcome::Panicked) => {
             vec![Line::styled("No answer", theme.muted)]
         }
-        None if run.is_some() => vec![Line::from("Answer unavailable")],
+        None if retained.is_some() => vec![Line::from("Answer unavailable")],
         None => vec![Line::styled("No result this session", theme.muted)],
     };
     let answer = Paragraph::new(lines).wrap(Wrap { trim: false });

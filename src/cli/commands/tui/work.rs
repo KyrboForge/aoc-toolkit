@@ -198,6 +198,7 @@ impl Request {
         cancelled: &AtomicBool,
         updates: &mpsc::Sender<Update>,
         output: Option<&OutputLog>,
+        submit: impl FnOnce(&Project, Job) -> Reply,
     ) -> Result<Update, String> {
         let store = LocalProgressStore::new(&project.root, project.config.project.language);
         match self {
@@ -248,7 +249,7 @@ impl Request {
                 SystemBrowser::open(&url).map_err(message)?;
                 Ok(Update::Notice("Link opened in browser"))
             }
-            Self::Submission(job) => Ok(Update::Submission(submission::execute(project, job))),
+            Self::Submission(job) => Ok(Update::Submission(submit(project, job))),
             Self::Fetch {
                 puzzle: (year, day),
                 force,
@@ -544,6 +545,14 @@ pub(super) struct Task {
 
 impl Task {
     pub fn spawn(project: Arc<Project>, request: Request) -> io::Result<Self> {
+        Self::spawn_with_submission(project, request, submission::execute)
+    }
+
+    pub fn spawn_with_submission(
+        project: Arc<Project>,
+        request: Request,
+        submit: impl FnOnce(&Project, Job) -> Reply + Send + 'static,
+    ) -> io::Result<Self> {
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancelled);
         let (tx, rx) = mpsc::channel();
@@ -552,7 +561,7 @@ impl Task {
         let capture = output.clone();
         let handle = thread::Builder::new()
             .name("aoc-tui-work".into())
-            .spawn(move || job.perform(&project, &flag, &tx, capture.as_ref()))?;
+            .spawn(move || job.perform(&project, &flag, &tx, capture.as_ref(), submit))?;
         Ok(Self {
             request,
             output,

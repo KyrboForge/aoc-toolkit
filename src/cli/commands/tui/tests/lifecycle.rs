@@ -34,8 +34,41 @@ fn watched_run_records_progress_and_keeps_using_only_the_prepared_cache() {
             assert!(root.join(".aoc-toolkit/progress/rust.json").is_file());
 
             fs::remove_file(root.join("cache/inputs/123/2025/12.txt")).unwrap();
-            picker.finish_task(Task::spawn(project, run).unwrap());
-            assert!(screen(&mut picker, 100, 24).contains("No cached input"));
+            execute(&mut picker, &project, &run);
+            let failed = screen(&mut picker, 100, 24);
+            assert!(failed.contains("No cached input"), "{failed}");
+            assert!(failed.contains("Stale result"), "{failed}");
+            assert!(failed.contains("synthetic runner answer"), "{failed}");
+
+            let task = crate::cli::commands::tui::work::tests::task(run.clone(), |_| {
+                Ok(Update::Cancelled)
+            });
+            picker.task_started(&task);
+            task.cancel();
+            picker.finish_task(task);
+            press(&mut picker, KeyCode::Char('D'));
+            let cancelled = screen(&mut picker, 100, 24);
+            assert!(cancelled.contains("Cancelled"), "{cancelled}");
+            assert!(cancelled.contains("Stale result"), "{cancelled}");
+            assert!(cancelled.contains("synthetic runner answer"), "{cancelled}");
+
+            fs::write(root.join("cache/inputs/123/2025/12.txt"), "synthetic input").unwrap();
+            fs::write(
+                root.join("src/main.rs"),
+                RUNNER.replace("synthetic runner answer", "synthetic recovered answer"),
+            )
+            .unwrap();
+            execute(&mut picker, &project, &run);
+            let recovered = screen(&mut picker, 100, 24);
+            assert!(
+                recovered.contains("synthetic recovered answer"),
+                "{recovered}"
+            );
+            assert!(!recovered.contains("Stale result"), "{recovered}");
+            assert!(
+                !recovered.contains("synthetic runner answer"),
+                "{recovered}"
+            );
             assert!(picker.watch.is_some());
             assert!(!root.join("cache/download.lock").exists());
         },
@@ -190,7 +223,10 @@ fn real_run_worker_retries_compile_error_panic_and_report_error() {
                     "fixture compile failure",
                 ),
                 (
-                    &RUNNER.replace("write_reports();", "panic!(\"synthetic solver panic\");"),
+                    &RUNNER.replace(
+                        "write_reports();",
+                        "let _ = write_reports; panic!(\"synthetic solver panic\");",
+                    ),
                     "synthetic solver panic",
                 ),
                 (
@@ -210,6 +246,21 @@ fn real_run_worker_retries_compile_error_panic_and_report_error() {
                 execute(&mut picker, &project, &request);
                 let output = screen(&mut picker, 100, 26);
                 assert!(output.contains(expected), "{output}");
+                assert!(output.contains("synthetic runner answer"), "{output}");
+                assert_eq!(
+                    output.contains("Stale"),
+                    expected != "synthetic runner answer",
+                    "{output}"
+                );
+                if expected == "fixture compile failure" {
+                    // The failure hint must not push the retained card off a compact screen.
+                    press(&mut picker, KeyCode::Esc);
+                    press(&mut picker, KeyCode::Enter);
+                    let compact = screen(&mut picker, 50, 20);
+                    assert!(compact.contains("Runner failed"), "{compact}");
+                    assert!(compact.contains("synthetic runner answer"), "{compact}");
+                    press(&mut picker, KeyCode::Char('d'));
+                }
                 if expected == "progress report" {
                     assert!(output.contains("R Retry"), "{output}");
                     assert!(picker.recent_run(PUZZLE).is_none());

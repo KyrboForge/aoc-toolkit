@@ -3,7 +3,7 @@ use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
     style::{Modifier, Style, Stylize},
-    text::Line,
+    text::{Line, Span},
     widgets::{Paragraph, Wrap},
 };
 
@@ -15,6 +15,7 @@ const DESCRIPTIVE_NOTE: &str = "Differences are descriptive and not attributable
 use crate::benchmark::{DEFAULT_ITERATIONS, DEFAULT_WARMUP, MAX_ITERATIONS, MAX_WARMUP};
 use crate::cli::commands::tui::view::panel;
 
+use super::super::mouse::{Hit, Mouse};
 use super::config::{ConfigField, RunFocus};
 use super::{
     BenchmarkResultView, BenchmarkTab, BenchmarkWorkspace, RecordingStatusView, RunOutcomeBanner,
@@ -27,6 +28,7 @@ pub(crate) fn draw(
     workspace: &mut BenchmarkWorkspace,
     task_cancelling: bool,
     area: Rect,
+    mouse: &Mouse,
 ) {
     if area.is_empty() {
         return;
@@ -40,7 +42,25 @@ pub(crate) fn draw(
         return;
     };
 
-    let title = workspace_title(theme, puzzle, workspace.tab, usize::from(area.width));
+    let width = usize::from(area.width);
+    let title = workspace_title(theme, puzzle, workspace.tab, width);
+    if !workspace.is_editing()
+        && workspace.in_flight.is_none()
+        && workspace.warnings_modal.is_none()
+    {
+        for (tab, label, key) in tab_labels(width) {
+            if tab != workspace.tab
+                && let Some(start) = title.find(label)
+            {
+                let x = u16::try_from(Span::raw(&title[..start]).width()).unwrap_or_default();
+                let width = u16::try_from(label.len()).unwrap_or_default();
+                mouse.region(
+                    Rect::new(area.x + 1 + x, area.y, width, 1),
+                    Hit::Key(crossterm::event::KeyCode::Char(key)),
+                );
+            }
+        }
+    }
     let block = panel(theme, title);
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -55,7 +75,7 @@ pub(crate) fn draw(
     }
 
     if workspace.tab == BenchmarkTab::Run {
-        draw_run_tab(theme, frame, workspace, task_cancelling, inner);
+        draw_run_tab(theme, frame, workspace, task_cancelling, inner, mouse);
         return;
     }
     let Some(inner) = draw_history_window_note(theme, frame, workspace, inner) else {
@@ -64,7 +84,7 @@ pub(crate) fn draw(
     match workspace.tab {
         BenchmarkTab::Run => {}
         BenchmarkTab::History => {
-            history::draw(theme, frame, workspace, puzzle, inner);
+            history::draw(theme, frame, workspace, puzzle, inner, mouse);
         }
         BenchmarkTab::Compare => {
             compare::draw(
@@ -134,6 +154,21 @@ fn draw_history_window_note(
     Some(rest)
 }
 
+fn tab_labels(width: usize) -> [(BenchmarkTab, &'static str, char); 4] {
+    let labels = if width < 64 {
+        ["Run", "Hist", "Cmp", "Trnd"]
+    } else {
+        ["Run", "History", "Compare", "Trend"]
+    };
+    let [run, history, compare, trend] = labels;
+    [
+        (BenchmarkTab::Run, run, 'b'),
+        (BenchmarkTab::History, history, 'h'),
+        (BenchmarkTab::Compare, compare, 'c'),
+        (BenchmarkTab::Trend, trend, 't'),
+    ]
+}
+
 fn workspace_title(
     theme: Theme,
     puzzle: (usize, usize),
@@ -141,22 +176,15 @@ fn workspace_title(
     width: usize,
 ) -> String {
     let (year, day) = puzzle;
-    let label = |t: BenchmarkTab, full: &str, short: &str| {
-        let name = if width < 64 { short } else { full };
-        if t == tab {
-            format!("[{name}]")
-        } else {
-            name.to_owned()
-        }
-    };
-    let tabs = [
-        label(BenchmarkTab::Run, "Run", "Run"),
-        label(BenchmarkTab::History, "History", "Hist"),
-        label(BenchmarkTab::Compare, "Compare", "Cmp"),
-        label(BenchmarkTab::Trend, "Trend", "Trnd"),
-    ]
-    .join(" ");
-
+    let tabs = tab_labels(width)
+        .map(|(item, label, _)| {
+            if item == tab {
+                format!("[{label}]")
+            } else {
+                label.to_owned()
+            }
+        })
+        .join(" ");
     let sep = theme.icons.separator;
     let raw = if width < 52 {
         format!(" D{day:02}{sep}{tabs} ")
@@ -227,13 +255,19 @@ fn draw_run_tab(
     workspace: &mut BenchmarkWorkspace,
     task_cancelling: bool,
     area: Rect,
+    mouse: &Mouse,
 ) {
     let width = usize::from(area.width);
+    let failed = matches!(
+        workspace.last_outcome_banner,
+        Some(RunOutcomeBanner::Failed(_))
+    );
+    let has_output = workspace.last_result.is_some() || failed;
     let hide_config_for_compact_result = area.height < 6
         && workspace.in_flight.is_none()
-        && workspace.last_result.is_some()
+        && has_output
         && workspace.config.editing.is_none()
-        && matches!(workspace.run_focus, RunFocus::Part | RunFocus::Result);
+        && (failed || matches!(workspace.run_focus, RunFocus::Part | RunFocus::Result));
 
     if hide_config_for_compact_result {
         let body_lines = build_run_body_lines(theme, workspace, task_cancelling, width);
@@ -250,9 +284,9 @@ fn draw_run_tab(
 
     let compact_config = area.height < 9
         && workspace.in_flight.is_none()
-        && workspace.last_result.is_some()
+        && has_output
         && workspace.config.editing.is_none()
-        && matches!(workspace.run_focus, RunFocus::Part | RunFocus::Result);
+        && (failed || matches!(workspace.run_focus, RunFocus::Part | RunFocus::Result));
 
     let config_lines = if compact_config {
         vec![compact_config_line(theme, workspace, width)]
@@ -261,6 +295,27 @@ fn draw_run_tab(
     };
 
     let config_height = u16::try_from(config_lines.len()).unwrap_or(4);
+    if !compact_config && !workspace.is_editing() && workspace.in_flight.is_none() {
+        let warmup = 2 + u16::from(workspace.config.iterations_error.is_some());
+        let record = warmup + 1 + u16::from(workspace.config.warmup_error.is_some());
+        for (row, field) in [
+            (0, RunFocus::Part),
+            (1, RunFocus::Iterations),
+            (warmup, RunFocus::Warmup),
+            (record, RunFocus::Record),
+        ] {
+            if row < area.height {
+                mouse.region(
+                    Rect {
+                        y: area.y + row,
+                        height: 1,
+                        ..area
+                    },
+                    Hit::BenchmarkFocus(field),
+                );
+            }
+        }
+    }
     if area.height <= config_height {
         frame.render_widget(
             Paragraph::new(config_lines).wrap(Wrap { trim: false }),
@@ -466,11 +521,7 @@ fn build_run_body_lines(
                     .style(theme.error)
                     .bold(),
             );
-            lines.push(Line::from(format::truncate_ellipsis(
-                theme,
-                &format!("! {err}"),
-                width,
-            )));
+            lines.extend(super::super::result::plain_lines(err));
         }
         Some(RunOutcomeBanner::Completed) | None => {}
     }

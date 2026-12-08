@@ -1,4 +1,4 @@
-use std::{borrow::Cow, time::Duration};
+use std::borrow::Cow;
 
 use crossterm::event::KeyCode;
 use ratatui::{
@@ -10,12 +10,12 @@ use ratatui::{
 
 use crate::application::{
     progress::{DayAvailability, SolverRegistration, VerifiedStar},
-    run::{DayFailure, PartStatus, RunExecution},
+    run::{DayFailure, PartStatus},
 };
 
 use super::{
     actions, benchmark, calendar, cards,
-    components::{self, badge, dialog, execution_part, navigation, part_badge, status_indicator},
+    components::{self, badge, dialog, navigation, part_badge, status_indicator},
     dashboard,
     mouse::{self, Hit},
     palette,
@@ -130,14 +130,21 @@ fn draw_body(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Task>, bo
         picker
             .submission
             .details_hidden
-            .set(submission::draw(frame, theme, dialog, body));
+            .set(submission::draw(frame, picker, dialog, body));
     } else if picker.show_help {
         draw_help(frame, picker, body);
     } else if let Some(console) = &mut picker.console {
         console.draw(theme, frame, body);
     } else if picker.benchmark.open {
         let task_cancelling = task.is_some_and(Task::is_cancelled);
-        benchmark::view::draw(theme, frame, &mut picker.benchmark, task_cancelling, body);
+        benchmark::view::draw(
+            theme,
+            frame,
+            &mut picker.benchmark,
+            task_cancelling,
+            body,
+            &picker.mouse,
+        );
     } else if let Some(result_view) = picker.result_view {
         result::draw(frame, picker, result_view, body);
     } else if picker.is_dashboard() {
@@ -280,10 +287,14 @@ fn draw_header(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area
         let mut x = area.x + area.width - u16::try_from(tabs_width).unwrap_or(area.width);
         for (index, label) in labels.into_iter().enumerate() {
             let label_width = u16::try_from(label.len()).unwrap_or_default();
-            // Only Dashboard and Puzzles are tabs reachable with `Tab`.
-            if index < 2 && index != active {
+            if index != active && (index < 2 || picker.can_open_benchmark()) {
                 let region = Rect::new(x + 1, area.y, label_width, 1);
-                picker.mouse.region(region, Hit::Key(KeyCode::Tab));
+                let key = if index == 2 {
+                    KeyCode::Char('b')
+                } else {
+                    KeyCode::Tab
+                };
+                picker.mouse.region(region, Hit::Key(key));
             }
             x += 1 + label_width;
         }
@@ -346,7 +357,8 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
             "Console: R Rerun shown target  Esc Back  ? Help\n",
             "x  Cancel runner    Esc / Backspace  Back    q / Ctrl+C  Quit\n",
             "W Watch selected run or displayed test / stop watch\n",
-            "D Open watched result or diagnostics"
+            "D Open watched result or diagnostics\n",
+            "Dashboard PgUp/PgDn Scroll warnings"
         )
     };
     let block = components::panel(picker.theme, " Keyboard shortcuts ", true);
@@ -580,8 +592,8 @@ fn draw_parts(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Task>, a
     let puzzle = (picker.year, day.day);
     let recent_run = picker.recent_run(puzzle);
     let lines = [
-        part_line(picker, puzzle, 1, day.part_one, recent_run),
-        part_line(picker, puzzle, 2, day.part_two, recent_run),
+        part_line(picker, puzzle, 1, day.part_one),
+        part_line(picker, puzzle, 2, day.part_two),
     ];
     let block = components::panel(
         picker.theme,
@@ -635,16 +647,19 @@ fn part_line(
     (year, day): Puzzle,
     part: u8,
     local: Option<PartStatus>,
-    last: Option<&RunExecution>,
 ) -> Line<'static> {
     let theme = picker.theme;
     let mut spans = vec![
         Span::raw(format!("Part {part}   ")),
         part_badge(theme, local),
     ];
-    if let Some(duration) = last.and_then(|run| execution_part(run, part)?.duration.as_ref()) {
-        let time = Duration::new(duration.seconds, duration.nanoseconds);
-        spans.push(Span::styled(format!("  {time:.2?}"), theme.info));
+    if let Some((success, stale)) = picker.run_part((year, day), part, None) {
+        if stale {
+            spans.push(Span::styled(" Stale", theme.warning));
+        }
+        if let Some(time) = success.elapsed() {
+            spans.push(Span::styled(format!(" {time:.2?}"), theme.info));
+        }
     }
     let snapshot = calendar::snapshot(picker, year);
     match calendar::verified(snapshot, day, part) {
@@ -657,18 +672,16 @@ fn part_line(
     Line::from(spans)
 }
 
-fn run_detail(run: &RunExecution) -> &'static str {
-    let day = run
-        .progress_report
-        .as_ref()
-        .and_then(|report| report.days.first());
+fn run_detail(run: &super::picker::RunReport) -> &'static str {
+    let day = run.progress.as_ref().and_then(|report| report.days.first());
     match day.and_then(|day| day.day_error) {
         Some(DayFailure::Input) => "Runner could not read prepared input",
         Some(DayFailure::Panic) => "Solver panicked outside a part",
         None if day.is_none() && !run.status.success() => {
-            "Runner failed before reporting results. Press d for diagnostics."
+            // One line at 48 cells, so the retained result card still fits on compact screens.
+            "Runner failed. Press d for diagnostics."
         }
-        None if run.execution_report.is_none() => "No timing report from this runner",
+        None if !run.has_timings => "No timing report from this runner",
         None => "",
     }
 }

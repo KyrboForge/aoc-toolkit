@@ -16,7 +16,9 @@ use ratatui::{
 };
 
 use super::{
-    Flow, dispatch_key,
+    Flow,
+    benchmark::config::RunFocus,
+    dispatch_key,
     picker::{Overlay, Panel, Picker},
     submission::Dialog,
     work::Task,
@@ -32,6 +34,10 @@ pub(super) enum Hit {
     Part(usize),
     Palette(usize),
     Setting(usize),
+    BenchmarkFocus(RunFocus),
+    BenchmarkHistory(usize),
+    SubmissionHistory(usize),
+    Support(usize),
 }
 
 #[derive(Default)]
@@ -209,16 +215,44 @@ fn click(
             return nothing;
         }
         Hit::Palette(index) => {
-            if let Some(Overlay::Palette(palette)) = &mut picker.overlay {
-                palette.select(index);
-            }
+            let Some(Overlay::Palette(palette)) = &mut picker.overlay else {
+                return nothing;
+            };
+            palette.select(index);
             KeyCode::Enter
         }
         Hit::Setting(row) => {
             picker.overlay = Some(Overlay::Settings(row));
             KeyCode::Enter
         }
+        Hit::BenchmarkFocus(focus) => {
+            picker.benchmark.run_focus = focus;
+            return nothing;
+        }
+        Hit::BenchmarkHistory(index) => {
+            picker.benchmark.history.list_state.select(Some(index));
+            return nothing;
+        }
+        Hit::SubmissionHistory(index) => {
+            if let Some(Overlay::Submission(Dialog::History(history))) = &mut picker.overlay {
+                history.select(index);
+            }
+            return nothing;
+        }
+        Hit::Support(index) => {
+            let Some(Overlay::Support(support)) = &mut picker.overlay else {
+                return nothing;
+            };
+            support.selected = index;
+            KeyCode::Enter
+        }
     };
+    if !clickable(code)
+        || (matches!(picker.overlay, Some(Overlay::Submission(_)))
+            && !(code == KeyCode::Esc || (code == KeyCode::Char('q') && !picker.is_typing())))
+    {
+        return nothing;
+    }
     dispatch_key(picker, task, code.into(), copy)
 }
 

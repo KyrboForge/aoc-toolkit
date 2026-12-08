@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -14,7 +12,7 @@ use crate::application::{
 
 use super::{
     calendar,
-    components::{Size, badge, execution_part, outcome_badge, panel, progress_bar, stat_card},
+    components::{Size, badge, outcome_badge, panel, progress_bar, stat_card},
     mouse::Hit,
     picker::Picker,
     theme::Theme,
@@ -100,6 +98,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, loadi
     let [title, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
     draw_heading(frame, theme, year, title);
 
+    let snapshot = calendar::snapshot(picker, year);
+    let body = draw_warnings(frame, picker, snapshot, body);
     let latest = days
         .iter()
         .rfind(|day| day.availability == DayAvailability::Unlocked);
@@ -119,19 +119,15 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, loadi
                     .into_iter()
                     .skip(1),
             );
-            lines.extend(warnings(picker, None));
         }
         frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), body);
         return;
     }
 
-    let snapshot = calendar::snapshot(picker, year);
     let metrics = Metrics::new(days, snapshot);
     let selected = picker.selected();
     let is_latest = selected.map(|day| day.day) == latest.map(|day| day.day);
-    let mut notes = warnings(picker, snapshot);
-    let warning_count = notes.len();
-    notes.extend(status_lines(picker, days, snapshot));
+    let notes = status_lines(picker, days, snapshot);
     let day = selected.map(|day| day.day);
     let size = Size::for_dashboard(area);
     let wide = size == Size::Wide;
@@ -147,7 +143,6 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, loadi
         let activity = Activity {
             lines: activity,
             notes: notes.clone(),
-            warnings: warning_count,
         };
         if let Some(grid) = draw_expanded(frame, body, theme, &metrics, grid, activity, wide) {
             record_calendar(picker, grid, calendar_width - 2);
@@ -169,7 +164,6 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect, loadi
     let activity = Activity {
         lines: activity,
         notes,
-        warnings: warning_count,
     };
     if let Some(grid) = draw_compact(frame, body, theme, &metrics, grid, activity) {
         record_calendar(picker, grid, body.width);
@@ -188,11 +182,8 @@ fn record_calendar(picker: &Picker, area: Rect, width: u16) {
 
 struct Activity {
     lines: Vec<Line<'static>>,
-    /// Extra lines shown while there is room; the first `warnings` of them
-    /// take precedence over the calendar legend and compact grid.
-    // shortcut: very short terminals drop them, give warnings their own view if needed.
+    /// Counts, input cache and history shown while there is room.
     notes: Vec<Line<'static>>,
-    warnings: usize,
 }
 
 const ACTIVITY_WIDTH: u16 = 42;
@@ -246,12 +237,7 @@ fn draw_expanded(
         body.width
     };
     let legend = calendar::legend(theme);
-    let reserved = if wide {
-        0
-    } else {
-        u16::try_from(activity.warnings).unwrap_or(u16::MAX)
-    };
-    let show_legend = content.height >= content_height.saturating_add(2 + reserved)
+    let show_legend = content.height >= content_height.saturating_add(2)
         && legend
             .iter()
             .all(|line| line.width() <= usize::from(calendar_width - 2));
@@ -352,7 +338,7 @@ fn draw_compact(
         ]),
     ];
     let height = usize::from(area.height);
-    let show_grid = height >= lines.len() + activity.lines.len() + activity.warnings + grid.len();
+    let show_grid = height >= lines.len() + activity.lines.len() + grid.len();
     let rows = show_grid.then(|| Rect {
         y: area.y + u16::try_from(lines.len()).unwrap_or_default(),
         height: u16::try_from(grid.len()).unwrap_or_default(),
@@ -366,6 +352,29 @@ fn draw_compact(
     lines.extend(activity.notes.drain(..extra));
     frame.render_widget(Paragraph::new(lines), area);
     rows
+}
+
+fn draw_warnings(
+    frame: &mut Frame<'_>,
+    picker: &Picker,
+    snapshot: Option<&StarSnapshot>,
+    area: Rect,
+) -> Rect {
+    let paragraph = Paragraph::new(warnings(picker, snapshot)).wrap(Wrap { trim: true });
+    let count = paragraph.line_count(area.width);
+    let height = u16::try_from(count)
+        .unwrap_or(u16::MAX)
+        .min((area.height / 3).max(1));
+    let [warning_area, body] =
+        Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(area);
+    let max = count.saturating_sub(usize::from(warning_area.height));
+    let scroll = picker
+        .dashboard_warning_scroll
+        .get()
+        .min(u16::try_from(max).unwrap_or(u16::MAX));
+    picker.dashboard_warning_scroll.set(scroll);
+    frame.render_widget(paragraph.scroll((scroll, 0)), warning_area);
+    body
 }
 
 fn warnings(picker: &Picker, snapshot: Option<&StarSnapshot>) -> Vec<Line<'static>> {
@@ -498,12 +507,13 @@ fn activity_lines(
         format!("{verb}{sep}{year} / Day {day:02}{sep}{selection}")
     };
     lines.push(Line::from(badge(last, theme.accent)));
-    if operation == Operation::Run
-        && let Some(run) = picker.recent_run((year, day))
-    {
-        let times = [1, 2].into_iter().filter_map(|part| {
-            let duration = execution_part(run, part)?.duration.as_ref()?;
-            Some((part, Duration::new(duration.seconds, duration.nanoseconds)))
+    if operation == Operation::Run {
+        let times = [1, 2].into_iter().filter_map(|number| {
+            if part.is_some_and(|only| only != number) {
+                return None;
+            }
+            let (success, stale) = picker.run_part((year, day), number, Some(part))?;
+            (!stale).then_some((number, success.elapsed()?))
         });
         let mut spans = Vec::new();
         for (part, elapsed) in times {

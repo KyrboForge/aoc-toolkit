@@ -128,7 +128,7 @@ pub(super) fn draw(
     }
     let mut state = ListState::default().with_selected(Some(palette.selected.min(rows.len() - 1)));
     let items = rows.iter().map(|action| {
-        let name = format!("{:<6}", action.key_name());
+        let name = format!("{:<6} ", action.key_name());
         match action.unavailable {
             None => Line::from(vec![
                 Span::styled(name, theme.key_hint),

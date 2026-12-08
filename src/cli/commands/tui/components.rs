@@ -6,7 +6,7 @@ use ratatui::{
     widgets::{Block, Clear, Paragraph, Wrap},
 };
 
-use crate::application::run::{ExecutionPart, PartStatus, RunExecution};
+use crate::application::run::PartStatus;
 
 use super::{picker::Outcome, theme::Theme};
 
@@ -76,16 +76,6 @@ pub(super) fn outcome_badge(theme: Theme, outcome: Outcome) -> Span<'static> {
         Outcome::Cancelled => ("Cancelled", theme.warning),
     };
     badge(label, tone)
-}
-
-pub(super) fn execution_part(run: &RunExecution, part: u8) -> Option<&ExecutionPart> {
-    run.execution_report
-        .as_ref()?
-        .days
-        .first()?
-        .parts
-        .iter()
-        .find(|result| result.part == part)
 }
 
 pub(super) fn progress_bar(

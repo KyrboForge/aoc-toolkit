@@ -260,6 +260,14 @@ fn result(picker: &Picker, task: Option<&Task>, view: ResultView, actions: &mut 
         actions.push(history(picker, task));
     }
     actions.push(match view {
+        ResultView::Run(puzzle, part)
+            if picker
+                .runs
+                .get(&(puzzle, part))
+                .is_some_and(|run| run.result.is_err()) =>
+        {
+            key('R', "Retry", idle(task)).hint("R Retry", "R Retry")
+        }
         ResultView::Failure(_) => key('R', "Retry", idle(task)).hint("R Retry", "R Retry"),
         ResultView::Registry => {
             key('R', "Reload registry", idle(task)).hint("R Reload", "R Reload")

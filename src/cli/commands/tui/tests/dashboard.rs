@@ -118,6 +118,65 @@ fn cancelled_and_failed_attempts_keep_earlier_results_in_a_bounded_history() {
 }
 
 #[test]
+fn compact_dashboard_scrolls_warnings_without_moving_the_calendar() {
+    let mut picker = loaded_picker();
+    let data = picker.data.as_mut().unwrap();
+    data.warning = Some(format!(
+        "Project warning {} end of project warning",
+        "detail ".repeat(9)
+    ));
+    press(&mut picker, KeyCode::Tab);
+    let puzzle = picker.puzzle();
+    assert!(screen(&mut picker, 28, 10).contains("Project warning"));
+    let mut found = false;
+    for _ in 0..10 {
+        press(&mut picker, KeyCode::PageDown);
+        found |= screen(&mut picker, 28, 10).contains("end of project warning");
+    }
+    assert!(found, "the whole warning must be reachable");
+    assert_eq!(picker.puzzle(), puzzle);
+}
+
+#[test]
+fn compact_result_labels_retained_answers_and_scrolls_diagnostics() {
+    let mut picker = loaded_picker();
+    show_solver_result(&mut picker, 2, [Some("retained answer"), None]);
+    press(&mut picker, KeyCode::Esc);
+    picker.finish_task(task(Request::Run((2025, 12), Some(1)), |_| {
+        Err("synthetic run error\nend of diagnostics".into())
+    }));
+    picker.copy_feedback(1, true);
+    assert_eq!(picker.notice, "Copied stale part 1 answer");
+    let initial = screen(&mut picker, 28, 10);
+    assert!(initial.contains("synthetic run error"), "{initial}");
+    let rows = (0..10)
+        .map(|_| {
+            press(&mut picker, KeyCode::Down);
+            screen(&mut picker, 28, 10)
+        })
+        .collect::<String>();
+    assert!(rows.contains("Stale result"), "{rows}");
+    assert!(rows.contains("retained answer"), "{rows}");
+}
+
+#[test]
+fn compact_benchmark_failure_exposes_diagnostics_without_a_prior_result() {
+    let mut picker = loaded_picker();
+    press(&mut picker, KeyCode::Char('b'));
+    picker.apply(Ok(Update::BenchmarkFailed(format!(
+        "synthetic benchmark error\n{}\nlast detail",
+        "detail\n".repeat(12),
+    ))));
+    let initial = screen(&mut picker, 28, 10);
+    assert!(initial.contains("Benchmark failed"), "{initial}");
+    for _ in 0..4 {
+        press(&mut picker, KeyCode::PageDown);
+    }
+    let end = screen(&mut picker, 28, 10);
+    assert!(end.contains("last detail"), "{end}");
+}
+
+#[test]
 fn dashboard_shows_recent_executions_and_warnings() {
     let mut picker = Picker::new(false);
     picker.year = 2025;
