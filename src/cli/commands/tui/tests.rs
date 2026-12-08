@@ -70,7 +70,7 @@ pub(super) fn loaded_picker() -> Picker {
         },
         warning: None,
     })));
-    press(&mut picker, KeyCode::Tab);
+    press(&mut picker, KeyCode::Enter);
     picker
 }
 
@@ -205,8 +205,6 @@ fn dashboard_shows_actual_season_and_both_progress_axes_across_sizes() {
     }
 
     assert!(press(&mut picker, KeyCode::Enter).is_none());
-    // Enter opens the day's parts, so go back to the day list first.
-    assert!(press(&mut picker, KeyCode::Esc).is_none());
     assert!(press(&mut picker, KeyCode::Left).is_none());
     assert!(press(&mut picker, KeyCode::Tab).is_none());
     assert!(screen(&mut picker, 76, 24).contains("4/4"));
@@ -507,6 +505,7 @@ fn show_solver_result(picker: &mut Picker, version: u8, answers: [Option<&str>; 
         },
         local: None,
         account: None,
+        input_account: None,
         warning: None,
     }));
 }
@@ -587,6 +586,7 @@ fn ascii_result_preserves_unicode_panic_diagnostics() {
         },
         local: None,
         account: None,
+        input_account: None,
         warning: None,
     }));
 

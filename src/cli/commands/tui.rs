@@ -9,6 +9,7 @@ mod palette;
 mod picker;
 mod result;
 mod settings;
+mod submission;
 mod support;
 mod theme;
 mod view;
@@ -127,6 +128,12 @@ fn event_loop(
             }
             picker.finish_task(finished);
         }
+        // Keys typed before a confirmation appeared must not answer it.
+        if std::mem::take(&mut picker.submission.flush_input) {
+            while event::poll(Duration::ZERO)? {
+                event::read()?;
+            }
+        }
         terminal.draw(|frame| view::draw(frame, picker, task.as_ref()))?;
 
         if task.is_some() || picker.watch.is_some() {
@@ -179,7 +186,8 @@ fn dispatch_key(
     let Some(key) = picker.route_input(key, task) else {
         return Flow::Continue(None);
     };
-    if should_quit(key) {
+    // `q` is text in the answer and confirmation fields; Ctrl+C still quits.
+    if should_quit(key) && !(key.code == KeyCode::Char('q') && picker.is_typing()) {
         return Flow::Quit;
     }
     if task.is_none() && handle_copy(picker, key, copy) {

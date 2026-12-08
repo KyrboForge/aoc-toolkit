@@ -50,6 +50,7 @@ use super::{
         format::{format_benchmark_error_safe, format_store_error_safe},
     },
     picker::Puzzle,
+    submission::{self, Job, Reply},
     watch::{Inputs, MonitorTask, Prepared},
 };
 
@@ -66,7 +67,7 @@ pub(super) enum Account {
 }
 
 impl Account {
-    fn load() -> Self {
+    pub(super) fn load() -> Self {
         Self::read().unwrap_or(Self::Unavailable)
     }
 
@@ -117,6 +118,7 @@ pub(super) enum Request {
     Open(Puzzle),
     OpenUrl(String),
     Sync(usize),
+    Submission(Job),
     Fetch {
         puzzle: Puzzle,
         force: bool,
@@ -160,6 +162,7 @@ impl Request {
             Self::Open(_) => "Opening puzzle…",
             Self::OpenUrl(_) => "Opening browser…",
             Self::Sync(_) => "Refreshing verified stars…",
+            Self::Submission(job) => job.label(),
             Self::Fetch { force: true, .. } => "Refreshing puzzle input…",
             Self::Fetch { force: false, .. } => "Fetching puzzle input…",
         }
@@ -245,6 +248,7 @@ impl Request {
                 SystemBrowser::open(&url).map_err(message)?;
                 Ok(Update::Notice("Link opened in browser"))
             }
+            Self::Submission(job) => Ok(Update::Submission(submission::execute(project, job))),
             Self::Fetch {
                 puzzle: (year, day),
                 force,
@@ -370,8 +374,9 @@ impl Request {
             part,
             all: false,
         };
-        let execution = match run::execute_for_tui(project, &options, cancelled, output) {
-            Ok(execution) => execution,
+        let result = run::execute_for_tui(project, &options, cancelled, output);
+        let (execution, input_account) = match result {
+            Ok(result) => result,
             Err(run::RunError::Cancelled) => return Ok(Update::Cancelled),
             Err(error) => return Err(error.to_string()),
         };
@@ -385,6 +390,7 @@ impl Request {
             execution,
             local,
             account: Some(Account::load()),
+            input_account,
             warning,
         })
     }
@@ -440,6 +446,7 @@ fn run_watched(
                 execution,
                 local,
                 account: None,
+                input_account: inputs.account.map(std::num::NonZeroU64::get),
                 warning,
             }
         }
@@ -493,6 +500,8 @@ pub(super) enum Update {
         execution: RunExecution,
         local: Option<LocalProgress>,
         account: Option<Account>,
+        /// Account whose input the solver read.
+        input_account: Option<u64>,
         warning: Option<String>,
     },
     BenchmarkHistoryLoaded {
@@ -515,6 +524,7 @@ pub(super) enum Update {
     },
     Created(Puzzle),
     Synced(Account, String),
+    Submission(Reply),
     Notice(&'static str),
     Cancelled,
     Failed {
@@ -593,6 +603,9 @@ impl Task {
         }
         match (result, self.request) {
             (Err(error), Request::Benchmark(_)) => Ok(Update::BenchmarkFailed(error)),
+            (Err(error), Request::Submission(_)) => {
+                Ok(Update::Submission(Reply::interrupted(&error)))
+            }
             (Ok(Update::Cancelled), Request::Load) => Ok(Update::Notice("Cancelled · u Reload")),
             (Err(error), request) => match request.target() {
                 Some(target) => Ok(Update::Failed { target, error }),
@@ -616,7 +629,7 @@ fn load_benchmark_history(
     }
 }
 
-fn message(error: impl std::fmt::Display) -> String {
+pub(super) fn message(error: impl std::fmt::Display) -> String {
     error
         .to_string()
         .chars()

@@ -53,6 +53,24 @@ impl<T: SubmissionTransport, C: Fn() -> u64> SubmissionService<T, C> {
         )
     }
 
+    /// Like `prepare`, but refuses an answer solved from another account's input.
+    ///
+    /// # Errors
+    ///
+    /// Returns `AccountChanged` for another account's input, or any `prepare` error.
+    pub fn prepare_from_input(
+        &self,
+        input_account: Option<u64>,
+        target: PuzzlePart,
+        answer: Answer,
+    ) -> Result<PendingSubmission, SubmissionError> {
+        let pending = self.prepare(target, answer)?;
+        if input_account.is_some_and(|id| id != pending.account_id().get()) {
+            return Err(SubmissionError::AccountChanged);
+        }
+        Ok(pending)
+    }
+
     /// Submits the confirmed selection once after rechecking policy.
     ///
     /// # Errors
@@ -108,10 +126,11 @@ pub fn answer_from_run(
     else {
         return Err(SubmissionError::NoRunnerAnswer);
     };
-    let [part] = day.parts.as_slice() else {
+    // A run of both parts reports each one, so pick the requested part.
+    let Some(part) = day.parts.iter().find(|part| part.part == target.part()) else {
         return Err(SubmissionError::NoRunnerAnswer);
     };
-    if (day.year, day.day, part.part) != (target.year(), target.day(), target.part())
+    if (day.year, day.day) != (target.year(), target.day())
         || day.day_error.is_some()
         || part.status != PartStatus::Succeeded
     {
@@ -175,6 +194,21 @@ mod tests {
             answer_from_run(&solved, PuzzlePart::new(2025, 1, 2).unwrap()),
             Err(SubmissionError::NoRunnerAnswer)
         ));
+        let mut both = execution(0, "succeeded", Some("synthetic-answer"));
+        let mut other = execution(0, "succeeded", Some("synthetic-second"));
+        let mut second = other.execution_report.as_mut().unwrap().days[0]
+            .parts
+            .remove(0);
+        second.part = 2;
+        both.execution_report.as_mut().unwrap().days[0]
+            .parts
+            .push(second);
+        assert_eq!(
+            answer_from_run(&both, PuzzlePart::new(2025, 1, 2).unwrap())
+                .unwrap()
+                .as_str(),
+            "synthetic-second"
+        );
         for run in [
             execution(1, "succeeded", Some("synthetic-answer")),
             execution(0, "panicked", None),

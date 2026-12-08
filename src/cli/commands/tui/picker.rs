@@ -21,6 +21,7 @@ use super::{
     console::Console,
     palette::Palette,
     settings::Settings,
+    submission::{Dialog, SubmissionState},
     support::Support,
     theme::Theme,
     watch::Watch,
@@ -80,6 +81,7 @@ pub(super) enum Overlay {
     Palette(Palette),
     Settings(usize),
     Support(Support),
+    Submission(Dialog),
 }
 
 pub(super) struct Picker {
@@ -108,6 +110,7 @@ pub(super) struct Picker {
     /// Part selection that produced each puzzle's latest run.
     recent: BTreeMap<Puzzle, Option<u8>>,
     pub runs: BTreeMap<(Puzzle, Option<u8>), RunExecution>,
+    pub submission: SubmissionState,
     pub benchmark: BenchmarkWorkspace,
     pub tests: BTreeMap<(Puzzle, Option<u8>), TestReport>,
     /// Diagnostics of runs and tests that ended without a result.
@@ -159,6 +162,7 @@ impl Picker {
             data: None,
             recent: BTreeMap::new(),
             runs: BTreeMap::new(),
+            submission: SubmissionState::default(),
             benchmark,
             tests: BTreeMap::new(),
             failures: BTreeMap::new(),
@@ -373,6 +377,9 @@ impl Picker {
             self.show_result(view);
             return None;
         }
+        if matches!(code, KeyCode::Char('S' | 'H')) && !self.demo {
+            return self.handle_submission_shortcut(code, busy);
+        }
         if self.result_view.is_some() {
             return self.handle_result_key(code, busy);
         }
@@ -408,6 +415,7 @@ impl Picker {
                 None
             }
             Some(Overlay::Support(support)) => self.handle_support_key(key, support, busy),
+            Some(Overlay::Submission(_)) => self.handle_submission_key(key, busy),
             // Palette input is consumed by `route_input`.
             Some(Overlay::Palette(_)) | None => None,
         }
@@ -634,12 +642,7 @@ impl Picker {
             }
             KeyCode::Enter => {
                 self.screen = Screen::Puzzles;
-                self.panel = if self.selected().is_some() {
-                    Panel::Parts
-                } else {
-                    Panel::Days
-                };
-                self.part.select(Some(0));
+                self.panel = Panel::Days;
             }
             KeyCode::Char('r') if !busy && self.runnable() => {
                 return self.puzzle().map(|puzzle| Request::Run(puzzle, None));
@@ -1035,8 +1038,13 @@ impl Picker {
                 execution,
                 local,
                 account,
+                input_account,
                 warning,
             }) => {
+                match input_account {
+                    Some(id) => self.submission.input_accounts.insert((puzzle, part), id),
+                    None => self.submission.input_accounts.remove(&(puzzle, part)),
+                };
                 let outcome = if execution.status.success() {
                     "Finished"
                 } else {
@@ -1071,6 +1079,7 @@ impl Picker {
                 }
                 notice
             }
+            Ok(Update::Submission(reply)) => self.apply_submission(reply),
             Ok(Update::Notice(notice)) => self.theme.chrome(notice).into_owned(),
             Ok(Update::Cancelled) => self.theme.chrome("Cancelled · R Retry").into_owned(),
             Ok(Update::Failed { target, error }) => self.apply_failure(target, error, focus),

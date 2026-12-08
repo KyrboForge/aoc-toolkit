@@ -131,6 +131,7 @@ pub(super) fn context(picker: &Picker, task: Option<&Task>) -> Vec<Action> {
             key('r', "Run both parts", runnable(picker, task)).hint("r Run both", "r Run"),
         ]);
         solver(picker, task, &mut actions);
+        actions.push(submit(picker, task));
     } else {
         puzzle(picker, task, &mut actions);
     }
@@ -158,7 +159,23 @@ pub(super) fn context(picker: &Picker, task: Option<&Task>) -> Vec<Action> {
     };
     let stored = need(picker.result_for(shown).is_some(), "no result yet");
     actions.push(key('d', "Show result or diagnostics", stored).hint("d Result", "d Result"));
+    actions.push(history(picker, task));
     actions
+}
+
+/// A closed gate only shows the unavailable dialog, which needs no task.
+fn submit_idle(picker: &Picker, task: Option<&Task>) -> Option<&'static str> {
+    idle(task).filter(|_| picker.submission.live)
+}
+
+fn submit(picker: &Picker, task: Option<&Task>) -> Action {
+    let open = need(picker.openable(), "puzzle not unlocked");
+    let ready = live(picker).or(submit_idle(picker, task)).or(open);
+    key('S', "Submit answer", ready)
+}
+
+fn history(picker: &Picker, task: Option<&Task>) -> Action {
+    key('H', "Submission history", live(picker).or(idle(task)))
 }
 
 fn benchmark_entry(picker: &Picker) -> Action {
@@ -220,6 +237,12 @@ fn puzzle(picker: &Picker, task: Option<&Task>, actions: &mut Vec<Action>) {
         },
     ]);
     solver(picker, task, actions);
+    let submit = submit(picker, task);
+    actions.push(if days {
+        submit
+    } else {
+        submit.hint("S Submit", "S Submit")
+    });
     // The result cards name their own copy keys; keep the footer short.
     let first_copy = actions.len();
     copy(picker, task, actions);
@@ -232,6 +255,9 @@ fn result(picker: &Picker, task: Option<&Task>, view: ResultView, actions: &mut 
     actions.push(action(KeyCode::Esc, "Close result", None));
     if matches!(view, ResultView::Run(..)) {
         actions.push(benchmark_entry(picker));
+        let ready = live(picker).or(submit_idle(picker, task));
+        actions.push(key('S', "Submit answer", ready).hint("S Submit", "S Submit"));
+        actions.push(history(picker, task));
     }
     actions.push(match view {
         ResultView::Failure(_) => key('R', "Retry", idle(task)).hint("R Retry", "R Retry"),

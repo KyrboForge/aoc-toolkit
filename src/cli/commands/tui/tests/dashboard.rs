@@ -43,7 +43,7 @@ fn calendar_selection_is_shared_with_the_workspace() {
     press(&mut picker, KeyCode::Left);
     press(&mut picker, KeyCode::Enter);
     assert!(!picker.is_dashboard());
-    assert!(picker.panel == Panel::Parts);
+    assert!(picker.panel == Panel::Days);
     assert_eq!(picker.puzzle(), Some((2025, 11)));
 }
 

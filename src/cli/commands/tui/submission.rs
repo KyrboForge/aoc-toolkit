@@ -1,0 +1,717 @@
+//! Answer submission and local submission history. Only a typed `yes` in the
+//! confirmation dialog creates a send job; the session never leaves the worker.
+
+use std::collections::BTreeMap;
+use std::num::NonZeroU64;
+use std::sync::{Arc, Mutex};
+
+use crossterm::event::{KeyCode, KeyEvent};
+use ratatui::{
+    Frame,
+    layout::{Constraint, Layout, Rect},
+    text::Line,
+    widgets::{List, ListState, Paragraph, Wrap},
+};
+
+use crate::application::progress::{LocalProgressStore, StarSnapshot, StarStore};
+use crate::application::submission::{
+    Answer, LIVE_SUBMISSION_ENABLED, PendingSubmission, PuzzlePart, SubmissionAttempt,
+    SubmissionError, SubmissionOutcome, SubmissionService, SubmissionStore, SubmissionTransport,
+    answer_from_run,
+};
+use crate::cli::commands::progress::update_readme_after_submission;
+use crate::cli::commands::submit::{outcome_message, unix_seconds};
+use crate::client::submission::SubmissionSession;
+use crate::project::Project;
+
+use super::{
+    components::panel,
+    picker::{Overlay, Picker, Puzzle, ResultView},
+    theme::Theme,
+    work::{Account, Request, message},
+};
+
+const MAX_ANSWER_BYTES: usize = 1024;
+// shortcut: only the newest attempts are kept for display; page if anyone needs older ones.
+const MAX_ROWS: usize = 100;
+const NOT_SENT: &str = "Cancelled. No submission was sent.";
+
+pub(super) struct SubmissionState {
+    /// The compile-time gate; only tests open it, with a fake transport.
+    pub live: bool,
+    /// Asks the event loop to discard keys typed before a confirmation appeared.
+    pub flush_input: bool,
+    /// Input account of each stored run; an answer without one is not submittable.
+    pub input_accounts: BTreeMap<(Puzzle, Option<u8>), u64>,
+}
+
+impl Default for SubmissionState {
+    fn default() -> Self {
+        Self {
+            live: LIVE_SUBMISSION_ENABLED,
+            flush_input: false,
+            input_accounts: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) enum Job {
+    Prepare {
+        target: PuzzlePart,
+        answer: Answer,
+        input_account: Option<u64>,
+    },
+    /// The confirmed selection; taken by the first worker, so it is sent at most once.
+    Send(Arc<Mutex<Option<PendingSubmission>>>),
+    History(usize),
+    Release {
+        account: NonZeroU64,
+        target: PuzzlePart,
+        answer: Answer,
+    },
+}
+
+impl Job {
+    pub(super) fn label(&self) -> &'static str {
+        match self {
+            Self::Prepare { .. } => "Checking the submission locally…",
+            Self::Send(_) => "Submitting answer…",
+            Self::History(_) => "Reading submission history…",
+            Self::Release { .. } => "Releasing the submission hold…",
+        }
+    }
+}
+
+pub(super) enum Reply {
+    Confirm(PendingSubmission),
+    Sent {
+        outcome: SubmissionOutcome,
+        /// Reloaded after a correct answer so verified stars refresh.
+        account: Option<Account>,
+        warning: Option<String>,
+    },
+    History(History),
+    Released(bool),
+    Failed(String),
+}
+
+impl Reply {
+    pub(super) fn interrupted(error: &str) -> Self {
+        Self::Failed(format!(
+            "{error}. Check submission history (H) and the puzzle page before retrying."
+        ))
+    }
+}
+
+pub(super) struct History {
+    account: NonZeroU64,
+    year: usize,
+    cooldown: u64,
+    /// Newest first.
+    attempts: Vec<SubmissionAttempt>,
+    confirmations_unavailable: bool,
+    selected: usize,
+}
+
+/// The real session and stores. The token stays inside this worker call.
+pub(super) fn execute(project: &Project, job: Job) -> Reply {
+    let posts = matches!(job, Job::Prepare { .. } | Job::Send(_));
+    if posts && !LIVE_SUBMISSION_ENABLED {
+        return Reply::Failed("Live submission is unavailable in this build".into());
+    }
+    let open = || -> Result<_, String> {
+        let transport = SubmissionSession::resolve()
+            .and_then(SubmissionSession::transport)
+            .map_err(|error| format!("Cannot resolve submission session: {}", message(error)))?;
+        let submissions = SubmissionStore::global().map_err(message)?;
+        let stars = StarStore::global().map_err(message)?;
+        let now = unix_seconds().ok_or_else(|| message(SubmissionError::InvalidClock))?;
+        Ok((transport, submissions, stars, now))
+    };
+    let (transport, submissions, stars, started) = match open() {
+        Ok(opened) => opened,
+        Err(error) => return Reply::Failed(error),
+    };
+    let account = transport.account_id();
+    let clock = || unix_seconds().unwrap_or(started);
+    let mut reply = perform(job, submissions, stars, transport, clock);
+    if let Reply::Sent {
+        outcome: SubmissionOutcome::Correct,
+        account: refreshed,
+        warning,
+    } = &mut reply
+    {
+        *refreshed = Some(Account::load());
+        let store = LocalProgressStore::new(&project.root, project.config.project.language);
+        *warning = StarStore::global()
+            .map_err(message)
+            .and_then(|stars| {
+                update_readme_after_submission(project, &store, &stars, account).map_err(message)
+            })
+            .err();
+    }
+    reply
+}
+
+pub(super) fn perform<T: SubmissionTransport>(
+    job: Job,
+    store: SubmissionStore,
+    stars: StarStore,
+    transport: T,
+    clock: impl Fn() -> u64,
+) -> Reply {
+    run_job(job, store, stars, transport, clock)
+        .unwrap_or_else(|error| Reply::Failed(message(error)))
+}
+
+fn run_job<T: SubmissionTransport>(
+    job: Job,
+    store: SubmissionStore,
+    stars: StarStore,
+    transport: T,
+    clock: impl Fn() -> u64,
+) -> Result<Reply, SubmissionError> {
+    let account = transport.account_id();
+    Ok(match job {
+        Job::Prepare {
+            target,
+            answer,
+            input_account,
+        } => Reply::Confirm(
+            SubmissionService::new(store, stars, transport, clock).prepare_from_input(
+                input_account,
+                target,
+                answer,
+            )?,
+        ),
+        Job::Send(confirmed) => {
+            let pending = confirmed.lock().ok().and_then(|mut slot| slot.take());
+            let Some(pending) = pending else {
+                return Ok(Reply::Failed("This confirmation was already used".into()));
+            };
+            let service = SubmissionService::new(store, stars, transport, clock);
+            Reply::Sent {
+                outcome: service.submit(pending.confirm())?,
+                account: None,
+                warning: None,
+            }
+        }
+        Job::History(year) => {
+            let mut attempts = store.history(account, year)?;
+            attempts.reverse();
+            attempts.truncate(MAX_ROWS);
+            Reply::History(History {
+                account,
+                year,
+                cooldown: store.cooldown_remaining(account, clock())?,
+                attempts,
+                confirmations_unavailable: stars.load(account, year).map_or(true, |snapshot| {
+                    snapshot
+                        .as_ref()
+                        .is_some_and(StarSnapshot::confirmations_unavailable)
+                }),
+                selected: 0,
+            })
+        }
+        Job::Release {
+            account: confirmed,
+            target,
+            answer,
+        } => {
+            if confirmed != account {
+                return Err(SubmissionError::AccountChanged);
+            }
+            Reply::Released(store.reconcile(account, target, &answer)?)
+        }
+    })
+}
+
+pub(super) enum Confirmation {
+    Send(PendingSubmission),
+    Release {
+        account: NonZeroU64,
+        target: PuzzlePart,
+        answer: Answer,
+    },
+}
+
+pub(super) enum Dialog {
+    Unavailable(Puzzle),
+    Entry {
+        puzzle: Puzzle,
+        part: u8,
+        text: String,
+        /// Set when releasing a hold of this account instead of submitting.
+        release: Option<NonZeroU64>,
+    },
+    Waiting(&'static str),
+    Confirm {
+        what: Confirmation,
+        typed: String,
+        scroll: u16,
+    },
+    History(History),
+    Message(String),
+}
+
+impl Dialog {
+    pub(super) fn hints(&self) -> &'static str {
+        match self {
+            Self::Unavailable(_) => "Enter Open puzzle page · Esc Back · q Quit",
+            Self::Entry { release: None, .. } => "Enter Continue · ↑/↓ Part · Esc Cancel",
+            Self::Entry { .. } => "Enter Continue · Esc Cancel",
+            Self::Waiting(_) => "Esc Close · q Quit",
+            Self::Confirm { .. } => "Type yes · Enter Confirm · ↑/↓ Scroll · Esc Cancel",
+            Self::History(_) => "↑/↓ Select · r Reconcile · Esc Back · q Quit",
+            Self::Message(_) => "Esc Back · q Quit",
+        }
+    }
+}
+
+impl Picker {
+    pub(super) fn is_typing(&self) -> bool {
+        matches!(
+            self.overlay,
+            Some(Overlay::Submission(
+                Dialog::Entry { .. } | Dialog::Confirm { .. }
+            ))
+        )
+    }
+
+    fn show(&mut self, dialog: Dialog) {
+        self.overlay = Some(Overlay::Submission(dialog));
+    }
+
+    /// `S` and `H`. Nothing here sends anything.
+    pub(super) fn handle_submission_shortcut(
+        &mut self,
+        code: KeyCode,
+        busy: bool,
+    ) -> Option<Request> {
+        if code == KeyCode::Char('H') {
+            if busy || !matches!(self.result_view, None | Some(ResultView::Run(..))) {
+                return None;
+            }
+            let job = Job::History(self.year);
+            self.show(Dialog::Waiting(job.label()));
+            return Some(Request::Submission(job));
+        }
+        let selected = u8::from(self.part.selected() == Some(1)) + 1;
+        // `shown` is the part selection of the run whose result is on screen.
+        let (puzzle, part, shown) = match self.result_view {
+            Some(ResultView::Run(puzzle, run)) => (puzzle, run.unwrap_or(selected), Some(run)),
+            None if self.openable() => {
+                let puzzle = self.puzzle()?;
+                let card = self.cards.get(&(puzzle, selected));
+                (puzzle, selected, card.and_then(|card| card.shown))
+            }
+            _ => return None,
+        };
+        if !self.submission.live {
+            self.show(Dialog::Unavailable(puzzle));
+            return None;
+        }
+        if busy {
+            return None;
+        }
+        let target = PuzzlePart::new(puzzle.0, puzzle.1, part).ok()?;
+        let solved = shown.and_then(|run| {
+            let input_account = *self.submission.input_accounts.get(&(puzzle, run))?;
+            let answer = answer_from_run(self.runs.get(&(puzzle, run))?, target).ok()?;
+            Some((answer, input_account))
+        });
+        let Some((answer, input_account)) = solved else {
+            self.show(Dialog::Entry {
+                puzzle,
+                part,
+                text: String::new(),
+                release: None,
+            });
+            return None;
+        };
+        let job = Job::Prepare {
+            target,
+            answer,
+            input_account: Some(input_account),
+        };
+        self.show(Dialog::Waiting(job.label()));
+        Some(Request::Submission(job))
+    }
+
+    pub(super) fn handle_submission_key(&mut self, key: KeyEvent, busy: bool) -> Option<Request> {
+        let Some(Overlay::Submission(dialog)) = self.overlay.take() else {
+            return None;
+        };
+        if key.code == KeyCode::Esc {
+            if matches!(dialog, Dialog::Entry { .. } | Dialog::Confirm { .. }) {
+                self.notice = NOT_SENT.into();
+            }
+            return None;
+        }
+        match dialog {
+            Dialog::Unavailable(puzzle) if key.code == KeyCode::Enter && !busy => {
+                return Some(Request::Open(puzzle));
+            }
+            Dialog::Entry {
+                puzzle,
+                part,
+                text,
+                release,
+            } => return self.handle_entry_key(key.code, busy, puzzle, part, text, release),
+            Dialog::Confirm {
+                what,
+                typed,
+                scroll,
+            } => return self.handle_confirm_key(key.code, busy, what, typed, scroll),
+            Dialog::History(mut history) => {
+                let last = history.attempts.len().saturating_sub(1);
+                match key.code {
+                    KeyCode::Backspace => return None,
+                    KeyCode::Up => history.selected = history.selected.saturating_sub(1),
+                    KeyCode::Down => history.selected = (history.selected + 1).min(last),
+                    KeyCode::Char('r') => {
+                        if let Some(attempt) = history.attempts.get(history.selected) {
+                            let target = attempt.target;
+                            self.show(Dialog::Entry {
+                                puzzle: (target.year(), target.day()),
+                                part: target.part(),
+                                text: String::new(),
+                                release: Some(history.account),
+                            });
+                            return None;
+                        }
+                    }
+                    _ => {}
+                }
+                self.show(Dialog::History(history));
+            }
+            Dialog::Message(_) if matches!(key.code, KeyCode::Enter | KeyCode::Backspace) => {}
+            other => self.show(other),
+        }
+        None
+    }
+
+    fn handle_entry_key(
+        &mut self,
+        code: KeyCode,
+        busy: bool,
+        puzzle: Puzzle,
+        mut part: u8,
+        mut text: String,
+        release: Option<NonZeroU64>,
+    ) -> Option<Request> {
+        match code {
+            KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab if release.is_none() => {
+                part = 3 - part;
+            }
+            KeyCode::Backspace => {
+                text.pop();
+            }
+            KeyCode::Char(ch)
+                if !ch.is_control() && text.len() + ch.len_utf8() <= MAX_ANSWER_BYTES =>
+            {
+                text.push(ch);
+            }
+            KeyCode::Enter => {
+                match (
+                    PuzzlePart::new(puzzle.0, puzzle.1, part),
+                    Answer::new(&text),
+                ) {
+                    (Ok(target), Ok(answer)) => {
+                        if let Some(account) = release {
+                            self.submission.flush_input = true;
+                            self.show(Dialog::Confirm {
+                                what: Confirmation::Release {
+                                    account,
+                                    target,
+                                    answer,
+                                },
+                                typed: String::new(),
+                                scroll: 0,
+                            });
+                            return None;
+                        }
+                        if !busy {
+                            let job = Job::Prepare {
+                                target,
+                                answer,
+                                input_account: None,
+                            };
+                            self.show(Dialog::Waiting(job.label()));
+                            return Some(Request::Submission(job));
+                        }
+                        self.notice = "Wait for the running task".into();
+                    }
+                    (Err(error), _) | (_, Err(error)) => self.notice = message(error),
+                }
+            }
+            _ => {}
+        }
+        self.show(Dialog::Entry {
+            puzzle,
+            part,
+            text,
+            release,
+        });
+        None
+    }
+
+    fn handle_confirm_key(
+        &mut self,
+        code: KeyCode,
+        busy: bool,
+        what: Confirmation,
+        mut typed: String,
+        mut scroll: u16,
+    ) -> Option<Request> {
+        match code {
+            KeyCode::Up => scroll = scroll.saturating_sub(1),
+            // shortcut: capped by the answer limit, not measured; a long scroll shows blank rows.
+            KeyCode::Down => scroll = scroll.saturating_add(1).min(64),
+            KeyCode::Backspace => {
+                typed.pop();
+            }
+            KeyCode::Char(ch) if typed.len() < 8 => typed.push(ch),
+            KeyCode::Enter if typed != "yes" => {
+                self.notice = NOT_SENT.into();
+                return None;
+            }
+            KeyCode::Enter if busy => self.notice = "Wait for the running task".into(),
+            KeyCode::Enter => {
+                let job = match what {
+                    Confirmation::Send(pending) => Job::Send(Arc::new(Mutex::new(Some(pending)))),
+                    Confirmation::Release {
+                        account,
+                        target,
+                        answer,
+                    } => Job::Release {
+                        account,
+                        target,
+                        answer,
+                    },
+                };
+                self.show(Dialog::Waiting(job.label()));
+                return Some(Request::Submission(job));
+            }
+            _ => {}
+        }
+        self.show(Dialog::Confirm {
+            what,
+            typed,
+            scroll,
+        });
+        None
+    }
+
+    /// Applies a worker reply and returns the status line, which never holds an answer.
+    pub(super) fn apply_submission(&mut self, reply: Reply) -> String {
+        // A closed dialog stays closed; the outcome still reaches the status line.
+        let waiting = matches!(self.overlay, Some(Overlay::Submission(Dialog::Waiting(_))));
+        let (dialog, notice) = match reply {
+            Reply::Confirm(pending) if waiting => {
+                self.submission.flush_input = true;
+                let dialog = Dialog::Confirm {
+                    what: Confirmation::Send(pending),
+                    typed: String::new(),
+                    scroll: 0,
+                };
+                (Some(dialog), "Nothing is sent until you type yes".into())
+            }
+            Reply::Confirm(_) => (None, NOT_SENT.into()),
+            Reply::History(history) => (Some(Dialog::History(history)), String::new()),
+            Reply::Sent {
+                outcome,
+                account,
+                warning,
+            } => {
+                if let (Some(data), Some(account)) = (&mut self.data, account) {
+                    data.account = account;
+                }
+                let mut text = outcome_message(outcome).to_owned();
+                if let Some(warning) = warning {
+                    text = format!("{text} README warning: {warning}");
+                }
+                (Some(Dialog::Message(text.clone())), text)
+            }
+            Reply::Released(released) => {
+                let text = if released {
+                    "Submission hold released. Existing cooldown and history still apply."
+                } else {
+                    "No unresolved submission matched this account, puzzle part and answer."
+                };
+                (Some(Dialog::Message(text.into())), text.into())
+            }
+            Reply::Failed(error) => (Some(Dialog::Message(error.clone())), error),
+        };
+        if waiting && let Some(dialog) = dialog {
+            self.show(dialog);
+        }
+        notice
+    }
+}
+
+fn outcome_label(outcome: SubmissionOutcome) -> &'static str {
+    match outcome {
+        SubmissionOutcome::Correct => "Correct",
+        SubmissionOutcome::Incorrect => "Incorrect",
+        SubmissionOutcome::TooHigh => "Too high",
+        SubmissionOutcome::TooLow => "Too low",
+        SubmissionOutcome::AlreadySolved => "Already solved",
+        SubmissionOutcome::Locked => "Locked",
+        SubmissionOutcome::Cooldown => "Cooldown",
+        SubmissionOutcome::AuthenticationRequired => "Auth refused",
+        SubmissionOutcome::NetworkError => "Uncertain",
+        SubmissionOutcome::Unknown => "Unrecognized",
+    }
+}
+
+pub(super) fn draw(frame: &mut Frame<'_>, theme: Theme, dialog: &Dialog, area: Rect) {
+    let title = match dialog {
+        Dialog::History(_) => " Submission history ",
+        Dialog::Confirm {
+            what: Confirmation::Release { .. },
+            ..
+        }
+        | Dialog::Entry {
+            release: Some(_), ..
+        } => " Release submission hold ",
+        _ => " Submit answer ",
+    };
+    let block = panel(theme, title, true);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let sep = theme.icons.separator;
+    let wrapped = |lines: Vec<Line<'static>>| Paragraph::new(lines).wrap(Wrap { trim: true });
+    match dialog {
+        Dialog::Unavailable((year, day)) => frame.render_widget(
+            wrapped(vec![
+                Line::styled(
+                    "Live submission is unavailable in this build.",
+                    theme.warning,
+                ),
+                Line::from("Submit in your browser:"),
+                Line::from(format!("https://adventofcode.com/{year}/day/{day}")),
+            ]),
+            inner,
+        ),
+        Dialog::Entry {
+            puzzle: (year, day),
+            part,
+            text,
+            ..
+        } => frame.render_widget(
+            wrapped(vec![
+                Line::from(format!("{year}{sep}Day {day}{sep}Part {part}")),
+                Line::from(format!(
+                    "Answer (hidden): {}_",
+                    "*".repeat(text.chars().count())
+                )),
+                Line::styled(
+                    "No successful result for this part. Type the answer, or run the part first.",
+                    theme.muted,
+                ),
+            ]),
+            inner,
+        ),
+        Dialog::Waiting(label) => {
+            frame.render_widget(wrapped(vec![Line::from(theme.chrome(label))]), inner);
+        }
+        Dialog::Confirm {
+            what,
+            typed,
+            scroll,
+        } => {
+            let (account, target, answer) = match what {
+                Confirmation::Send(pending) => {
+                    (pending.account_id(), pending.target(), pending.answer())
+                }
+                Confirmation::Release {
+                    account,
+                    target,
+                    answer,
+                } => (*account, *target, answer),
+            };
+            let [head, body, input] = Layout::vertical([
+                Constraint::Length(2),
+                Constraint::Min(1),
+                Constraint::Length(1),
+            ])
+            .areas(inner);
+            frame.render_widget(
+                Paragraph::new(vec![
+                    Line::from(format!("Account {account}")),
+                    Line::from(format!(
+                        "{}{sep}Day {}{sep}Part {}",
+                        target.year(),
+                        target.day(),
+                        target.part()
+                    )),
+                ]),
+                head,
+            );
+            // The user's answer is shown as is, also in ASCII themes.
+            frame.render_widget(
+                Paragraph::new(format!("Answer: {}", answer.as_str()))
+                    .wrap(Wrap { trim: false })
+                    .scroll((*scroll, 0)),
+                body,
+            );
+            frame.render_widget(
+                Line::styled(format!("Type yes + Enter: {typed}_"), theme.accent),
+                input,
+            );
+        }
+        Dialog::History(history) => draw_history(frame, theme, history, inner),
+        Dialog::Message(text) => {
+            frame.render_widget(wrapped(vec![Line::from(text.clone())]), inner);
+        }
+    }
+}
+
+fn draw_history(frame: &mut Frame<'_>, theme: Theme, history: &History, area: Rect) {
+    let sep = theme.icons.separator;
+    let mut head = vec![Line::from(format!(
+        "Account {}{sep}{}{sep}Cooldown {}s",
+        history.account, history.year, history.cooldown
+    ))];
+    if history.confirmations_unavailable {
+        head.push(Line::styled(
+            "! Star confirmations unavailable",
+            theme.warning,
+        ));
+    }
+    if history.attempts.is_empty() {
+        head.push(Line::styled("No local attempts", theme.muted));
+    }
+    let head = Paragraph::new(head).wrap(Wrap { trim: true });
+    let height = u16::try_from(head.line_count(area.width)).unwrap_or(u16::MAX);
+    let [top, list] =
+        Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(area);
+    frame.render_widget(head, top);
+    let rows = history.attempts.iter().map(|attempt| {
+        let time = i64::try_from(attempt.timestamp_unix_seconds)
+            .ok()
+            .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+            .map_or_else(String::new, |time| {
+                time.format("%m-%d %H:%M UTC").to_string()
+            });
+        Line::from(format!(
+            "Day {:02} P{} {}{sep}{time}",
+            attempt.target.day(),
+            attempt.target.part(),
+            outcome_label(attempt.outcome)
+        ))
+    });
+    let mut state = ListState::default().with_selected(Some(history.selected));
+    frame.render_stateful_widget(
+        List::new(rows)
+            .highlight_symbol(theme.icons.highlight)
+            .highlight_style(theme.selection),
+        list,
+        &mut state,
+    );
+}
+
+#[cfg(test)]
+mod tests;

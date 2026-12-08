@@ -17,7 +17,7 @@ use super::{
     components::{self, badge, dialog, execution_part, navigation, part_badge, status_indicator},
     dashboard, palette,
     picker::{Overlay, Panel, Picker, Puzzle},
-    result, settings, support,
+    result, settings, submission, support,
     theme::Theme,
     work::{Account, Task},
 };
@@ -35,7 +35,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
     // The palette floats over its context; other overlays replace the body.
     let covered = matches!(
         picker.overlay,
-        Some(Overlay::Settings(_) | Overlay::Support(_))
+        Some(Overlay::Settings(_) | Overlay::Support(_) | Overlay::Submission(_))
     );
     let console_visible = picker.console.is_some() && !picker.show_help && !covered;
     let header_height = if console_visible && area.height <= 11 {
@@ -116,6 +116,8 @@ fn draw_body(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Task>, bo
         settings::draw(frame, picker, row, body);
     } else if let Some(Overlay::Support(state)) = picker.overlay {
         support::draw(frame, picker, state, body);
+    } else if let Some(Overlay::Submission(dialog)) = &picker.overlay {
+        submission::draw(frame, theme, dialog, body);
     } else if picker.show_help {
         draw_help(frame, picker, body);
     } else if let Some(console) = &mut picker.console {
@@ -295,7 +297,7 @@ fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
             "Tab  Dashboard / puzzles    t  Latest puzzle (dashboard)\n",
             "R  Rerun last run or test    d  Result or diagnostics\n",
             "c  Copy answer    1 / 2  Copy a specific part (result, day)\n",
-            "u  Reload project    s  Sync verified stars\n",
+            "u  Reload project  s  Sync stars  S  Submit  H  Submissions\n",
             "Benchmark workspace:\n",
             "  s / Enter  Start benchmark    r  Rerun previous config\n",
             "  h  History    c  Compare    t  Trend    d  Details\n",
@@ -330,6 +332,7 @@ fn shortcuts(picker: &Picker, task: Option<&Task>, width: u16, compact_dashboard
         Some(Overlay::Support(_)) => {
             return "↑/↓ Link · Enter Open · PgUp/PgDn Text · Esc Back · q Quit".into();
         }
+        Some(Overlay::Submission(ref dialog)) => return dialog.hints().into(),
         None => {}
     }
     if compact_dashboard {
