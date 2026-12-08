@@ -197,8 +197,14 @@ configured session for the year on screen, and `r` there releases a local hold o
 uncertain outcome after you enter the answer and type `yes`. Neither sends a
 request. A confirmation is accepted only while the terminal is large enough to
 show the account, puzzle and whole answer. Prefill requires a fresh answer
-with its input account from an eligible attempt. `S` and `H` require project
-mode. See the [submission guide](submission.md) for the policy and
+with its input account from an eligible attempt. Press `m` to replace a
+prefilled answer with masked manual entry. A new run of that part,
+including a watch rerun, or a target selection change discards the
+prefilled review. Confirmation ignores pasted text and queued typing
+bursts. For an uncertain, failed or blocked submission, press Enter
+or click **Open puzzle page** to check the original target in a browser.
+History reads the shared request cooldown from disk.
+`S` and `H` require project mode. See the [submission guide](submission.md) for the policy and
 confirmation rules.
 
 An offline worker test on Unix verifies that a confirmed mock response reloads

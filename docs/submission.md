@@ -20,7 +20,10 @@ Only typing `yes` confirms it. Terminal scrollback can retain the displayed
 answer. A submission requires one day and one part and has no force option.
 The current session must have a locally verified account binding. Run
 `aoc auth status --verify` to establish a missing binding. History and
-reconciliation make no Advent of Code requests.
+reconciliation make no Advent of Code requests. Runner-based submission
+requires cached input for the selected puzzle. If the cache is missing,
+run `aoc fetch` first or submit in your browser. The toolkit makes no
+HTTP request while preparing the answer or waiting for confirmation.
 
 ## Local policy and history
 
@@ -117,6 +120,10 @@ rewritten from incomplete data.
 The transport uses the same request coordinator as input and calendar
 requests, including shared backoff on HTTP 429 and 403. It sends at most one
 POST per confirmation, follows no redirects, and reads a bounded response.
+A confirmed POST is refused immediately if another request holds the
+coordinator lock or the shared spacing or backoff window is active.
+That refusal leaves submission history and the account cooldown unchanged.
+History reads the shared cooldown or unfinished request state from disk.
 
 A POST counts as not sent only when delivery can be ruled out: the coordinator
 refused to start it, or the HTTP client reports that the request could not be

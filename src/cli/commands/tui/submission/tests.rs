@@ -230,11 +230,11 @@ fn one_post_only_after_a_typed_and_pressed_yes() {
 }
 
 #[test]
-fn palette_watch_and_reruns_never_confirm() {
+fn palette_and_watch_rerun_cannot_confirm_a_superseded_result() {
     let world = World::new();
     let mut picker = solved();
     send(&mut picker, KeyCode::Char(':'));
-    text(&mut picker, "Submit answer");
+    picker.paste_text("Submit answer\r", None);
     let request = send(&mut picker, KeyCode::Enter);
     assert!(matches!(
         &request,
@@ -250,14 +250,81 @@ fn palette_watch_and_reruns_never_confirm() {
     ran(&mut picker, &[1], 1);
     assert!(picker.overlay.is_none());
 
-    // A run finishing under the dialog changes nothing about what is confirmed.
     confirming(&world, &mut picker);
+    text(&mut picker, "yes");
+    let target = Request::Run((2025, 12), Some(1)).target().unwrap();
+    picker.started(&Request::Watched(
+        target,
+        super::super::watch::Inputs {
+            dir: None,
+            account: None,
+        },
+    ));
+    let frame = screen(&mut picker, 50, 20);
+    assert!(frame.contains("superseded"), "{frame}");
+    assert!(!picker.is_typing());
+    assert!(send(&mut picker, KeyCode::Enter).is_none());
+    assert_eq!(world.posts.get(), 0);
+}
+
+#[test]
+fn bracketed_paste_and_unbracketed_confirmation_bursts_send_nothing() {
+    use super::super::dispatch_terminal_key;
+
+    let world = World::new();
+    let mut picker = solved();
+    confirming(&world, &mut picker);
+    picker.paste_text("yes\r", None);
+    assert!(picker.is_typing());
+    assert!(send(&mut picker, KeyCode::Enter).is_none());
+
+    confirming(&world, &mut picker);
+    text(&mut picker, "y");
+    for ch in ['e', 's'] {
+        let key = KeyEvent::from(KeyCode::Char(ch));
+        assert!(matches!(
+            dispatch_terminal_key(&mut picker, None, key, true, |_| false),
+            Flow::Continue(None)
+        ));
+    }
+    assert!(send(&mut picker, KeyCode::Enter).is_none());
+    assert_eq!(world.posts.get(), 0);
+}
+
+#[test]
+fn prefilled_review_can_switch_to_masked_manual_entry() {
+    let world = World::new();
+    let mut picker = solved();
+    confirming(&world, &mut picker);
+    let frame = screen(&mut picker, 50, 20);
+    assert!(frame.contains("Manual entry"), "{frame}");
+    send(&mut picker, KeyCode::Char('m'));
+    picker.paste_text("manual-synthetic\r", None);
+    let frame = screen(&mut picker, 50, 20);
+    assert!(frame.contains("****************"), "{frame}");
+    assert!(!frame.contains(ANSWER) && !frame.contains("manual-synthetic"));
+
+    let request = send(&mut picker, KeyCode::Enter);
+    assert!(matches!(&request, Some(Request::Submission(Job::Prepare {
+        input_account: None, answer, target
+    })) if answer.as_str() == "manual-synthetic" && target.part() == 1));
+    world.work(&mut picker, request);
     ran(&mut picker, &[1], 1);
     assert!(picker.is_typing());
-    // A busy task keeps the confirmation and sends nothing.
-    text(&mut picker, "yes");
-    assert!(picker.handle_key(KeyCode::Enter.into(), true).is_none());
-    assert!(picker.is_typing());
+    assert_eq!(world.posts.get(), 0);
+}
+
+#[test]
+fn changing_selection_discards_a_prefill_and_its_late_review() {
+    let world = World::new();
+    let mut picker = solved();
+    let request = send(&mut picker, KeyCode::Char('S'));
+    picker.part.select(Some(1));
+    picker.invalidate_prefill(None);
+    world.work(&mut picker, request);
+    let frame = screen(&mut picker, 50, 20);
+    assert!(frame.contains("superseded"), "{frame}");
+    assert!(!picker.is_typing());
     assert_eq!(world.posts.get(), 0);
 }
 
@@ -298,6 +365,10 @@ fn another_accounts_input_is_refused() {
     world.work(&mut picker, request);
     assert!(!picker.is_typing());
     assert!(picker.notice.contains("account"), "{}", picker.notice);
+    assert!(matches!(
+        send(&mut picker, KeyCode::Enter),
+        Some(Request::Open((2025, 12)))
+    ));
     assert_eq!(world.posts.get(), 0);
 }
 
@@ -346,7 +417,27 @@ fn history_shows_an_uncertain_post_and_reconcile_releases_it() {
     text(&mut picker, "yes");
     let request = send(&mut picker, KeyCode::Enter);
     world.work(&mut picker, request);
-    send(&mut picker, KeyCode::Esc);
+    let frame = screen(&mut picker, 50, 20);
+    assert!(frame.contains("/2025/day/12"), "{frame}");
+    let hit = picker
+        .mouse
+        .hits
+        .borrow()
+        .iter()
+        .find_map(|&(area, hit)| matches!(hit, Hit::Key(KeyCode::Enter)).then_some(area))
+        .unwrap();
+    let click = crossterm::event::MouseEvent {
+        kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+        column: hit.x,
+        row: hit.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(matches!(
+        super::super::mouse::dispatch(&mut picker, None, click, std::time::Instant::now(), |_| {
+            false
+        }),
+        Flow::Continue(Some(Request::Open((2025, 12))))
+    ));
 
     // History and reconcile work with the live gate closed.
     picker.submission.live = false;
@@ -522,6 +613,7 @@ fn history_click_selects_without_reconciling_or_sending() {
         account: NonZeroU64::MIN,
         year: 2025,
         cooldown: 0,
+        request_status: "Shared request cooldown 900s".into(),
         attempts: [1, 2]
             .map(|part| SubmissionAttempt {
                 timestamp_unix_seconds: NOW,
@@ -688,6 +780,7 @@ fn submission_worker_reloads_verified_star_and_updates_configured_readme() {
     run_worker(&mut picker, confirmed);
     assert!(screen(&mut picker, 80, 24).contains("Correct"));
     assert_eq!(star(&picker), VerifiedStar::Earned);
+    assert_worker_display(&project, &root, &mut picker);
     let history = SubmissionStore::global()
         .unwrap()
         .history(NonZeroU64::MIN, 2025)
@@ -702,6 +795,45 @@ fn submission_worker_reloads_verified_star_and_updates_configured_readme() {
     );
     assert!(readme.starts_with("Project introduction\n") && readme.ends_with("Project notes\n"));
     assert!(!readme.contains("Old progress") && !readme.contains(ANSWER));
+}
+
+#[cfg(unix)]
+fn assert_worker_display(project: &Project, root: &std::path::Path, picker: &mut Picker) {
+    use std::fs;
+    send(picker, KeyCode::Esc);
+    send(picker, KeyCode::Esc);
+    let display = screen(picker, 100, 30);
+    assert!(display.contains("★?"), "{display}");
+    assert!(!root.join("toolkit/stars").exists());
+    let cache = if cfg!(target_os = "macos") {
+        root.join("Library/Caches")
+    } else {
+        root.join("cache")
+    };
+    assert!(!cache.join("kyrboforge/aoc-toolkit/network").exists());
+    let network = cache.join("kyrboforge/aoc-toolkit/network");
+    fs::create_dir_all(&network).unwrap();
+    let until = unix_seconds().unwrap() + 900;
+    fs::write(network.join("state.json"), format!(
+        r#"{{"schema_version":1,"state":{{"next_request_at":0,"next_progress_at":0,"blocked_until":{until}}}}}"#
+    )).unwrap();
+    let posts = Cell::new(0);
+    let reply = execute_with_transport(project, Job::History(2025), |session| {
+        Ok(Fake {
+            posts: &posts,
+            account: session.account_id().get(),
+            lost: false,
+        })
+    });
+    picker.show(Dialog::Waiting("Reading local submission history…", None));
+    picker.apply(Ok(Update::Submission(reply)));
+    let display = screen(picker, 80, 24);
+    assert!(
+        display.contains("Shared request cooldown 8")
+            || display.contains("Shared request cooldown 900"),
+        "{display}"
+    );
+    assert_eq!(posts.get(), 0);
 }
 
 #[test]

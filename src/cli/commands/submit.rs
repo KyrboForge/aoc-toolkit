@@ -9,7 +9,7 @@ use clap::{Args, CommandFactory, Subcommand, error::ErrorKind};
 use crate::application::progress::{
     LocalProgressStore, StarStore, StarSyncError, current_edition_year,
 };
-use crate::application::run::{RunOptions, execute_for_submission};
+use crate::application::run::{RunError, RunOptions, execute_for_submission};
 use crate::application::submission::{
     Answer, LIVE_SUBMISSION_ENABLED, PendingSubmission, PuzzlePart, SubmissionError,
     SubmissionOutcome, SubmissionService, SubmissionStore, SubmissionTransport, answer_from_run,
@@ -121,7 +121,13 @@ fn submit(
         None => {
             let root = std::env::current_dir().map_err(CliError::CurrentDirectory)?;
             let found = Project::discover(&root)?;
-            let (execution, account) = execute_for_submission(&found, options)?;
+            let (execution, account) =
+                execute_for_submission(&found, options).map_err(|error| match error {
+                    RunError::Client(crate::ClientError::InputUnavailable) => {
+                        CliError::SubmissionInputUnavailable
+                    }
+                    other => other.into(),
+                })?;
             let answer = answer_from_run(&execution, target)?;
             if let Some(report) = &execution.progress_report {
                 super::run::record_progress(
@@ -224,6 +230,7 @@ fn history(year: usize) -> Result<ExitCode, CliError> {
     let now = unix_seconds().ok_or(SubmissionError::InvalidClock)?;
     let remaining = store.cooldown_remaining(account, now)?;
     println!("Account {account} · {year} · Remaining submission cooldown {remaining}s");
+    println!("{}", submission_request_status());
     println!("Timestamp (Unix seconds) | Day | Part | Outcome");
     for attempt in attempts {
         println!(
@@ -235,6 +242,16 @@ fn history(year: usize) -> Result<ExitCode, CliError> {
         );
     }
     Ok(ExitCode::SUCCESS)
+}
+
+pub(in crate::cli) fn submission_request_status() -> String {
+    match SubmissionSession::request_retry_after() {
+        Ok(seconds) => format!("Shared request cooldown {seconds}s"),
+        Err(crate::ClientError::RequestUnsettled) => {
+            "Shared requests blocked. See aoc recover-requests.".into()
+        }
+        Err(_) => "Shared request status unavailable. Submission may be blocked.".into(),
+    }
 }
 
 fn reconcile(target: PuzzlePart) -> Result<ExitCode, CliError> {
@@ -369,23 +386,41 @@ mod tests {
             || 1_767_225_600,
         );
         let target = PuzzlePart::new(2025, 1, 1).unwrap();
-        let run = |input_account, confirmed| {
+        let run = |input_account, reply: &str| {
             confirm_and_submit(
                 &service,
                 input_account,
                 target,
                 Answer::new("synthetic-answer").unwrap(),
-                |_| Ok(confirmed),
+                |pending| {
+                    let mut display = Vec::new();
+                    let confirmed = confirm_with(
+                        reply.as_bytes(),
+                        &mut display,
+                        pending.account_id(),
+                        pending.target(),
+                        pending.answer(),
+                        "Submit this answer",
+                    )
+                    .unwrap();
+                    let display = String::from_utf8(display).unwrap();
+                    assert!(display.contains("Account 1 · 2025 · Day 1 · Part 1"));
+                    assert!(display.contains("Answer: synthetic-answer"));
+                    Ok(confirmed)
+                },
             )
         };
 
         assert!(matches!(
-            run(Some(2), true),
+            run(Some(2), "yes\n"),
             Err(CliError::Submission(SubmissionError::AccountChanged))
         ));
-        assert_eq!(run(Some(1), false).unwrap(), None);
+        assert_eq!(run(Some(1), "no\n").unwrap(), None);
         assert_eq!(posts.get(), 0);
-        assert_eq!(run(None, true).unwrap(), Some(SubmissionOutcome::Correct));
+        assert_eq!(
+            run(None, "yes\n").unwrap(),
+            Some(SubmissionOutcome::Correct)
+        );
         assert_eq!(posts.get(), 1);
 
         let repeat = confirm_and_submit(

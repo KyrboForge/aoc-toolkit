@@ -311,9 +311,8 @@ fn config_validation_handles_defaults_bounds_and_non_numeric() {
     press(&mut picker, KeyCode::Char('e'));
     assert!(picker.benchmark.is_editing());
     press(&mut picker, KeyCode::Delete);
-    for ch in ['a', 'b', 'c'] {
-        press(&mut picker, KeyCode::Char(ch));
-    }
+    picker.paste_text("abc\r", None);
+    assert!(picker.benchmark.is_editing());
     assert!(
         picker
             .benchmark

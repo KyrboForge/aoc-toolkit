@@ -51,6 +51,23 @@ fn matching(picker: &Picker, task: Option<&Task>, query: &str) -> Vec<Action> {
 }
 
 impl Picker {
+    pub(super) fn paste_text(&mut self, text: &str, task: Option<&Task>) {
+        match self.overlay {
+            Some(
+                Overlay::Palette(_) | Overlay::Submission(super::submission::Dialog::Entry { .. }),
+            ) => {
+                for ch in text.chars().filter(|ch| !ch.is_control()) {
+                    let key = KeyEvent::from(KeyCode::Char(ch));
+                    if let Some(key) = self.route_input(key, task) {
+                        self.handle_key(key, task.is_some());
+                    }
+                }
+            }
+            None if !self.show_help => self.benchmark.paste_text(text),
+            _ => {}
+        }
+    }
+
     /// Consumes text input before global shortcuts see it. Returns the key to
     /// dispatch: the original one, or the one of a chosen palette action.
     pub(super) fn route_input(&mut self, key: KeyEvent, task: Option<&Task>) -> Option<KeyEvent> {

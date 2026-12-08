@@ -60,6 +60,20 @@ pub(super) fn io_error(path: &Path, source: io::Error) -> ClientError {
 }
 
 pub(crate) fn lock(path: &Path) -> Result<File, ClientError> {
+    let file = open_lock(path)?;
+    file.lock().map_err(|source| io_error(path, source))?;
+    Ok(file)
+}
+
+#[cfg(feature = "cli")]
+pub(super) fn try_lock(path: &Path) -> Result<File, ClientError> {
+    let file = open_lock(path)?;
+    file.try_lock()
+        .map_err(|source| io_error(path, source.into()))?;
+    Ok(file)
+}
+
+fn open_lock(path: &Path) -> Result<File, ClientError> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -67,17 +81,13 @@ pub(crate) fn lock(path: &Path) -> Result<File, ClientError> {
 
     fs::create_dir_all(parent).map_err(|source| io_error(parent, source))?;
 
-    let file = OpenOptions::new()
+    OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .open(path)
-        .map_err(|source| io_error(path, source))?;
-
-    file.lock().map_err(|source| io_error(path, source))?;
-
-    Ok(file)
+        .map_err(|source| io_error(path, source))
 }
 
 #[cfg(test)]

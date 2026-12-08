@@ -491,7 +491,7 @@ fn shortcuts(picker: &Picker, task: Option<&Task>, width: u16) -> String {
         Some(Overlay::Support(_)) => {
             return "↑/↓ Link · Enter Open · PgUp/PgDn Text · Esc Back · q Quit".into();
         }
-        Some(Overlay::Submission(ref dialog)) => return dialog.hints().into(),
+        Some(Overlay::Submission(ref dialog)) => return dialog.hints(picker.has_prefill()).into(),
         None => {}
     }
     if picker.show_help {

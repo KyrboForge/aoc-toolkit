@@ -153,6 +153,13 @@ impl InputStore {
         input_path(&self.root, year, day)
     }
 
+    #[cfg(feature = "cli")]
+    pub(crate) fn require_cached(&self, year: usize, day: usize) -> Result<(), ClientError> {
+        Self::read_cached(&self.input_path(year, day))?
+            .map(|_| ())
+            .ok_or(ClientError::InputUnavailable)
+    }
+
     fn read_cached(path: &Path) -> Result<Option<String>, ClientError> {
         match fs::read_to_string(path) {
             Ok(input) if input.trim().is_empty() => Ok(None),

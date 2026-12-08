@@ -218,6 +218,46 @@ fn history_uses_only_the_locally_bound_account_and_never_prints_the_answer() {
             .exists()
     );
     assert!(!dir.path().join("cache/stars").exists());
+
+    assert_history_shared_backoff(
+        &platform_cache.join("kyrboforge/aoc-toolkit/network"),
+        || run_history("other-test-session"),
+    );
+}
+
+#[cfg(unix)]
+fn assert_history_shared_backoff(
+    network: &std::path::Path,
+    run_history: impl FnOnce() -> std::process::Output,
+) {
+    use std::fs;
+    fs::create_dir_all(network).unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    fs::write(network.join("state.json"), format!(
+        r#"{{"schema_version":1,"state":{{"next_request_at":0,"next_progress_at":0,"blocked_until":{}}}}}"#,
+        now + 900
+    )).unwrap();
+    let result = run_history();
+    assert!(result.status.success());
+    let output = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        output.contains("Remaining submission cooldown 0s"),
+        "{output}"
+    );
+    let remaining = output
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("Shared request cooldown ")?
+                .strip_suffix('s')?
+                .parse::<u64>()
+                .ok()
+        })
+        .unwrap();
+    assert!((850..=900).contains(&remaining));
+    assert!(!network.join("request.lock").exists());
 }
 
 #[test]

@@ -22,7 +22,10 @@ use std::io::{self, IsTerminal};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind,
+    KeyModifiers,
+};
 use ratatui::DefaultTerminal;
 
 use crate::cli::error::CliError;
@@ -66,7 +69,7 @@ pub(crate) fn execute(demo: bool) -> Result<(), CliError> {
         }
     };
 
-    mouse::release_on_panic();
+    release_reporting_on_panic();
 
     let mut picker = Picker::new(demo);
     picker.settings = settings::Settings::from_user(demo);
@@ -75,15 +78,35 @@ pub(crate) fn execute(demo: bool) -> Result<(), CliError> {
         picker.notice.clone_from(warning);
     }
     let mut task = None;
-    let result = event_loop(&mut terminal, &mut picker, project.as_ref(), &mut task);
+    let result = enable_bracketed_paste()
+        .and_then(|()| event_loop(&mut terminal, &mut picker, project.as_ref(), &mut task));
     let monitor = stop_work(&mut picker, task.as_ref());
-    // Before restoring: Windows restores the console mode saved while raw.
-    // The error means capture was never enabled there.
-    let _ = mouse::capture(false);
+    release_reporting();
     let restored = ratatui::try_restore();
     finish_work(task, monitor);
 
     result.and(restored).map_err(CliError::Tui)
+}
+
+fn enable_bracketed_paste() -> io::Result<()> {
+    match crossterm::execute!(io::stdout(), EnableBracketedPaste) {
+        Err(error) if cfg!(windows) && error.kind() == io::ErrorKind::Unsupported => Ok(()),
+        result => result,
+    }
+}
+
+fn release_reporting() {
+    // Restore reporting before leaving raw mode, which can restore Windows console flags.
+    let _ = crossterm::execute!(io::stdout(), DisableBracketedPaste);
+    let _ = mouse::capture(false);
+}
+
+fn release_reporting_on_panic() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        release_reporting();
+        previous(info);
+    }));
 }
 
 fn stop_work(picker: &mut Picker, task: Option<&Task>) -> Option<MonitorTask> {
@@ -154,7 +177,16 @@ fn event_loop(
                 Duration::from_millis(100)
             }
         });
-        let Some(event) = next_event(timeout)? else {
+        // A ready watch rerun supersedes its earlier answer before another key can confirm it.
+        let event = if picker.has_prefill()
+            && task.is_none()
+            && picker.watch.as_ref().is_some_and(watch::Watch::is_ready)
+        {
+            None
+        } else {
+            next_event(timeout)?
+        };
+        let Some(event) = event else {
             if let Some(watch) = &mut picker.watch
                 && let Some(request) = watch.next(task.as_ref())
                 && let Some(project) = project
@@ -165,7 +197,14 @@ fn event_loop(
         };
         let copy = |answer: &str| copy_answer(&mut clipboard, answer).is_ok();
         let flow = match event {
-            Event::Key(key) => dispatch_key(picker, task.as_ref(), key, copy),
+            Event::Key(key) => {
+                let pending = picker.is_confirmation_character(key) && event::poll(Duration::ZERO)?;
+                dispatch_terminal_key(picker, task.as_ref(), key, pending, copy)
+            }
+            Event::Paste(text) => {
+                picker.paste_text(&text, task.as_ref());
+                continue;
+            }
             Event::Mouse(event) => {
                 mouse::dispatch(picker, task.as_ref(), event, Instant::now(), copy)
             }
@@ -207,6 +246,20 @@ fn next_event(timeout: Option<Duration>) -> io::Result<Option<Event>> {
 enum Flow {
     Quit,
     Continue(Option<Request>),
+}
+
+fn dispatch_terminal_key(
+    picker: &mut Picker,
+    task: Option<&Task>,
+    key: KeyEvent,
+    pending: bool,
+    copy: impl FnOnce(&str) -> bool,
+) -> Flow {
+    if pending && picker.is_confirmation_character(key) {
+        picker.clear_confirmation_text();
+        return Flow::Continue(None);
+    }
+    dispatch_key(picker, task, key, copy)
 }
 
 /// The single path for keyboard input, including palette and clicked actions.

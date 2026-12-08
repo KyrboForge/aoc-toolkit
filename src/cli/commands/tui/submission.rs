@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -19,7 +19,7 @@ use crate::application::submission::{
     SubmissionError, SubmissionOutcome, SubmissionService, SubmissionStore, SubmissionTransport,
 };
 use crate::cli::commands::progress::update_readme_after_submission;
-use crate::cli::commands::submit::{outcome_message, unix_seconds};
+use crate::cli::commands::submit::{outcome_message, submission_request_status, unix_seconds};
 use crate::client::submission::SubmissionSession;
 use crate::project::Project;
 
@@ -27,7 +27,7 @@ use super::{
     mouse::{Hit, Mouse},
     picker::{Overlay, Picker, Puzzle, ResultView},
     theme::Theme,
-    work::{Account, Request, message},
+    work::{Account, Operation, Request, Target, message},
 };
 
 const MAX_ANSWER_BYTES: usize = 1024;
@@ -35,6 +35,17 @@ const TOO_SMALL: &str = "Enlarge the terminal to review the submission";
 // shortcut: only the newest attempts are kept for display; page if anyone needs older ones.
 const MAX_ROWS: usize = 100;
 const NOT_SENT: &str = "Cancelled. No submission was sent.";
+const SUPERSEDED: &str =
+    "Solver result superseded. No submission sent. Close and press S to review again.";
+
+#[derive(PartialEq, Eq)]
+struct Prefill {
+    target: PuzzlePart,
+    year: usize,
+    puzzle: Option<Puzzle>,
+    part: Option<usize>,
+    result: Option<ResultView>,
+}
 
 pub(super) struct SubmissionState {
     /// The compile-time gate; only tests open it, with a fake transport.
@@ -44,6 +55,7 @@ pub(super) struct SubmissionState {
     /// Set by the last draw when a confirmation did not fit on screen.
     pub details_hidden: Cell<bool>,
     scroll: Cell<u16>,
+    prefill: Option<Prefill>,
 }
 
 impl Default for SubmissionState {
@@ -53,6 +65,7 @@ impl Default for SubmissionState {
             flush_input: false,
             details_hidden: Cell::new(false),
             scroll: Cell::new(0),
+            prefill: None,
         }
     }
 }
@@ -110,6 +123,7 @@ pub(super) struct History {
     account: NonZeroU64,
     year: usize,
     cooldown: u64,
+    request_status: String,
     /// Newest first.
     attempts: Vec<SubmissionAttempt>,
     confirmations_unavailable: bool,
@@ -152,6 +166,9 @@ fn execute_with_transport<T: SubmissionTransport>(
     let account = transport.account_id();
     let clock = || unix_seconds().unwrap_or(started);
     let mut reply = perform(job, submissions, stars, transport, clock);
+    if let Reply::History(history) = &mut reply {
+        history.request_status = submission_request_status();
+    }
     if let Reply::Sent {
         outcome: SubmissionOutcome::Correct,
         account: refreshed,
@@ -221,6 +238,7 @@ fn run_job<T: SubmissionTransport>(
                 account,
                 year,
                 cooldown: store.cooldown_remaining(account, clock())?,
+                request_status: String::new(),
                 attempts,
                 confirmations_unavailable: stars.load(account, year).map_or(true, |snapshot| {
                     snapshot
@@ -261,22 +279,36 @@ pub(super) enum Dialog {
         /// Set when releasing a hold of this account instead of submitting.
         release: Option<NonZeroU64>,
     },
-    Waiting(&'static str),
+    Waiting(&'static str, Option<PuzzlePart>),
     Confirm {
         what: Confirmation,
         typed: String,
     },
     History(History),
     Message(String),
+    Fallback(PuzzlePart, String),
 }
 
 impl Dialog {
-    pub(super) fn hints(&self) -> &'static str {
+    pub(super) fn browser_puzzle(&self) -> Option<Puzzle> {
         match self {
-            Self::Unavailable(_) => "↑/↓ Scroll · Esc Back · Enter Open puzzle page · q Quit",
+            Self::Unavailable(puzzle) => Some(*puzzle),
+            Self::Fallback(target, _) => Some((target.year(), target.day())),
+            _ => None,
+        }
+    }
+
+    pub(super) fn hints(&self, prefilled: bool) -> &'static str {
+        match self {
+            Self::Unavailable(_) | Self::Fallback(..) => {
+                "↑/↓ Scroll · Esc Back · Enter Open puzzle page · q Quit"
+            }
             Self::Entry { release: None, .. } => "Enter Continue · ↑/↓ Part · Esc Cancel",
             Self::Entry { .. } => "Enter Continue · Esc Cancel",
-            Self::Waiting(_) => "Esc Close · q Quit",
+            Self::Waiting(..) => "Esc Close · q Quit",
+            Self::Confirm { .. } if prefilled => {
+                "Type yes · Enter Confirm · m Manual entry · Esc Cancel"
+            }
             Self::Confirm { .. } => "Type yes · Enter Confirm · Esc Cancel",
             Self::History(_) => "↑/↓ Select · r Reconcile · Esc Back · q Quit",
             Self::Message(_) => "↑/↓ Scroll · Esc Back · q Quit",
@@ -285,6 +317,52 @@ impl Dialog {
 }
 
 impl Picker {
+    pub(super) fn has_prefill(&self) -> bool {
+        self.submission.prefill.is_some()
+    }
+
+    fn prefill_context(&self, target: PuzzlePart) -> Prefill {
+        Prefill {
+            target,
+            year: self.year,
+            puzzle: self.puzzle(),
+            part: self.part.selected(),
+            result: self.result_view,
+        }
+    }
+
+    pub(super) fn invalidate_prefill(&mut self, run: Option<Target>) {
+        if let Some(prefill) = &self.submission.prefill
+            && (*prefill != self.prefill_context(prefill.target)
+                || run.is_some_and(|run| {
+                    run.operation == Operation::Run
+                        && run.puzzle == (prefill.target.year(), prefill.target.day())
+                        && run.part.is_none_or(|part| part == prefill.target.part())
+                }))
+        {
+            self.show(Dialog::Message(SUPERSEDED.into()));
+            self.notice = SUPERSEDED.into();
+        }
+    }
+
+    pub(super) fn is_confirmation_character(&self, key: KeyEvent) -> bool {
+        key.kind == KeyEventKind::Press
+            && matches!(key.code, KeyCode::Char(_))
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && matches!(
+                self.overlay,
+                Some(Overlay::Submission(Dialog::Confirm { .. }))
+            )
+    }
+
+    pub(super) fn clear_confirmation_text(&mut self) {
+        if let Some(Overlay::Submission(Dialog::Confirm { typed, .. })) = &mut self.overlay {
+            typed.clear();
+        }
+    }
+
     pub(super) fn is_typing(&self) -> bool {
         matches!(
             self.overlay,
@@ -295,6 +373,9 @@ impl Picker {
     }
 
     fn show(&mut self, dialog: Dialog) {
+        if !matches!(dialog, Dialog::Waiting(..) | Dialog::Confirm { .. }) {
+            self.submission.prefill = None;
+        }
         self.submission.scroll.set(0);
         self.overlay = Some(Overlay::Submission(dialog));
     }
@@ -314,7 +395,7 @@ impl Picker {
                 _ => self.year,
             };
             let job = Job::History(year);
-            self.show(Dialog::Waiting(job.label()));
+            self.show(Dialog::Waiting(job.label(), None));
             return Some(Request::Submission(job));
         }
         let selected = u8::from(self.part.selected() == Some(1)) + 1;
@@ -346,21 +427,30 @@ impl Picker {
             answer,
             input_account: Some(input_account),
         };
-        self.show(Dialog::Waiting(job.label()));
+        self.submission.prefill = Some(self.prefill_context(target));
+        self.show(Dialog::Waiting(job.label(), Some(target)));
         Some(Request::Submission(job))
     }
 
     pub(super) fn handle_submission_key(&mut self, key: KeyEvent, busy: bool) -> Option<Request> {
+        self.invalidate_prefill(None);
         let Some(Overlay::Submission(dialog)) = self.overlay.take() else {
             return None;
         };
         if key.code == KeyCode::Esc {
-            if matches!(dialog, Dialog::Entry { .. } | Dialog::Confirm { .. }) {
+            let prefilled = self.submission.prefill.take().is_some();
+            if prefilled || matches!(dialog, Dialog::Entry { .. } | Dialog::Confirm { .. }) {
                 self.notice = NOT_SENT.into();
             }
             return None;
         }
-        if matches!(dialog, Dialog::Unavailable(_) | Dialog::Message(_)) {
+        if let Some(puzzle) = dialog.browser_puzzle()
+            && key.code == KeyCode::Enter
+            && !busy
+        {
+            return Some(Request::Open(puzzle));
+        }
+        if dialog.browser_puzzle().is_some() || matches!(dialog, Dialog::Message(_)) {
             let scroll = self.submission.scroll.get();
             let next = match key.code {
                 KeyCode::Up => scroll.saturating_sub(1),
@@ -372,15 +462,24 @@ impl Picker {
             self.submission.scroll.set(next);
         }
         match dialog {
-            Dialog::Unavailable(puzzle) if key.code == KeyCode::Enter && !busy => {
-                return Some(Request::Open(puzzle));
-            }
             Dialog::Entry {
                 puzzle,
                 part,
                 text,
                 release,
             } => return self.handle_entry_key(key.code, busy, puzzle, part, text, release),
+            Dialog::Confirm { .. }
+                if key.code == KeyCode::Char('m')
+                    && let Some(prefill) = &self.submission.prefill =>
+            {
+                let target = prefill.target;
+                self.show(Dialog::Entry {
+                    puzzle: (target.year(), target.day()),
+                    part: target.part(),
+                    text: String::new(),
+                    release: None,
+                });
+            }
             Dialog::Confirm { what, typed } => {
                 return self.handle_confirm_key(key.code, busy, what, typed);
             }
@@ -456,7 +555,7 @@ impl Picker {
                                 answer,
                                 input_account: None,
                             };
-                            self.show(Dialog::Waiting(job.label()));
+                            self.show(Dialog::Waiting(job.label(), Some(target)));
                             return Some(Request::Submission(job));
                         }
                         self.notice = "Wait for the running task".into();
@@ -488,6 +587,7 @@ impl Picker {
             }
             KeyCode::Char(ch) if typed.len() < 8 => typed.push(ch),
             KeyCode::Enter if typed != "yes" => {
+                self.submission.prefill = None;
                 self.notice = NOT_SENT.into();
                 return None;
             }
@@ -496,19 +596,26 @@ impl Picker {
             }
             KeyCode::Enter if busy => self.notice = "Wait for the running task".into(),
             KeyCode::Enter => {
-                let job = match what {
-                    Confirmation::Send(pending) => Job::Send(Arc::new(Mutex::new(Some(pending)))),
+                let (job, target) = match what {
+                    Confirmation::Send(pending) => {
+                        let target = pending.target();
+                        (Job::Send(Arc::new(Mutex::new(Some(pending)))), target)
+                    }
                     Confirmation::Release {
                         account,
                         target,
                         answer,
-                    } => Job::Release {
-                        account,
+                    } => (
+                        Job::Release {
+                            account,
+                            target,
+                            answer,
+                        },
                         target,
-                        answer,
-                    },
+                    ),
                 };
-                self.show(Dialog::Waiting(job.label()));
+                self.submission.prefill = None;
+                self.show(Dialog::Waiting(job.label(), Some(target)));
                 return Some(Request::Submission(job));
             }
             _ => {}
@@ -520,7 +627,14 @@ impl Picker {
     /// Applies a worker reply and returns the status line, which never holds an answer.
     pub(super) fn apply_submission(&mut self, reply: Reply) -> String {
         // A closed dialog stays closed; the outcome still reaches the status line.
-        let waiting = matches!(self.overlay, Some(Overlay::Submission(Dialog::Waiting(_))));
+        let (waiting, target) = match self.overlay {
+            Some(Overlay::Submission(Dialog::Waiting(_, target))) => (true, target),
+            _ => (false, None),
+        };
+        let fallback = |text: &str| match target {
+            Some(target) => Dialog::Fallback(target, text.into()),
+            None => Dialog::Message(text.into()),
+        };
         let (dialog, notice) = match reply {
             Reply::Confirm(pending) if waiting => {
                 self.submission.flush_input = true;
@@ -544,7 +658,12 @@ impl Picker {
                 if let Some(warning) = warning {
                     text = format!("{text} README warning: {warning}");
                 }
-                (Some(Dialog::Message(text.clone())), text)
+                let dialog = if outcome == SubmissionOutcome::Correct {
+                    Dialog::Message(text.clone())
+                } else {
+                    fallback(&text)
+                };
+                (Some(dialog), text)
             }
             Reply::Released(released) => {
                 let text = if released {
@@ -554,7 +673,7 @@ impl Picker {
                 };
                 (Some(Dialog::Message(text.into())), text.into())
             }
-            Reply::Failed(error) => (Some(Dialog::Message(error.clone())), error),
+            Reply::Failed(error) => (Some(fallback(&error)), error),
         };
         if waiting && let Some(dialog) = dialog {
             self.show(dialog);
@@ -602,27 +721,18 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, dialog: &Dialog, area
     };
     let area = super::components::dialog_area(area, 78, area.height);
     let wrapped = |lines: Vec<Line<'static>>| Paragraph::new(lines).wrap(Wrap { trim: true });
-    let message = match dialog {
-        Dialog::Unavailable((year, day)) => Some(wrapped(vec![
-            Line::styled(
-                "Live submission is unavailable in this build.",
-                theme.warning,
-            ),
-            Line::from("Submit in your browser:"),
-            Line::from(format!("https://adventofcode.com/{year}/day/{day}")),
-        ])),
-        Dialog::Message(text) => Some(wrapped(super::result::plain_lines(text))),
-        _ => None,
-    };
+    let message = message_lines(dialog, theme).map(wrapped);
     let content_height = |paragraph: &Paragraph<'_>| {
         u16::try_from(paragraph.line_count(block.inner(area).width))
             .unwrap_or(u16::MAX)
             .saturating_add(2)
     };
     let wanted = match dialog {
-        Dialog::Unavailable(_) | Dialog::Message(_) => message.as_ref().map_or(2, content_height),
+        Dialog::Unavailable(_) | Dialog::Message(_) | Dialog::Fallback(..) => {
+            message.as_ref().map_or(2, content_height)
+        }
         Dialog::Entry { .. } => 8,
-        Dialog::Waiting(_) => 4,
+        Dialog::Waiting(..) => 4,
         Dialog::History(history) => 8 + u16::try_from(history.attempts.len().min(12)).unwrap_or(12),
         Dialog::Confirm { .. } => unreachable!(),
     };
@@ -643,7 +753,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, dialog: &Dialog, area
         paragraph.scroll((offset, 0))
     };
     match dialog {
-        Dialog::Unavailable(_) | Dialog::Message(_) => {
+        Dialog::Unavailable(_) | Dialog::Message(_) | Dialog::Fallback(..) => {
             if let Some(paragraph) = message {
                 frame.render_widget(scroll(paragraph), inner);
             }
@@ -652,28 +762,59 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, dialog: &Dialog, area
             puzzle: (year, day),
             part,
             text,
-            ..
-        } => frame.render_widget(
-            wrapped(vec![
+            release,
+        } => {
+            let mut lines = vec![
                 Line::from(format!("{year}{sep}Day {day}{sep}Part {part}")),
                 Line::from(format!(
                     "Answer (hidden): {}_",
                     "*".repeat(text.chars().count())
                 )),
-                Line::styled(
-                    "No current result for this part. Type the answer, or run the part first.",
+            ];
+            if release.is_none() {
+                lines.push(Line::styled(
+                    "A fresh run of this part can prefill it.",
                     theme.muted,
-                ),
-            ]),
-            inner,
-        ),
-        Dialog::Waiting(label) => {
+                ));
+            }
+            frame.render_widget(wrapped(lines), inner);
+        }
+        Dialog::Waiting(label, _) => {
             frame.render_widget(wrapped(vec![Line::from(theme.chrome(label))]), inner);
         }
         Dialog::Confirm { .. } => unreachable!(),
         Dialog::History(history) => draw_history(frame, theme, history, inner, &picker.mouse),
     }
     false
+}
+
+fn message_lines(dialog: &Dialog, theme: Theme) -> Option<Vec<Line<'static>>> {
+    match dialog {
+        Dialog::Unavailable((year, day)) => Some(vec![
+            Line::styled(
+                "Live submission is unavailable in this build.",
+                theme.warning,
+            ),
+            Line::from("Submit in your browser:"),
+            Line::from(format!("https://adventofcode.com/{year}/day/{day}")),
+        ]),
+        Dialog::Message(text) => Some(super::result::plain_lines(text)),
+        Dialog::Fallback(target, text) => {
+            let year = target.year();
+            let day = target.day();
+            let sep = theme.icons.separator;
+            let mut lines = super::result::plain_lines(text);
+            lines.push(Line::from(format!(
+                "{year}{sep}Day {day}{sep}Part {}",
+                target.part()
+            )));
+            lines.push(Line::from(format!(
+                "https://adventofcode.com/{year}/day/{day}"
+            )));
+            Some(lines)
+        }
+        _ => None,
+    }
 }
 
 fn draw_confirmation(
@@ -748,6 +889,9 @@ fn draw_history(frame: &mut Frame<'_>, theme: Theme, history: &History, area: Re
         "Account {}{sep}{}{sep}Cooldown {}s",
         history.account, history.year, history.cooldown
     ))];
+    if !history.request_status.is_empty() {
+        head.push(Line::from(history.request_status.as_str()));
+    }
     if history.confirmations_unavailable {
         head.push(Line::styled(
             "! Star confirmations unavailable",

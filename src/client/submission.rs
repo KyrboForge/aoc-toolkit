@@ -2,6 +2,7 @@ use std::num::NonZeroU64;
 
 use super::error::ClientError;
 use super::http::AocHttpClient;
+use super::request::RequestCoordinator;
 use super::session::{SessionStore, get_session};
 use crate::application::submission::{
     Answer, LIVE_SUBMISSION_ENABLED, PuzzlePart, SubmissionTransport, TransportError,
@@ -21,6 +22,10 @@ impl SubmissionSession {
             .and_then(NonZeroU64::new)
             .ok_or(ClientError::SubmissionAccountUnknown)?;
         Ok(Self { account, token })
+    }
+
+    pub(crate) fn request_retry_after() -> Result<u64, ClientError> {
+        RequestCoordinator::global()?.submission_retry_after()
     }
 
     pub(crate) fn account_id(&self) -> NonZeroU64 {

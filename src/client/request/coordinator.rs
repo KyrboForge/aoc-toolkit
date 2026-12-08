@@ -46,7 +46,12 @@ impl RequestCoordinator {
         clock: impl Fn() -> Result<u64, ClientError>,
         operation: impl FnOnce(&mut Option<u64>) -> Result<T, ClientError>,
     ) -> Result<T, ClientError> {
-        let _guard = cache::lock(&self.root.join("request.lock"))?;
+        let lock = self.root.join("request.lock");
+        let _guard = match kind {
+            #[cfg(feature = "cli")]
+            RequestKind::Submission => cache::try_lock(&lock)?,
+            _ => cache::lock(&lock)?,
+        };
 
         let path = self.root.join("state.json");
         let mut state = Self::load(&path)?;
@@ -92,6 +97,15 @@ impl RequestCoordinator {
         }
 
         result
+    }
+
+    #[cfg(feature = "cli")]
+    pub(in crate::client) fn submission_retry_after(&self) -> Result<u64, ClientError> {
+        let state = Self::load(&self.root.join("state.json"))?;
+        if state.unsettled_since.is_some() {
+            return Err(ClientError::RequestUnsettled);
+        }
+        Ok(state.retry_after(RequestKind::Submission, unix_timestamp()?))
     }
 
     pub(super) fn recover_with_clock(
