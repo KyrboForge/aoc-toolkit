@@ -1,6 +1,7 @@
 mod benchmark;
 mod calendar;
 mod components;
+mod console;
 mod dashboard;
 mod picker;
 mod result;
@@ -95,7 +96,7 @@ fn event_loop(
     task: &mut Option<Task>,
 ) -> io::Result<()> {
     if let Some(project) = project {
-        *task = Some(Task::spawn(Arc::clone(project), Request::Load)?);
+        *task = Some(start_task(picker, project, Request::Load)?);
     }
 
     // Keep ownership of copied text while the TUI is open on X11 and Wayland.
@@ -131,7 +132,7 @@ fn event_loop(
                     && let Some(request) = watch.next(task.as_ref())
                     && let Some(project) = project
                 {
-                    *task = Some(Task::spawn(Arc::clone(project), request)?);
+                    *task = Some(start_task(picker, project, request)?);
                 }
                 continue;
             }
@@ -151,11 +152,16 @@ fn event_loop(
                 && task.is_none()
                 && let Some(project) = project
             {
-                *task = Some(Task::spawn(Arc::clone(project), request.clone())?);
-                picker.started(&request);
+                *task = Some(start_task(picker, project, request)?);
             }
         }
     }
+}
+
+fn start_task(picker: &mut Picker, project: &Arc<Project>, request: Request) -> io::Result<Task> {
+    let task = Task::spawn(Arc::clone(project), request)?;
+    picker.task_started(&task);
+    Ok(task)
 }
 
 fn handle_task_key(picker: &mut Picker, task: Option<&Task>, key: KeyEvent) -> Option<Request> {

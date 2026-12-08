@@ -17,6 +17,7 @@ use crate::application::{
     },
     fetch::{self, FetchOptions},
     new::{self, NewOptions},
+    output::{OutputLog, OutputStatus},
     progress::{
         LocalProgress, LocalProgressStore, RegistryError, StarSnapshot, StarStore, StarSyncOutcome,
         current_edition_year, edition_progress, registered_days_cancellable, sync_stars,
@@ -190,15 +191,16 @@ impl Request {
         project: &Project,
         cancelled: &AtomicBool,
         updates: &mpsc::Sender<Update>,
+        output: Option<&OutputLog>,
     ) -> Result<Update, String> {
         let store = LocalProgressStore::new(&project.root, project.config.project.language);
         match self {
             Self::Load => Self::load(project, &store, cancelled),
-            Self::Run(puzzle, part) => Self::run(project, &store, puzzle, part, cancelled),
+            Self::Run(puzzle, part) => Self::run(project, &store, puzzle, part, cancelled, output),
             Self::PrepareWatch(target) => prepare_watch(project, target, cancelled),
-            Self::Watched(target, inputs) => {
-                Ok(run_watched(project, &store, target, &inputs, cancelled))
-            }
+            Self::Watched(target, inputs) => Ok(run_watched(
+                project, &store, target, &inputs, cancelled, output,
+            )),
             Self::Benchmark(req) => Self::benchmark(project, req, cancelled, updates),
             Self::LoadBenchmarkHistory(cursor) => {
                 let append = cursor.is_some();
@@ -217,7 +219,7 @@ impl Request {
                     part,
                     all: false,
                 };
-                match testing::execute(project, &options, cancelled) {
+                match testing::execute(project, &options, cancelled, output) {
                     Ok(report) => Ok(Update::Tested {
                         puzzle,
                         part,
@@ -352,6 +354,7 @@ impl Request {
         puzzle: Puzzle,
         part: Option<u8>,
         cancelled: &AtomicBool,
+        output: Option<&OutputLog>,
     ) -> Result<Update, String> {
         let (year, day) = puzzle;
         let options = RunOptions {
@@ -360,7 +363,7 @@ impl Request {
             part,
             all: false,
         };
-        let execution = match run::execute_for_tui(project, &options, cancelled) {
+        let execution = match run::execute_for_tui(project, &options, cancelled, output) {
             Ok(execution) => execution,
             Err(run::RunError::Cancelled) => return Ok(Update::Cancelled),
             Err(error) => return Err(error.to_string()),
@@ -405,9 +408,17 @@ fn run_watched(
     target: Target,
     inputs: &Inputs,
     cancelled: &AtomicBool,
+    output: Option<&OutputLog>,
 ) -> Update {
     let Target { puzzle, part, .. } = target;
-    let outcome = execute(project, target, inputs.dir.as_deref(), true, cancelled);
+    let outcome = execute(
+        project,
+        target,
+        inputs.dir.as_deref(),
+        true,
+        cancelled,
+        output,
+    );
     if cancelled.load(Ordering::Relaxed) {
         return Update::Cancelled;
     }
@@ -507,6 +518,7 @@ pub(super) enum Update {
 
 pub(super) struct Task {
     pub request: Request,
+    pub output: Option<OutputLog>,
     cancelled: Arc<AtomicBool>,
     updates: mpsc::Receiver<Update>,
     handle: JoinHandle<Result<Update, String>>,
@@ -518,11 +530,14 @@ impl Task {
         let flag = Arc::clone(&cancelled);
         let (tx, rx) = mpsc::channel();
         let job = request.clone();
+        let output = request.target().map(|_| OutputLog::new());
+        let capture = output.clone();
         let handle = thread::Builder::new()
             .name("aoc-tui-work".into())
-            .spawn(move || job.perform(&project, &flag, &tx))?;
+            .spawn(move || job.perform(&project, &flag, &tx, capture.as_ref()))?;
         Ok(Self {
             request,
+            output,
             cancelled,
             updates: rx,
             handle,
@@ -554,6 +569,19 @@ impl Task {
             .handle
             .join()
             .unwrap_or_else(|_| Err("Background task failed".to_owned()));
+        if let Some(output) = self.output {
+            // A cancelled watch attempt is stale even if it completed first.
+            let stale = self.request.is_watched() && self.cancelled.load(Ordering::Relaxed);
+            output.settle(match &result {
+                _ if stale => OutputStatus::Cancelled,
+                Ok(Update::Ran { execution, .. }) if execution.status.success() => {
+                    OutputStatus::Finished
+                }
+                Ok(Update::Tested { report, .. }) if report.is_success() => OutputStatus::Finished,
+                Ok(Update::Cancelled) => OutputStatus::Cancelled,
+                _ => OutputStatus::Failed,
+            });
+        }
         match (result, self.request) {
             (Err(error), Request::Benchmark(_)) => Ok(Update::BenchmarkFailed(error)),
             (Ok(Update::Cancelled), Request::Load) => Ok(Update::Notice("Cancelled · u Reload")),
@@ -602,6 +630,7 @@ pub(super) mod tests {
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancelled);
         Task {
+            output: request.target().map(|_| OutputLog::new()),
             request,
             cancelled,
             updates,

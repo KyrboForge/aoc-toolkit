@@ -27,7 +27,8 @@ fn watched_run_records_progress_and_keeps_using_only_the_prepared_cache() {
             picker.finish_task(Task::spawn(Arc::clone(&project), request).unwrap());
 
             let run = picker.watch.as_mut().unwrap().next(None).unwrap();
-            picker.finish_task(Task::spawn(Arc::clone(&project), run.clone()).unwrap());
+            execute(&mut picker, &project, &run);
+            assert_console_output(&mut picker, "out synthetic runner stdout");
             press(&mut picker, KeyCode::Char('D'));
             assert!(screen(&mut picker, 100, 24).contains("synthetic runner answer"));
             assert!(root.join(".aoc-toolkit/progress/rust.json").is_file());
@@ -122,6 +123,8 @@ fn real_test_worker_retries_compile_errors_and_failed_tests() {
             fs::write(&source, format!("{RUNNER}\n{PASSING_TEST}")).unwrap();
             execute(&mut picker, &project, &Request::Test(PUZZLE, Some(1)));
             assert!(screen(&mut picker, 100, 26).contains("1 passed"));
+            assert_console_output(&mut picker, "synthetic test stdout");
+            assert_console_output(&mut picker, "err synthetic test stderr");
 
             fs::write(
                 &source,
@@ -178,6 +181,8 @@ fn real_run_worker_retries_compile_error_panic_and_report_error() {
             execute(&mut picker, &project, &Request::Run(PUZZLE, Some(2)));
             let output = screen(&mut picker, 100, 26);
             assert!(output.contains("synthetic runner answer"), "{output}");
+            assert_console_output(&mut picker, "out synthetic runner stdout");
+            assert_console_output(&mut picker, "err synthetic runner stderr");
 
             for (contents, expected) in [
                 (
@@ -226,6 +231,8 @@ fn main() {
 }
 
 fn write_reports() {
+    println!("synthetic runner stdout");
+    eprintln!("synthetic runner stderr");
     write("AOC_TOOLKIT_RUNNER_REPORT_FILE", r#"{
         "schema_version": 1,
         "days": [{"year": 2025, "day": 12, "parts": [{"part": 2, "status": "succeeded"}]}]
@@ -244,19 +251,21 @@ fn write(var: &str, data: &str) {
 }
 "##;
 
-const PASSING_TEST: &str = r"
+const PASSING_TEST: &str = r#"
 #[cfg(test)]
 mod registry {
     mod y2025 {
         mod day12 {
             #[test]
             fn test_part1() {
+                    println!("synthetic test stdout");
+                    eprintln!("synthetic test stderr");
                 assert_eq!(2 + 2, 4);
             }
         }
     }
 }
-";
+"#;
 
 fn fixture(root: &Path) -> Arc<Project> {
     fs::create_dir(root.join("src")).unwrap();
@@ -276,13 +285,21 @@ fn fixture(root: &Path) -> Arc<Project> {
 
 fn execute(picker: &mut Picker, project: &Arc<Project>, request: &Request) {
     let task = Task::spawn(Arc::clone(project), request.clone()).unwrap();
-    picker.started(request);
+    picker.task_started(&task);
     assert!(
         picker
             .handle_key(crossterm::event::KeyEvent::from(RERUN), true)
             .is_none()
     );
-    picker.apply(task.finish());
+    picker.finish_task(task);
+}
+
+fn assert_console_output(picker: &mut Picker, line: &str) {
+    press(picker, KeyCode::Char('l'));
+    let display = screen(picker, 100, 26);
+    assert!(display.contains("Finished"), "{display}");
+    assert!(display.contains(line), "{display}");
+    press(picker, KeyCode::Esc);
 }
 
 fn retry(picker: &mut Picker, project: &Arc<Project>) {

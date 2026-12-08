@@ -4,7 +4,11 @@ use std::sync::atomic::Ordering;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::application::{run::RunExecution, testing::TestReport};
+use crate::application::{
+    output::{OutputStatus, OutputStream},
+    run::RunExecution,
+    testing::TestReport,
+};
 
 use super::super::{
     finish_work, handle_task_key,
@@ -178,14 +182,37 @@ fn changes_cancel_a_stale_watched_run_and_coalesce_until_it_is_joined() {
     let active = task(next(&mut picker, None).unwrap(), |_| {
         Err("stale diagnostic".into())
     });
+    let old_output = active.output.clone().unwrap();
+    old_output.push(OutputStream::Stdout, b"stale watch output\n");
+    picker.task_started(&active);
+    handle_task_key(&mut picker, Some(&active), KeyCode::Char('l').into());
+    assert!(screen(&mut picker, 80, 20).contains("out stale watch output"));
+    // The change can arrive after capture has already reported an outcome.
+    old_output.finish(OutputStatus::Failed);
     change(&mut picker, Some(&active));
     change(&mut picker, Some(&active));
     assert!(active.is_cancelled());
     assert!(next(&mut picker, Some(&active)).is_none());
     picker.finish_task(active);
     assert!(picker.failures.is_empty());
-    assert!(matches!(next(&mut picker, None), Some(Request::Watched(target, _)) if target == RUN));
+    let cancelled = screen(&mut picker, 80, 20);
+    assert!(cancelled.contains("Cancelled"), "{cancelled}");
+    assert!(cancelled.contains("out stale watch output"), "{cancelled}");
+    let rerun = next(&mut picker, None).unwrap();
+    assert!(matches!(rerun, Request::Watched(target, _) if target == RUN));
     assert!(next(&mut picker, None).is_none());
+    let fresh = task(rerun, |_| Ok(Update::Cancelled));
+    fresh
+        .output
+        .as_ref()
+        .unwrap()
+        .push(OutputStream::Stderr, b"fresh watch output\n");
+    picker.task_started(&fresh);
+    let display = screen(&mut picker, 80, 20);
+    assert!(display.contains("Running"), "{display}");
+    assert!(display.contains("err fresh watch output"), "{display}");
+    assert!(!display.contains("stale watch output"), "{display}");
+    picker.finish_task(fresh);
 }
 
 #[test]

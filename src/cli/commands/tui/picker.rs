@@ -1,9 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::widgets::ListState;
 
 use crate::application::{
+    output::OutputLog,
     progress::{
         DayAvailability, ProgressDay, SolverRegistration, current_edition_year, edition_progress,
     },
@@ -13,6 +14,7 @@ use crate::application::{
 
 use super::{
     benchmark::{BenchmarkResultView, BenchmarkWorkspace, WorkspaceAction},
+    console::Console,
     theme::Theme,
     watch::Watch,
     work::{Account, Operation, ProjectData, Request, Target, Task, Update},
@@ -21,6 +23,7 @@ use super::{
 pub(super) type Puzzle = (usize, usize);
 
 const DEMO_DAYS: &[(usize, &[usize])] = &[(2025, &[1, 2, 4, 5]), (2026, &[1, 3, 7, 8, 12])];
+const MAX_OUTPUT_TARGETS: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Panel {
@@ -48,6 +51,8 @@ pub(super) struct Picker {
     screen: Screen,
     pub last_target: Option<Target>,
     pub watch: Option<Watch>,
+    pub console: Option<Console>,
+    output: VecDeque<(Target, OutputLog)>,
     pub result_view: Option<ResultView>,
     pub result_scroll: u16,
     pub registry_diagnostics: Option<String>,
@@ -91,6 +96,8 @@ impl Picker {
             },
             last_target: None,
             watch: None,
+            console: None,
+            output: VecDeque::new(),
             result_view: None,
             result_scroll: 0,
             registry_diagnostics: None,
@@ -198,6 +205,11 @@ impl Picker {
         if self.demo || self.show_help || self.confirm_create || self.benchmark.open {
             return None;
         }
+        if let Some(console) = &self.console {
+            return console
+                .target()
+                .filter(|target| self.is_puzzle_runnable(target.puzzle));
+        }
         if self.result_view.is_some() || self.is_dashboard() {
             let target = if self.result_view.is_some() {
                 self.result_target()
@@ -231,16 +243,17 @@ impl Picker {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, busy: bool) -> Option<Request> {
-        let arrow = matches!(
+        let repeating = matches!(
             key.code,
             KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down
-        );
+        ) || (self.console.is_some()
+            && matches!(key.code, KeyCode::PageUp | KeyCode::PageDown));
         if key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
             || !(key.kind == KeyEventKind::Press
                 || (key.kind == KeyEventKind::Repeat
-                    && arrow
+                    && repeating
                     && !self.confirm_create
                     && !self.benchmark.is_editing()))
         {
@@ -285,6 +298,25 @@ impl Picker {
         }
 
         let code = key.code;
+        if self.console.is_some() {
+            return self.handle_console_key(code, busy);
+        }
+        if code == KeyCode::Char('l') {
+            let selection = if let Some(target) = self.result_target() {
+                let log = self
+                    .output
+                    .iter()
+                    .find(|(stored, _)| *stored == target)
+                    .map(|(_, log)| log.clone());
+                Some((target, log))
+            } else {
+                self.output
+                    .back()
+                    .map(|(target, log)| (*target, Some(log.clone())))
+            };
+            self.console = Some(Console::new(selection));
+            return None;
+        }
         if code == KeyCode::Char('D')
             && let Some(view) = self.watched_result()
         {
@@ -305,6 +337,21 @@ impl Picker {
             return self.handle_dashboard_key(code, busy);
         }
         self.handle_puzzle_key(code, busy)
+    }
+
+    fn handle_console_key(&mut self, code: KeyCode, busy: bool) -> Option<Request> {
+        match code {
+            KeyCode::Esc => self.console = None,
+            KeyCode::Char('?') => {
+                self.show_help = true;
+                self.help_scroll = 0;
+            }
+            KeyCode::Char('R') if !busy => {
+                return self.console.as_ref()?.target().map(Request::from);
+            }
+            _ => self.console.as_mut()?.scroll(code),
+        }
+        None
     }
 
     fn handle_puzzle_key(&mut self, code: KeyCode, busy: bool) -> Option<Request> {
@@ -390,7 +437,7 @@ impl Picker {
         let ResultView::Run(puzzle, part) = self.result_view? else {
             return None;
         };
-        if self.show_help {
+        if self.show_help || self.console.is_some() {
             return None;
         }
         let day = self
@@ -521,6 +568,22 @@ impl Picker {
         }
         if let Request::Benchmark(req) = *request {
             self.benchmark.mark_started(req);
+        }
+    }
+
+    pub fn task_started(&mut self, task: &Task) {
+        self.started(&task.request);
+        if let (Some(target), Some(log)) = (task.request.target(), &task.output) {
+            self.output.retain(|(stored, _)| *stored != target);
+            self.output.push_back((target, log.clone()));
+            if self.output.len() > MAX_OUTPUT_TARGETS {
+                self.output.pop_front();
+            }
+            if let Some(console) = &mut self.console
+                && console.target().is_none_or(|current| current == target)
+            {
+                *console = Console::new(Some((target, Some(log.clone()))));
+            }
         }
     }
 
@@ -750,7 +813,7 @@ impl Picker {
                 self.apply_update(result, false);
             }
         } else {
-            self.apply(result);
+            self.apply_update(result, self.console.is_none());
         }
     }
 
@@ -765,7 +828,7 @@ impl Picker {
             Ok(Update::Loaded(data)) => self.apply_loaded(data),
             Ok(Update::RegistryFailed(stderr)) => {
                 self.registry_diagnostics = Some(stderr);
-                if self.result_view.is_none() && !self.show_help {
+                if self.result_view.is_none() && !self.show_help && self.console.is_none() {
                     self.show_result(ResultView::Registry);
                 }
                 self.theme

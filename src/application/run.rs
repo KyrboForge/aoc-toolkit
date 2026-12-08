@@ -8,6 +8,9 @@ pub use progress_report::{
     DayFailure, DayProgress, PartProgress, PartStatus, ProgressReport, ProgressReportError,
 };
 
+use super::output::OutputLog;
+#[cfg(feature = "tui")]
+use super::output::OutputStatus;
 use crate::project::{Language, Project};
 use crate::{ClientError, InputStore, adapters};
 use std::path::Path;
@@ -28,7 +31,7 @@ pub struct RunOptions {
 ///
 /// Returns an error if planning, input preparation, or process execution fails.
 pub fn execute(project: &Project, options: &RunOptions) -> Result<ExitStatus, RunError> {
-    execute_inner(project, options, false, None, false).map(|execution| execution.status)
+    execute_inner(project, options, false, None, false, None).map(|execution| execution.status)
 }
 
 /// Executes a project's configured runner and requests its reports.
@@ -41,7 +44,7 @@ pub fn execute_with_report(
     project: &Project,
     options: &RunOptions,
 ) -> Result<RunExecution, RunError> {
-    execute_inner(project, options, true, None, false)
+    execute_inner(project, options, true, None, false, None)
 }
 
 /// Executes a runner whose execution process can be cancelled by the caller.
@@ -60,7 +63,7 @@ pub fn execute_with_cancellable_runner(
     options: &RunOptions,
     cancelled: &AtomicBool,
 ) -> Result<RunExecution, RunError> {
-    execute_inner(project, options, true, Some(cancelled), false)
+    execute_inner(project, options, true, Some(cancelled), false, None)
 }
 
 #[cfg(feature = "tui")]
@@ -68,8 +71,17 @@ pub(crate) fn execute_for_tui(
     project: &Project,
     options: &RunOptions,
     cancelled: &AtomicBool,
+    log: Option<&OutputLog>,
 ) -> Result<RunExecution, RunError> {
-    execute_inner(project, options, true, Some(cancelled), true)
+    let result = execute_inner(project, options, true, Some(cancelled), true, log);
+    if let Some(log) = log {
+        log.finish(match &result {
+            Ok(execution) if execution.status.success() => OutputStatus::Finished,
+            Err(RunError::Cancelled) => OutputStatus::Cancelled,
+            _ => OutputStatus::Failed,
+        });
+    }
+    result
 }
 
 pub struct RunExecution {
@@ -85,6 +97,7 @@ fn execute_inner(
     request_report: bool,
     cancelled: Option<&AtomicBool>,
     include_answers: bool,
+    log: Option<&OutputLog>,
 ) -> Result<RunExecution, RunError> {
     options.validate()?;
 
@@ -93,7 +106,8 @@ fn execute_inner(
     }
 
     let output = if let Some(flag) = cancelled {
-        adapters::plan_cancellable(project, options, flag)?.ok_or(RunError::Cancelled)?
+        adapters::plan_cancellable_with_output(project, options, flag, log)?
+            .ok_or(RunError::Cancelled)?
     } else {
         match project.config.project.language {
             Language::Rust => adapters::rust::plan(project, options)?,
@@ -125,6 +139,7 @@ fn execute_inner(
             cancelled,
             include_answers,
             cancelled.is_some(),
+            log,
         );
     }
 
@@ -142,6 +157,10 @@ fn execute_inner(
 
 /// Runs the planned `days` with already prepared inputs and loads the reports.
 /// With `capture`, a cancellable runner does not use the terminal streams.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Execution inputs and presentation are independent"
+)]
 pub(super) fn run_prepared(
     project: &Project,
     options: &RunOptions,
@@ -150,6 +169,7 @@ pub(super) fn run_prepared(
     cancelled: Option<&AtomicBool>,
     include_answers: bool,
     capture: bool,
+    log: Option<&OutputLog>,
 ) -> Result<RunExecution, RunError> {
     let reports = adapters::run_with_report(
         project,
@@ -158,6 +178,7 @@ pub(super) fn run_prepared(
         cancelled,
         include_answers,
         capture,
+        log,
     )?
     .ok_or(RunError::Cancelled)?;
 
