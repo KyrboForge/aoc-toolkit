@@ -6,22 +6,22 @@ use ratatui::{
     widgets::{Paragraph, Wrap},
 };
 
-use crate::application::run::{DayFailure, PartStatus, RunExecution};
+use crate::application::run::{DayFailure, PartStatus};
 
 use super::{
-    components::{execution_part, panel, part_badge},
-    picker::{Picker, ResultView},
-    theme::Theme,
+    components::{outcome_badge, panel},
+    picker::{Outcome, Picker, Puzzle, ResultView, RunAttempt, RunIssue, Selection},
     work::Operation,
 };
 
 pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView, area: Rect) {
     let theme = picker.theme;
     let sep = theme.icons.separator;
-    let (title, lines) = match view {
+    let (title, lines, tone) = match view {
         ResultView::Registry => (
             " Registry diagnostics ".to_owned(),
             plain_lines(picker.registry_diagnostics.as_deref().unwrap_or_default()),
+            theme.warning,
         ),
         ResultView::Failure(target) => {
             let Some(error) = picker.failures.get(&target) else {
@@ -38,6 +38,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
             (
                 format!(" {year} / Day {day:02}{sep}{part}{operation} failed "),
                 plain_lines(error),
+                theme.error,
             )
         }
         ResultView::Test(puzzle, part) => {
@@ -51,20 +52,26 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
                     |part| format!(" {year} / Day {day:02}{sep}Part {part} tests "),
                 ),
                 plain_lines(&report.render()),
+                if report.is_success() {
+                    theme.success
+                } else {
+                    theme.error
+                },
             )
         }
         ResultView::Run(puzzle, part) => {
-            let Some(run) = picker.runs.get(&(puzzle, part)) else {
+            let Some(attempt) = picker.runs.get(&(puzzle, part)) else {
                 return;
             };
             let (year, day) = puzzle;
             (
                 format!(" {year} / Day {day:02}{sep}Result "),
-                run_lines(run, theme),
+                run_lines(picker, puzzle, part, attempt),
+                outcome_badge(theme, attempt.outcome).style,
             )
         }
     };
-    let block = panel(theme, title, true);
+    let block = panel(theme, title, true).title_style(tone.bold());
     let inner = block.inner(area);
     let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
     let maximum = paragraph
@@ -79,62 +86,87 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
     );
 }
 
-fn run_lines(run: &RunExecution, theme: Theme) -> Vec<Line<'static>> {
+fn run_lines(
+    picker: &Picker,
+    puzzle: Puzzle,
+    selection: Selection,
+    attempt: &RunAttempt,
+) -> Vec<Line<'static>> {
+    let theme = picker.theme;
     let mut lines = Vec::new();
-    if let Some(day) = run
-        .progress_report
-        .as_ref()
-        .and_then(|report| report.days.first())
-    {
-        for part in &day.parts {
-            lines.push(Line::from(vec![
-                Span::styled(
-                    format!("Part {}{}", part.part, theme.icons.separator),
-                    theme.accent,
-                ),
-                part_badge(theme, Some(part.status)),
-            ]));
-            if part.status == PartStatus::Succeeded {
-                let execution = execution_part(run, part.part);
-                if let Some(duration) = execution.and_then(|result| result.duration.as_ref()) {
-                    let elapsed = std::time::Duration::new(duration.seconds, duration.nanoseconds);
-                    lines.push(Line::styled(
-                        format!("Time   {}", theme.elapsed(elapsed)),
-                        theme.info,
-                    ));
-                }
-                if let Some(answer) = execution.and_then(|result| result.answer.as_deref()) {
-                    if answer.is_empty() {
-                        lines.push(Line::from("Answer is empty"));
-                    } else {
-                        lines.extend(plain_lines(answer));
-                    }
-                } else {
-                    lines.push(Line::from("Answer unavailable. Update aoc-toolkit in the solver's Cargo.toml, then rerun."));
-                }
-            }
-            lines.push(Line::default());
+    if let Err(RunIssue::Failed(error)) = &attempt.result {
+        lines.push(Line::styled("Run failed", theme.error));
+        lines.extend(plain_lines(error));
+    }
+    let report = attempt.result.as_ref().ok();
+    let day = report.and_then(|report| report.progress.as_ref()?.days.first());
+    let parts = selection.as_ref().map_or(&[1, 2][..], std::slice::from_ref);
+    for &part in parts {
+        let status = day.and_then(|day| day.parts.iter().find(|item| item.part == part));
+        let retained = picker.run_part(puzzle, part, Some(selection));
+        if status.is_none() && retained.is_none() {
+            continue;
         }
-        let failure = match day.day_error {
-            Some(DayFailure::Input) => Some("Runner could not read prepared input"),
-            Some(DayFailure::Panic) => Some("Solver panicked outside a part"),
-            None => None,
+        let outcome = match status.map(|item| item.status) {
+            Some(PartStatus::Succeeded) => Outcome::RanOk,
+            Some(PartStatus::Panicked) => Outcome::Panicked,
+            None => attempt.outcome,
         };
-        if let Some(failure) = failure {
-            lines.push(Line::styled(failure, theme.error));
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!("Part {part}{}", theme.icons.separator),
+                theme.accent,
+            ),
+            outcome_badge(theme, outcome),
+        ]));
+        if let Some((success, stale)) = retained {
+            if stale {
+                lines.push(Line::styled(
+                    "Stale result from earlier success",
+                    theme.warning,
+                ));
+            }
+            if let Some(elapsed) = success.elapsed() {
+                lines.push(Line::styled(
+                    format!("Time   {}", theme.elapsed(elapsed)),
+                    theme.info,
+                ));
+            }
+            match success.answer() {
+                Some("") => lines.push(Line::from("Answer is empty")),
+                Some(answer) => lines.extend(plain_lines(answer)),
+                None => lines.push(Line::from(
+                "Answer unavailable. Update aoc-toolkit in the solver's Cargo.toml, then rerun.",
+                )),
+            }
         }
+        lines.push(Line::default());
     }
-    if !run.diagnostics.trim().is_empty() {
-        lines.push(Line::from("Runner diagnostics".bold()));
-        lines.extend(plain_lines(&run.diagnostics));
-    }
-    if lines.is_empty() {
-        lines.push(Line::from(format!("Runner exited with {}", run.status)));
+
+    match &attempt.result {
+        Ok(run) => {
+            if let Some(failure) = day.and_then(|day| day.day_error) {
+                let message = match failure {
+                    DayFailure::Input => "Runner could not read prepared input",
+                    DayFailure::Panic => "Solver panicked outside a part",
+                };
+                lines.push(Line::styled(message, theme.error));
+            }
+            if !run.diagnostics.trim().is_empty() {
+                lines.push(Line::from("Runner diagnostics".bold()));
+                lines.extend(plain_lines(&run.diagnostics));
+            }
+            if lines.is_empty() {
+                lines.push(Line::from(format!("Runner exited with {}", run.status)));
+            }
+        }
+        Err(RunIssue::Failed(_)) => {}
+        Err(RunIssue::Cancelled) => lines.push(Line::styled("Cancelled", theme.warning)),
     }
     lines
 }
 
-fn plain_lines(value: &str) -> Vec<Line<'static>> {
+pub(super) fn plain_lines(value: &str) -> Vec<Line<'static>> {
     value
         .split('\n')
         .map(|line| {

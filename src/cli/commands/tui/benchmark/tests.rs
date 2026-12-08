@@ -812,7 +812,16 @@ fn compare_separates_parse_execute_and_requires_confirm_for_cross_env() {
 fn render_workspace(ws: &mut BenchmarkWorkspace, w: u16, h: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
     terminal
-        .draw(|frame| super::view::draw(Theme::default(), frame, ws, false, frame.area()))
+        .draw(|frame| {
+            super::view::draw(
+                Theme::default(),
+                frame,
+                ws,
+                false,
+                frame.area(),
+                &super::super::mouse::Mouse::default(),
+            );
+        })
         .unwrap();
     terminal
         .backend()
@@ -1069,7 +1078,14 @@ fn trend_plots_stay_ascii_and_colorless_in_ascii_mono_mode() {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|frame| {
-                super::view::draw(theme, frame, &mut workspace, false, frame.area());
+                super::view::draw(
+                    theme,
+                    frame,
+                    &mut workspace,
+                    false,
+                    frame.area(),
+                    &super::super::mouse::Mouse::default(),
+                );
             })
             .unwrap();
         for cell in &terminal.backend().buffer().content {

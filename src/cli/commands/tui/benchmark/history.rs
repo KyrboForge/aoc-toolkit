@@ -135,6 +135,7 @@ pub(crate) fn draw(
     workspace: &mut super::BenchmarkWorkspace,
     puzzle: Puzzle,
     area: Rect,
+    mouse: &super::super::mouse::Mouse,
 ) {
     if area.is_empty() {
         return;
@@ -198,6 +199,12 @@ pub(crate) fn draw(
         .highlight_symbol(theme.icons.highlight)
         .highlight_style(Style::new().add_modifier(Modifier::REVERSED));
     frame.render_stateful_widget(list, list_area, &mut workspace.history.list_state);
+    mouse.rows(
+        list_area,
+        workspace.history.list_state.offset(),
+        filtered.len(),
+        |index| Some(super::super::mouse::Hit::BenchmarkHistory(index)),
+    );
 
     if detail_height > 0
         && let Some(selected) = workspace

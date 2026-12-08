@@ -7,6 +7,7 @@ use std::sync::{
     mpsc,
 };
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use crate::adapters::browser::SystemBrowser;
 use crate::application::{
@@ -49,6 +50,7 @@ use super::{
         format::{format_benchmark_error_safe, format_store_error_safe},
     },
     picker::Puzzle,
+    submission::{self, Job, Reply},
     watch::{Inputs, MonitorTask, Prepared},
 };
 
@@ -65,7 +67,7 @@ pub(super) enum Account {
 }
 
 impl Account {
-    fn load() -> Self {
+    pub(super) fn load() -> Self {
         Self::read().unwrap_or(Self::Unavailable)
     }
 
@@ -114,7 +116,9 @@ pub(super) enum Request {
     Test(Puzzle, Option<u8>),
     Create(Puzzle),
     Open(Puzzle),
+    OpenUrl(String),
     Sync(usize),
+    Submission(Job),
     Fetch {
         puzzle: Puzzle,
         force: bool,
@@ -156,7 +160,9 @@ impl Request {
             Self::Test(..) => "Running unit tests…",
             Self::Create(_) => "Creating solver files…",
             Self::Open(_) => "Opening puzzle…",
+            Self::OpenUrl(_) => "Opening browser…",
             Self::Sync(_) => "Refreshing verified stars…",
+            Self::Submission(job) => job.label(),
             Self::Fetch { force: true, .. } => "Refreshing puzzle input…",
             Self::Fetch { force: false, .. } => "Fetching puzzle input…",
         }
@@ -192,6 +198,7 @@ impl Request {
         cancelled: &AtomicBool,
         updates: &mpsc::Sender<Update>,
         output: Option<&OutputLog>,
+        submit: impl FnOnce(&Project, Job) -> Reply,
     ) -> Result<Update, String> {
         let store = LocalProgressStore::new(&project.root, project.config.project.language);
         match self {
@@ -238,6 +245,11 @@ impl Request {
                     .map_err(message)?;
                 Ok(Update::Notice("Puzzle opened in browser"))
             }
+            Self::OpenUrl(url) => {
+                SystemBrowser::open(&url).map_err(message)?;
+                Ok(Update::Notice("Link opened in browser"))
+            }
+            Self::Submission(job) => Ok(Update::Submission(submit(project, job))),
             Self::Fetch {
                 puzzle: (year, day),
                 force,
@@ -363,8 +375,9 @@ impl Request {
             part,
             all: false,
         };
-        let execution = match run::execute_for_tui(project, &options, cancelled, output) {
-            Ok(execution) => execution,
+        let result = run::execute_for_tui(project, &options, cancelled, output);
+        let (execution, input_account) = match result {
+            Ok(result) => result,
             Err(run::RunError::Cancelled) => return Ok(Update::Cancelled),
             Err(error) => return Err(error.to_string()),
         };
@@ -378,6 +391,7 @@ impl Request {
             execution,
             local,
             account: Some(Account::load()),
+            input_account,
             warning,
         })
     }
@@ -433,6 +447,7 @@ fn run_watched(
                 execution,
                 local,
                 account: None,
+                input_account: inputs.account.map(std::num::NonZeroU64::get),
                 warning,
             }
         }
@@ -486,6 +501,8 @@ pub(super) enum Update {
         execution: RunExecution,
         local: Option<LocalProgress>,
         account: Option<Account>,
+        /// Account whose input the solver read.
+        input_account: Option<u64>,
         warning: Option<String>,
     },
     BenchmarkHistoryLoaded {
@@ -508,6 +525,7 @@ pub(super) enum Update {
     },
     Created(Puzzle),
     Synced(Account, String),
+    Submission(Reply),
     Notice(&'static str),
     Cancelled,
     Failed {
@@ -519,6 +537,7 @@ pub(super) enum Update {
 pub(super) struct Task {
     pub request: Request,
     pub output: Option<OutputLog>,
+    pub started: Instant,
     cancelled: Arc<AtomicBool>,
     updates: mpsc::Receiver<Update>,
     handle: JoinHandle<Result<Update, String>>,
@@ -526,6 +545,14 @@ pub(super) struct Task {
 
 impl Task {
     pub fn spawn(project: Arc<Project>, request: Request) -> io::Result<Self> {
+        Self::spawn_with_submission(project, request, submission::execute)
+    }
+
+    pub fn spawn_with_submission(
+        project: Arc<Project>,
+        request: Request,
+        submit: impl FnOnce(&Project, Job) -> Reply + Send + 'static,
+    ) -> io::Result<Self> {
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancelled);
         let (tx, rx) = mpsc::channel();
@@ -534,10 +561,11 @@ impl Task {
         let capture = output.clone();
         let handle = thread::Builder::new()
             .name("aoc-tui-work".into())
-            .spawn(move || job.perform(&project, &flag, &tx, capture.as_ref()))?;
+            .spawn(move || job.perform(&project, &flag, &tx, capture.as_ref(), submit))?;
         Ok(Self {
             request,
             output,
+            started: Instant::now(),
             cancelled,
             updates: rx,
             handle,
@@ -584,6 +612,9 @@ impl Task {
         }
         match (result, self.request) {
             (Err(error), Request::Benchmark(_)) => Ok(Update::BenchmarkFailed(error)),
+            (Err(error), Request::Submission(_)) => {
+                Ok(Update::Submission(Reply::interrupted(&error)))
+            }
             (Ok(Update::Cancelled), Request::Load) => Ok(Update::Notice("Cancelled · u Reload")),
             (Err(error), request) => match request.target() {
                 Some(target) => Ok(Update::Failed { target, error }),
@@ -607,7 +638,7 @@ fn load_benchmark_history(
     }
 }
 
-fn message(error: impl std::fmt::Display) -> String {
+pub(super) fn message(error: impl std::fmt::Display) -> String {
     error
         .to_string()
         .chars()
@@ -632,6 +663,7 @@ pub(super) mod tests {
         Task {
             output: request.target().map(|_| OutputLog::new()),
             request,
+            started: std::time::Instant::now(),
             cancelled,
             updates,
             handle: thread::spawn(move || job(&flag)),

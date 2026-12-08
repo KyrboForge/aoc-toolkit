@@ -40,7 +40,8 @@ fn rerun_replaces_only_the_attempt_and_survives_worker_panic() {
     assert!(!display.contains("late output"), "{display}");
     assert!(!new_output.push(OutputStream::Stderr, b"after panic"));
     press(&mut picker, KeyCode::Esc);
-    assert!(screen(&mut picker, 80, 20).contains("Background task failed"));
+    let display = screen(&mut picker, 80, 20);
+    assert!(display.contains("Background task failed"), "{display}");
     press(&mut picker, CONSOLE);
     assert!(screen(&mut picker, 80, 20).contains("err new attempt"));
 }

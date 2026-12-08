@@ -631,7 +631,9 @@ impl BenchmarkWorkspace {
             KeyCode::Down => self.move_run_focus_down(),
             KeyCode::PageUp => self.result_scroll = self.result_scroll.saturating_sub(6),
             KeyCode::PageDown => {
-                if self.last_result.is_some() {
+                if self.last_result.is_some()
+                    || matches!(self.last_outcome_banner, Some(RunOutcomeBanner::Failed(_)))
+                {
                     self.result_scroll = self.result_scroll.saturating_add(6);
                 }
             }

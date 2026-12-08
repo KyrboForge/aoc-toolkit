@@ -1,10 +1,17 @@
+mod actions;
 mod benchmark;
 mod calendar;
+mod cards;
 mod components;
 mod console;
 mod dashboard;
+mod mouse;
+mod palette;
 mod picker;
 mod result;
+mod settings;
+mod submission;
+mod support;
 mod theme;
 mod view;
 mod watch;
@@ -13,7 +20,7 @@ mod work;
 
 use std::io::{self, IsTerminal};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::DefaultTerminal;
@@ -59,11 +66,20 @@ pub(crate) fn execute(demo: bool) -> Result<(), CliError> {
         }
     };
 
+    mouse::release_on_panic();
+
     let mut picker = Picker::new(demo);
-    picker.theme = theme::Theme::from_env();
+    picker.settings = settings::Settings::from_user(demo);
+    picker.theme = picker.settings.theme();
+    if let Some(warning) = &picker.settings.warning {
+        picker.notice.clone_from(warning);
+    }
     let mut task = None;
     let result = event_loop(&mut terminal, &mut picker, project.as_ref(), &mut task);
     let monitor = stop_work(&mut picker, task.as_ref());
+    // Before restoring: Windows restores the console mode saved while raw.
+    // The error means capture was never enabled there.
+    let _ = mouse::capture(false);
     let restored = ratatui::try_restore();
     finish_work(task, monitor);
 
@@ -101,6 +117,7 @@ fn event_loop(
 
     // Keep ownership of copied text while the TUI is open on X11 and Wayland.
     let mut clipboard = None;
+    let mut captured = false;
     loop {
         if let Some(watch) = &mut picker.watch {
             watch.poll(task.as_ref());
@@ -118,44 +135,98 @@ fn event_loop(
             }
             picker.finish_task(finished);
         }
-        terminal.draw(|frame| view::draw(frame, picker, task.as_ref()))?;
-
-        if task.is_some() || picker.watch.is_some() {
-            let timeout =
-                if task.is_none() && picker.watch.as_ref().is_some_and(watch::Watch::is_ready) {
-                    Duration::ZERO
-                } else {
-                    Duration::from_millis(100)
-                };
-            if !event::poll(timeout)? {
-                if let Some(watch) = &mut picker.watch
-                    && let Some(request) = watch.next(task.as_ref())
-                    && let Some(project) = project
-                {
-                    *task = Some(start_task(picker, project, request)?);
-                }
-                continue;
+        // Keys typed before a confirmation appeared must not answer it.
+        if std::mem::take(&mut picker.submission.flush_input) {
+            while event::poll(Duration::ZERO)? {
+                event::read()?;
             }
         }
-        if let Event::Key(key) = event::read()? {
-            if should_quit(key) {
-                return Ok(());
+        if captured != picker.settings.saved.mouse {
+            captured = picker.settings.saved.mouse;
+            mouse::capture(captured)?;
+        }
+        terminal.draw(|frame| view::draw(frame, picker, task.as_ref()))?;
+
+        let timeout = (task.is_some() || picker.watch.is_some()).then(|| {
+            if task.is_none() && picker.watch.as_ref().is_some_and(watch::Watch::is_ready) {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(100)
             }
-            if task.is_none()
-                && handle_copy(picker, key, |answer| {
-                    copy_answer(&mut clipboard, answer).is_ok()
-                })
-            {
-                continue;
-            }
-            if let Some(request) = handle_task_key(picker, task.as_ref(), key)
-                && task.is_none()
+        });
+        let Some(event) = next_event(timeout)? else {
+            if let Some(watch) = &mut picker.watch
+                && let Some(request) = watch.next(task.as_ref())
                 && let Some(project) = project
             {
                 *task = Some(start_task(picker, project, request)?);
             }
+            continue;
+        };
+        let copy = |answer: &str| copy_answer(&mut clipboard, answer).is_ok();
+        let flow = match event {
+            Event::Key(key) => dispatch_key(picker, task.as_ref(), key, copy),
+            Event::Mouse(event) => {
+                mouse::dispatch(picker, task.as_ref(), event, Instant::now(), copy)
+            }
+            _ => continue,
+        };
+        let request = match flow {
+            Flow::Quit => return Ok(()),
+            Flow::Continue(request) => request,
+        };
+        if let Some(request) = request
+            && task.is_none()
+            && let Some(project) = project
+        {
+            *task = Some(start_task(picker, project, request)?);
         }
     }
+}
+
+/// Waits for an event worth a redraw; `None` once `timeout` has passed.
+fn next_event(timeout: Option<Duration>) -> io::Result<Option<Event>> {
+    let deadline = timeout.map(|timeout| Instant::now() + timeout);
+    loop {
+        if let Some(deadline) = deadline
+            && !event::poll(deadline.saturating_duration_since(Instant::now()))?
+        {
+            return Ok(None);
+        }
+        let event = event::read()?;
+        if !mouse::is_noise(&event) {
+            return Ok(Some(event));
+        }
+        // Pointer movement must not starve the task and watch ticks.
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Ok(None);
+        }
+    }
+}
+
+enum Flow {
+    Quit,
+    Continue(Option<Request>),
+}
+
+/// The single path for keyboard input, including palette and clicked actions.
+fn dispatch_key(
+    picker: &mut Picker,
+    task: Option<&Task>,
+    key: KeyEvent,
+    copy: impl FnOnce(&str) -> bool,
+) -> Flow {
+    let Some(key) = picker.route_input(key, task) else {
+        return Flow::Continue(None);
+    };
+    // `q` is text in the answer and confirmation fields; Ctrl+C still quits.
+    if should_quit(key) && !(key.code == KeyCode::Char('q') && picker.is_typing()) {
+        return Flow::Quit;
+    }
+    if task.is_none() && handle_copy(picker, key, copy) {
+        return Flow::Continue(None);
+    }
+    Flow::Continue(handle_task_key(picker, task, key))
 }
 
 fn start_task(picker: &mut Picker, project: &Arc<Project>, request: Request) -> io::Result<Task> {
@@ -165,7 +236,9 @@ fn start_task(picker: &mut Picker, project: &Arc<Project>, request: Request) -> 
 }
 
 fn handle_task_key(picker: &mut Picker, task: Option<&Task>, key: KeyEvent) -> Option<Request> {
-    if let Some(active) = task.filter(|task| should_cancel_task(&task.request, key)) {
+    if let Some(active) =
+        task.filter(|task| picker.overlay.is_none() && should_cancel_task(&task.request, key))
+    {
         active.cancel();
         if active.request.is_benchmark() {
             picker.benchmark.mark_cancelling();
@@ -188,7 +261,7 @@ fn handle_task_key(picker: &mut Picker, task: Option<&Task>, key: KeyEvent) -> O
 }
 
 fn handle_copy(picker: &mut Picker, key: KeyEvent, copy: impl FnOnce(&str) -> bool) -> bool {
-    if key.kind != KeyEventKind::Press || !key.modifiers.is_empty() {
+    if key.kind != KeyEventKind::Press || !key.modifiers.is_empty() || picker.overlay.is_some() {
         return false;
     }
     let Some((part, answer)) = picker.copy_target(key.code) else {

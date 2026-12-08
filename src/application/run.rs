@@ -73,12 +73,11 @@ pub(crate) fn execute_for_tui(
     options: &RunOptions,
     cancelled: &AtomicBool,
     log: Option<&OutputLog>,
-) -> Result<RunExecution, RunError> {
-    let result = execute_inner(project, options, true, Some(cancelled), true, log)
-        .map(|(execution, _)| execution);
+) -> Result<(RunExecution, Option<u64>), RunError> {
+    let result = execute_inner(project, options, true, Some(cancelled), true, log);
     if let Some(log) = log {
         log.finish(match &result {
-            Ok(execution) if execution.status.success() => OutputStatus::Finished,
+            Ok((execution, _)) if execution.status.success() => OutputStatus::Finished,
             Err(RunError::Cancelled) => OutputStatus::Cancelled,
             _ => OutputStatus::Failed,
         });

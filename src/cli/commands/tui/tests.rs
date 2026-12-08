@@ -266,6 +266,7 @@ fn calendar_cells_distinguish_local_and_verified_states_in_both_icon_sets() {
                         Some(&snapshot),
                         theme,
                         40,
+                        None,
                     )),
                     frame.area(),
                 );
@@ -504,6 +505,7 @@ fn show_solver_result(picker: &mut Picker, version: u8, answers: [Option<&str>; 
         },
         local: None,
         account: None,
+        input_account: None,
         warning: None,
     }));
 }
@@ -584,6 +586,7 @@ fn ascii_result_preserves_unicode_panic_diagnostics() {
         },
         local: None,
         account: None,
+        input_account: None,
         warning: None,
     }));
 
@@ -726,4 +729,8 @@ fn test_action_matches_day_and_part_and_can_repeat_report() {
 }
 
 mod console;
+mod dashboard;
 mod lifecycle;
+mod matrix;
+mod mouse;
+mod shell;

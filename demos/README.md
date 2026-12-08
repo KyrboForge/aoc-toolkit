@@ -89,8 +89,8 @@ differ between recordings.
 | `benchmark` | history and comparison | sandbox, edition 2024 | 10-15 s |
 | `themes` | `catppuccin`, `terminal`, `mono` | sandbox, edition 2024 | 5-10 s |
 
-In project mode the TUI dashboard always shows the current edition, so the 2024 fixtures
-cannot drive it; that is why `dashboard` uses `--demo`.
+`dashboard` uses `--demo`. In project mode the dashboard shows the year selected on
+Puzzles, so the 2024 fixtures can drive it too.
 
 `quickstart` hides two steps: copying `Cargo.lock` so Cargo resolves offline, and writing
 the solution (the invented day 1 solver is copied in).

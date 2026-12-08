@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, VecDeque},
+};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::widgets::ListState;
@@ -8,13 +11,19 @@ use crate::application::{
     progress::{
         DayAvailability, ProgressDay, SolverRegistration, current_edition_year, edition_progress,
     },
-    run::RunExecution,
+    run::{DayFailure, ExecutionPart, PartStatus, ProgressReport, RunExecution},
+    submission::{Answer, PuzzlePart, answer_from_run},
     testing::TestReport,
 };
 
 use super::{
     benchmark::{BenchmarkResultView, BenchmarkWorkspace, WorkspaceAction},
     console::Console,
+    mouse::Mouse,
+    palette::Palette,
+    settings::Settings,
+    submission::{Dialog, SubmissionState},
+    support::Support,
     theme::Theme,
     watch::Watch,
     work::{Account, Operation, ProjectData, Request, Target, Task, Update},
@@ -24,6 +33,68 @@ pub(super) type Puzzle = (usize, usize);
 
 const DEMO_DAYS: &[(usize, &[usize])] = &[(2025, &[1, 2, 4, 5]), (2026, &[1, 3, 7, 8, 12])];
 const MAX_OUTPUT_TARGETS: usize = 8;
+const MAX_HISTORY: usize = 5;
+
+/// How an execution of this session ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Outcome {
+    RanOk,
+    Panicked,
+    RunFailed,
+    TestsPassed,
+    TestsFailed,
+    Cancelled,
+}
+
+/// Part selection of a run; `None` is both parts.
+pub(super) type Selection = Option<u8>;
+
+/// Latest outcome and one retained success for a puzzle part.
+pub(super) struct Card {
+    selection: Selection,
+    pub last: Outcome,
+    success: Option<PartSuccess>,
+}
+
+pub(super) struct PartSuccess {
+    selection: Selection,
+    attempt: Option<u64>,
+    execution: Option<ExecutionPart>,
+    input_account: Option<u64>,
+    eligible_for_prefill: bool,
+}
+
+impl PartSuccess {
+    pub fn answer(&self) -> Option<&str> {
+        self.execution.as_ref()?.answer.as_deref()
+    }
+
+    pub fn elapsed(&self) -> Option<std::time::Duration> {
+        let duration = self.execution.as_ref()?.duration.as_ref()?;
+        Some(std::time::Duration::new(
+            duration.seconds,
+            duration.nanoseconds,
+        ))
+    }
+}
+
+pub(super) struct RunAttempt {
+    id: Option<u64>,
+    pub outcome: Outcome,
+    pub result: Result<RunReport, RunIssue>,
+}
+
+pub(super) struct RunReport {
+    pub status: std::process::ExitStatus,
+    pub diagnostics: String,
+    pub progress: Option<ProgressReport>,
+    pub has_timings: bool,
+}
+
+pub(super) enum RunIssue {
+    Failed(String),
+    Cancelled,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Panel {
@@ -45,8 +116,18 @@ pub(super) enum ResultView {
     Registry,
 }
 
+/// A screen or dialog on top of the current context; it owns the keyboard.
+pub(super) enum Overlay {
+    Palette(Palette),
+    Settings(usize),
+    Support(Support),
+    Submission(Dialog),
+}
+
 pub(super) struct Picker {
     pub demo: bool,
+    pub overlay: Option<Overlay>,
+    pub settings: Settings,
     pub theme: Theme,
     screen: Screen,
     pub last_target: Option<Target>,
@@ -68,11 +149,20 @@ pub(super) struct Picker {
     pub data: Option<ProjectData>,
     /// Part selection that produced each puzzle's latest run.
     recent: BTreeMap<Puzzle, Option<u8>>,
-    pub runs: BTreeMap<(Puzzle, Option<u8>), RunExecution>,
+    // shortcut: keep only the latest diagnostics for each exact selection.
+    pub runs: BTreeMap<(Puzzle, Selection), RunAttempt>,
+    pub submission: SubmissionState,
     pub benchmark: BenchmarkWorkspace,
     pub tests: BTreeMap<(Puzzle, Option<u8>), TestReport>,
     /// Diagnostics of runs and tests that ended without a result.
     pub failures: BTreeMap<Target, String>,
+    /// Newest first, bounded by `MAX_HISTORY`.
+    pub history: VecDeque<(Target, Outcome)>,
+    pub cards: BTreeMap<(Puzzle, u8), Card>,
+    /// Columns of the dashboard calendar as last drawn; Up/Down move by one row.
+    pub calendar_columns: Cell<usize>,
+    pub dashboard_warning_scroll: Cell<u16>,
+    pub mouse: Mouse,
 }
 
 impl Picker {
@@ -88,6 +178,8 @@ impl Picker {
         }
         let mut picker = Self {
             demo,
+            overlay: None,
+            settings: Settings::default(),
             theme: Theme::default(),
             screen: if demo {
                 Screen::Puzzles
@@ -113,9 +205,15 @@ impl Picker {
             data: None,
             recent: BTreeMap::new(),
             runs: BTreeMap::new(),
+            submission: SubmissionState::default(),
             benchmark,
             tests: BTreeMap::new(),
             failures: BTreeMap::new(),
+            history: VecDeque::new(),
+            cards: BTreeMap::new(),
+            calendar_columns: Cell::new(1),
+            dashboard_warning_scroll: Cell::new(0),
+            mouse: Mouse::default(),
         };
         if demo {
             picker.refresh_days(None);
@@ -248,6 +346,10 @@ impl Picker {
             KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down
         ) || (self.console.is_some()
             && matches!(key.code, KeyCode::PageUp | KeyCode::PageDown));
+        if self.overlay.is_none() && self.opens_palette(key) {
+            self.overlay = Some(Overlay::Palette(Palette::default()));
+            return None;
+        }
         if key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
@@ -258,6 +360,9 @@ impl Picker {
                     && !self.benchmark.is_editing()))
         {
             return None;
+        }
+        if self.overlay.is_some() {
+            return self.handle_overlay_key(key, busy);
         }
         if key.code == KeyCode::Char('W') {
             if self.watch.take().is_some() {
@@ -271,17 +376,7 @@ impl Picker {
             };
         }
         if self.show_help {
-            match key.code {
-                KeyCode::Esc | KeyCode::Char('?') => {
-                    self.show_help = false;
-                    self.help_scroll = 0;
-                }
-                KeyCode::Up => self.help_scroll = self.help_scroll.saturating_sub(1),
-                KeyCode::Down => self.help_scroll = self.help_scroll.saturating_add(1),
-                KeyCode::PageUp => self.help_scroll = self.help_scroll.saturating_sub(6),
-                KeyCode::PageDown => self.help_scroll = self.help_scroll.saturating_add(6),
-                _ => {}
-            }
+            self.handle_help_key(key.code);
             return None;
         }
         if self.confirm_create {
@@ -291,6 +386,10 @@ impl Picker {
             } else {
                 None
             };
+        }
+
+        if self.open_overlay(key.code) {
+            return None;
         }
 
         if self.benchmark.open {
@@ -323,10 +422,13 @@ impl Picker {
             self.show_result(view);
             return None;
         }
+        if matches!(code, KeyCode::Char('S' | 'H')) && !self.demo {
+            return self.handle_submission_shortcut(code, busy);
+        }
         if self.result_view.is_some() {
             return self.handle_result_key(code, busy);
         }
-        if code == KeyCode::Tab {
+        if matches!(code, KeyCode::Tab | KeyCode::BackTab) {
             self.screen = match self.screen {
                 Screen::Dashboard => Screen::Puzzles,
                 Screen::Puzzles => Screen::Dashboard,
@@ -339,9 +441,63 @@ impl Picker {
         self.handle_puzzle_key(code, busy)
     }
 
+    fn open_overlay(&mut self, code: KeyCode) -> bool {
+        if self.benchmark.is_editing() {
+            return false;
+        }
+        self.overlay = match code {
+            KeyCode::Char(',') => Some(Overlay::Settings(0)),
+            KeyCode::Char('a') => Some(Overlay::Support(Support::default())),
+            _ => None,
+        };
+        self.overlay.is_some()
+    }
+
+    fn handle_overlay_key(&mut self, key: KeyEvent, busy: bool) -> Option<Request> {
+        match self.overlay {
+            Some(Overlay::Settings(row)) => {
+                self.handle_settings_key(key, row);
+                None
+            }
+            Some(Overlay::Support(support)) => self.handle_support_key(key, support, busy),
+            Some(Overlay::Submission(_)) => self.handle_submission_key(key, busy),
+            // Palette input is consumed by `route_input`.
+            Some(Overlay::Palette(_)) | None => None,
+        }
+    }
+
+    fn handle_help_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('?') => {
+                self.show_help = false;
+                self.help_scroll = 0;
+            }
+            KeyCode::Up => self.help_scroll = self.help_scroll.saturating_sub(1),
+            KeyCode::Down => self.help_scroll = self.help_scroll.saturating_add(1),
+            KeyCode::PageUp => self.help_scroll = self.help_scroll.saturating_sub(6),
+            KeyCode::PageDown => self.help_scroll = self.help_scroll.saturating_add(6),
+            _ => {}
+        }
+    }
+
+    fn opens_palette(&self, key: KeyEvent) -> bool {
+        let wanted = match key.code {
+            KeyCode::Char('k') => key.modifiers == KeyModifiers::CONTROL,
+            KeyCode::Char(':') => !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT),
+            _ => false,
+        };
+        wanted
+            && key.kind == KeyEventKind::Press
+            && !self.show_help
+            && !self.confirm_create
+            && !self.benchmark.is_editing()
+    }
+
     fn handle_console_key(&mut self, code: KeyCode, busy: bool) -> Option<Request> {
         match code {
-            KeyCode::Esc => self.console = None,
+            KeyCode::Esc | KeyCode::Backspace => self.console = None,
             KeyCode::Char('?') => {
                 self.show_help = true;
                 self.help_scroll = 0;
@@ -376,7 +532,7 @@ impl Picker {
             (Panel::Days, KeyCode::Enter) if self.selected().is_some() => {
                 self.panel = Panel::Parts;
             }
-            (Panel::Parts, KeyCode::Esc) => self.panel = Panel::Days,
+            (Panel::Parts, KeyCode::Esc | KeyCode::Backspace) => self.panel = Panel::Days,
             (Panel::Days, KeyCode::Left | KeyCode::Right) => self.move_year(code),
             (Panel::Days, KeyCode::Up | KeyCode::Down) => {
                 if let Some(last) = self.days.len().checked_sub(1)
@@ -434,28 +590,25 @@ impl Picker {
     }
 
     pub fn copy_target(&self, code: KeyCode) -> Option<(u8, &str)> {
-        let ResultView::Run(puzzle, part) = self.result_view? else {
-            return None;
-        };
-        if self.show_help || self.console.is_some() {
+        if self.show_help || self.console.is_some() || self.benchmark.open || self.confirm_create {
             return None;
         }
-        let day = self
-            .runs
-            .get(&(puzzle, part))?
-            .execution_report
-            .as_ref()?
-            .days
-            .first()?;
-        let answer_for = |part| {
-            let answer = day
-                .parts
-                .iter()
-                .find(|candidate| candidate.part == part)?
-                .answer
-                .as_deref()
-                .filter(|answer| !answer.is_empty())?;
-            Some((part, answer))
+        let (puzzle, selection) = match self.result_view {
+            Some(ResultView::Run(puzzle, part)) => (puzzle, Some(part)),
+            None if !self.is_dashboard() => (self.puzzle()?, None),
+            _ => return None,
+        };
+        let answer_for = |part: u8| {
+            if selection.flatten().is_some_and(|only| only != part) {
+                return None;
+            }
+            let answer = self
+                .cards
+                .get(&(puzzle, part))?
+                .success
+                .as_ref()?
+                .answer()?;
+            (!answer.is_empty()).then_some((part, answer))
         };
         match code {
             KeyCode::Char('1') => answer_for(1),
@@ -473,8 +626,19 @@ impl Picker {
     }
 
     pub fn copy_feedback(&mut self, part: u8, copied: bool) {
+        let run = match self.result_view {
+            Some(ResultView::Run(puzzle, shown)) => self.run_part(puzzle, part, Some(shown)),
+            _ => self
+                .puzzle()
+                .and_then(|puzzle| self.run_part(puzzle, part, None)),
+        };
+        let stale = if run.is_some_and(|(_, stale)| stale) {
+            "stale "
+        } else {
+            ""
+        };
         self.notice = if copied {
-            format!("Copied part {part} answer")
+            format!("Copied {stale}part {part} answer")
         } else {
             "Clipboard unavailable. Select the answer text to copy it.".into()
         };
@@ -482,7 +646,7 @@ impl Picker {
 
     fn handle_result_key(&mut self, code: KeyCode, busy: bool) -> Option<Request> {
         match code {
-            KeyCode::Esc => self.result_view = None,
+            KeyCode::Esc | KeyCode::Backspace => self.result_view = None,
             KeyCode::Char('?') => {
                 self.show_help = true;
                 self.help_scroll = 0;
@@ -528,7 +692,23 @@ impl Picker {
 
     fn handle_dashboard_key(&mut self, code: KeyCode, busy: bool) -> Option<Request> {
         match code {
-            KeyCode::Enter => self.screen = Screen::Puzzles,
+            KeyCode::PageUp => self
+                .dashboard_warning_scroll
+                .set(self.dashboard_warning_scroll.get().saturating_sub(1)),
+            KeyCode::PageDown => self
+                .dashboard_warning_scroll
+                .set(self.dashboard_warning_scroll.get().saturating_add(1)),
+            KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down => {
+                self.move_calendar(code);
+            }
+            KeyCode::Enter => {
+                self.screen = Screen::Puzzles;
+                self.panel = Panel::Days;
+            }
+            KeyCode::Char('r') if !busy && self.runnable() => {
+                return self.puzzle().map(|puzzle| Request::Run(puzzle, None));
+            }
+            KeyCode::Char('f' | 'F' | 'n' | 'o') if !busy => return self.action(code),
             KeyCode::Char('b') if self.can_open_benchmark() => {
                 if let Some(puzzle) = self.benchmark_target_puzzle() {
                     self.open_benchmark(puzzle, None);
@@ -548,13 +728,35 @@ impl Picker {
                 self.help_scroll = 0;
             }
             KeyCode::Char('s') if self.data.is_some() && !busy => {
-                return Some(Request::Sync(current_edition_year()));
+                return Some(Request::Sync(self.year));
             }
             KeyCode::Char('R') if !busy => return self.last_target.map(|last| self.rerun(last)),
             KeyCode::Char('u') if !self.demo && !busy => return Some(Request::Load),
             _ => {}
         }
         None
+    }
+
+    fn move_calendar(&mut self, code: KeyCode) {
+        let Some(index) = self.day.selected() else {
+            return;
+        };
+        let row = self.calendar_columns.get();
+        let next = match code {
+            KeyCode::Left => index.checked_sub(1),
+            KeyCode::Right => Some(index + 1),
+            KeyCode::Up => index.checked_sub(row),
+            _ => Some(index + row),
+        };
+        if let Some(next) = next.filter(|next| *next < self.days.len()) {
+            self.day.select(Some(next));
+            self.part.select(Some(0));
+        }
+    }
+
+    fn record(&mut self, target: Target, outcome: Outcome) {
+        self.history.push_front((target, outcome));
+        self.history.truncate(MAX_HISTORY);
     }
 
     pub fn started(&mut self, request: &Request) {
@@ -617,6 +819,14 @@ impl Picker {
                 return Some(ResultView::Test(last.puzzle, last.part));
             }
         }
+        if !self.is_dashboard()
+            && self.panel == Panel::Parts
+            && let Some(puzzle) = puzzle.filter(|puzzle| Some(*puzzle) == self.puzzle())
+            && let Some(part) = self.selected_test_part()
+            && let Some(card) = self.cards.get(&(puzzle, part))
+        {
+            return Some(ResultView::Run(puzzle, card.selection));
+        }
         puzzle
             .and_then(|puzzle| {
                 let part = *self.recent.get(&puzzle)?;
@@ -633,9 +843,9 @@ impl Picker {
             })
     }
 
-    pub fn recent_run(&self, puzzle: Puzzle) -> Option<&RunExecution> {
+    pub fn recent_run(&self, puzzle: Puzzle) -> Option<&RunReport> {
         let part = *self.recent.get(&puzzle)?;
-        self.runs.get(&(puzzle, part))
+        self.runs.get(&(puzzle, part))?.result.as_ref().ok()
     }
 
     fn open_result(&mut self, puzzle: Option<Puzzle>) {
@@ -720,6 +930,7 @@ impl Picker {
         if year != self.year {
             let previous = self.selected().map(|day| day.day);
             self.year = year;
+            self.dashboard_warning_scroll.set(0);
             self.refresh_days(previous);
             self.part.select(Some(0));
         }
@@ -736,7 +947,7 @@ impl Picker {
                     day,
                     availability: DayAvailability::Unlocked,
                     registration: SolverRegistration::Registered,
-                    part_one: Some(crate::application::run::PartStatus::Succeeded),
+                    part_one: Some(PartStatus::Succeeded),
                     part_two: None,
                 })
                 .collect()
@@ -769,14 +980,30 @@ impl Picker {
     }
 
     pub fn apply(&mut self, result: Result<Update, String>) {
-        self.apply_update(result, true);
+        if matches!(result, Ok(Update::Cancelled))
+            && let Some(target) = self.last_target
+        {
+            self.record_cancellation(target, None);
+        }
+        self.apply_update(result, true, None);
     }
 
     pub(super) fn finish_task(&mut self, task: Task) {
         let preparing = matches!(task.request, Request::PrepareWatch(_));
         let watched = task.request.is_watched();
         let cancelled = task.is_cancelled();
+        let target = task.request.target();
+        let attempt = task
+            .output
+            .as_ref()
+            .map(|log| log.read(|view| view.attempt));
         let result = task.finish();
+        if !preparing
+            && let Some(target) = target
+            && (matches!(result, Ok(Update::Cancelled)) || (watched && cancelled))
+        {
+            self.record_cancellation(target, attempt);
+        }
         if preparing {
             let Some(watch) = &mut self.watch else {
                 return;
@@ -810,14 +1037,14 @@ impl Picker {
                     _ if watch.target.operation == Operation::Test => "Tests failed",
                     _ => "Run failed",
                 });
-                self.apply_update(result, false);
+                self.apply_update(result, false, attempt);
             }
         } else {
-            self.apply_update(result, self.console.is_none());
+            self.apply_update(result, self.console.is_none(), attempt);
         }
     }
 
-    fn apply_update(&mut self, result: Result<Update, String>, focus: bool) {
+    fn apply_update(&mut self, result: Result<Update, String>, focus: bool, attempt: Option<u64>) {
         if let Ok(Update::BenchmarkPhase(phase)) = result {
             self.benchmark.apply_phase(phase);
             return;
@@ -861,6 +1088,7 @@ impl Picker {
                 execution,
                 local,
                 account,
+                input_account,
                 warning,
             }) => {
                 let outcome = if execution.status.success() {
@@ -868,7 +1096,13 @@ impl Picker {
                 } else {
                     "Failed"
                 };
-                self.apply_run_result(puzzle, part, execution, focus);
+                let target = Target {
+                    operation: Operation::Run,
+                    puzzle,
+                    part,
+                };
+                self.store_run(target, Ok(execution), attempt, input_account);
+                self.focus_run(target, focus);
                 if let Some(data) = &mut self.data {
                     if let Some(local) = local {
                         data.local = local;
@@ -897,33 +1131,140 @@ impl Picker {
                 }
                 notice
             }
+            Ok(Update::Submission(reply)) => self.apply_submission(reply),
             Ok(Update::Notice(notice)) => self.theme.chrome(notice).into_owned(),
             Ok(Update::Cancelled) => self.theme.chrome("Cancelled · R Retry").into_owned(),
-            Ok(Update::Failed { target, error }) => self.apply_failure(target, error, focus),
+            Ok(Update::Failed { target, error }) => {
+                self.apply_failure(target, error, focus, attempt)
+            }
             Err(error) => error,
         };
         self.refresh_days(previous);
     }
 
-    fn apply_run_result(
+    fn record_cancellation(&mut self, target: Target, attempt: Option<u64>) {
+        if target.operation == Operation::Run {
+            self.store_run(target, Err(RunIssue::Cancelled), attempt, None);
+        } else {
+            self.record(target, Outcome::Cancelled);
+        }
+    }
+
+    fn store_run(
         &mut self,
-        puzzle: Puzzle,
-        part: Option<u8>,
-        execution: RunExecution,
-        focus: bool,
+        target: Target,
+        mut result: Result<RunExecution, RunIssue>,
+        attempt: Option<u64>,
+        input_account: Option<u64>,
     ) {
-        let target = Target {
-            operation: Operation::Run,
-            puzzle,
-            part,
+        let Target { puzzle, part, .. } = target;
+        let outcome = match &result {
+            Ok(run) => run_outcome(run),
+            Err(RunIssue::Failed(_)) => Outcome::RunFailed,
+            Err(RunIssue::Cancelled) => Outcome::Cancelled,
         };
-        self.failures.remove(&target);
-        self.runs.insert((puzzle, part), execution);
+        let parts = part.as_ref().map_or(&[1, 2][..], std::slice::from_ref);
+        // Check the whole, validated run before moving out the part result.
+        let eligible_for_prefill = |number| {
+            let Ok(run) = &result else {
+                return false;
+            };
+            PuzzlePart::new(puzzle.0, puzzle.1, number)
+                .is_ok_and(|target| answer_from_run(run, target).is_ok())
+        };
+        let eligible = [eligible_for_prefill(1), eligible_for_prefill(2)];
+        for &number in parts {
+            let day = result
+                .as_ref()
+                .ok()
+                .and_then(|run| run.progress_report.as_ref()?.days.first());
+            let status = day
+                .and_then(|day| day.parts.iter().find(|part| part.part == number))
+                .map(|part| part.status);
+            let last = match status {
+                Some(PartStatus::Succeeded) => Outcome::RanOk,
+                Some(PartStatus::Panicked) => Outcome::Panicked,
+                None if outcome == Outcome::RanOk => Outcome::RunFailed,
+                None => outcome,
+            };
+            let card = self.cards.entry((puzzle, number)).or_insert(Card {
+                selection: part,
+                last,
+                success: None,
+            });
+            card.selection = part;
+            card.last = last;
+            if last == Outcome::RanOk
+                && let Ok(run) = &mut result
+            {
+                let execution = run
+                    .execution_report
+                    .as_mut()
+                    .and_then(|report| report.days.first_mut())
+                    .and_then(|day| {
+                        let index = day.parts.iter().position(|part| part.part == number)?;
+                        Some(day.parts.remove(index))
+                    });
+                card.success = Some(PartSuccess {
+                    selection: part,
+                    attempt,
+                    execution,
+                    input_account,
+                    eligible_for_prefill: eligible[usize::from(number == 2)],
+                });
+            }
+        }
+        let result = result.map(|run| RunReport {
+            status: run.status,
+            diagnostics: run.diagnostics,
+            progress: run.progress_report,
+            has_timings: run.execution_report.is_some(),
+        });
+        self.runs.insert(
+            (puzzle, part),
+            RunAttempt {
+                id: attempt,
+                outcome,
+                result,
+            },
+        );
         self.recent.insert(puzzle, part);
-        // A failure view of this target left open now has a result to show.
-        let replaces_failure =
-            matches!(self.result_view, Some(ResultView::Failure(failed)) if failed == target);
-        if replaces_failure
+        self.record(target, outcome);
+    }
+
+    pub fn run_part(
+        &self,
+        puzzle: Puzzle,
+        part: u8,
+        selection: Option<Selection>,
+    ) -> Option<(&PartSuccess, bool)> {
+        let card = self.cards.get(&(puzzle, part))?;
+        let success = card.success.as_ref()?;
+        let shown = selection.unwrap_or(card.selection);
+        let attempt = self.runs.get(&(puzzle, shown))?;
+        let stale = card.last != Outcome::RanOk
+            || shown != success.selection
+            || attempt.id != success.attempt;
+        Some((success, stale))
+    }
+
+    pub fn prefill(
+        &self,
+        puzzle: Puzzle,
+        part: u8,
+        selection: Option<Selection>,
+    ) -> Option<(Answer, u64)> {
+        let (success, stale) = self.run_part(puzzle, part, selection)?;
+        if stale || !success.eligible_for_prefill {
+            return None;
+        }
+        Some((Answer::new(success.answer()?).ok()?, success.input_account?))
+    }
+
+    fn focus_run(&mut self, target: Target, focus: bool) {
+        let Target { puzzle, part, .. } = target;
+        if matches!(self.result_view, Some(ResultView::Run(shown, selection))
+            if (shown, selection) == (puzzle, part))
             || (focus
                 && self.puzzle() == Some(puzzle)
                 && !self.is_dashboard()
@@ -948,6 +1289,7 @@ impl Picker {
             }
         });
         self.data = Some(data);
+        self.dashboard_warning_scroll.set(0);
         notice
     }
 
@@ -959,11 +1301,20 @@ impl Picker {
         focus: bool,
     ) -> String {
         let notice = report.summary();
-        self.failures.remove(&Target {
+        let target = Target {
             operation: Operation::Test,
             puzzle,
             part,
-        });
+        };
+        self.failures.remove(&target);
+        self.record(
+            target,
+            if report.is_success() {
+                Outcome::TestsPassed
+            } else {
+                Outcome::TestsFailed
+            },
+        );
         self.tests.insert((puzzle, part), report);
         if focus
             || matches!(self.result_view, Some(ResultView::Failure(target)) if
@@ -974,37 +1325,41 @@ impl Picker {
         notice
     }
 
-    fn apply_failure(&mut self, target: Target, error: String, focus: bool) -> String {
-        let Target { puzzle, part, .. } = target;
-        // An older result of the same target must not pass for this attempt's.
-        let (stale_view, label) = match target.operation {
-            Operation::Run => {
-                self.runs.remove(&(puzzle, part));
-                if self.recent.get(&puzzle) == Some(&part) {
-                    self.recent.remove(&puzzle);
-                }
-                let viewing = matches!(
-                    self.result_view,
-                    Some(ResultView::Run(shown, shown_part)) if (shown, shown_part) == (puzzle, part)
-                );
-                (viewing, "Run failed · R Retry · d Diagnostics")
+    fn apply_failure(
+        &mut self,
+        target: Target,
+        error: String,
+        focus: bool,
+        attempt: Option<u64>,
+    ) -> String {
+        if target.operation == Operation::Run {
+            self.store_run(target, Err(RunIssue::Failed(error)), attempt, None);
+            if matches!(self.result_view, Some(ResultView::Run(puzzle, part))
+                if (puzzle, part) == (target.puzzle, target.part))
+                || (focus && self.result_view.is_none() && !self.show_help && !self.benchmark.open)
+            {
+                self.show_result(ResultView::Run(target.puzzle, target.part));
             }
-            Operation::Test => {
-                self.tests.remove(&(puzzle, part));
-                let viewing = matches!(
-                    self.result_view,
-                    Some(ResultView::Test(shown, shown_part)) if (shown, shown_part) == (puzzle, part)
-                );
-                (viewing, "Test failed · R Retry · d Diagnostics")
-            }
-        };
+            return self
+                .theme
+                .chrome("Run failed · R Retry · d Diagnostics")
+                .into_owned();
+        }
+        self.tests.remove(&(target.puzzle, target.part));
+        let viewing = matches!(
+            self.result_view,
+            Some(ResultView::Test(shown, shown_part)) if (shown, shown_part) == (target.puzzle, target.part)
+        );
         self.failures.insert(target, error);
-        if stale_view
+        self.record(target, Outcome::TestsFailed);
+        if viewing
             || (focus && self.result_view.is_none() && !self.show_help && !self.benchmark.open)
         {
             self.show_result(ResultView::Failure(target));
         }
-        self.theme.chrome(label).into_owned()
+        self.theme
+            .chrome("Test failed · R Retry · d Diagnostics")
+            .into_owned()
     }
 
     fn apply_benchmark_update(&mut self, update: Update) -> String {
@@ -1056,6 +1411,25 @@ impl Picker {
 
     pub fn account(&self) -> Option<&Account> {
         self.data.as_ref().map(|data| &data.account)
+    }
+}
+
+fn run_outcome(run: &RunExecution) -> Outcome {
+    let panicked = run.progress_report.as_ref().is_some_and(|report| {
+        report.days.iter().any(|day| {
+            day.day_error == Some(DayFailure::Panic)
+                || day
+                    .parts
+                    .iter()
+                    .any(|part| part.status == PartStatus::Panicked)
+        })
+    });
+    if panicked {
+        Outcome::Panicked
+    } else if run.status.success() {
+        Outcome::RanOk
+    } else {
+        Outcome::RunFailed
     }
 }
 

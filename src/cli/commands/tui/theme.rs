@@ -144,10 +144,6 @@ impl Theme {
         }
     }
 
-    pub fn from_env() -> Self {
-        Self::resolve(|key| std::env::var_os(key).map(|value| value.to_string_lossy().into_owned()))
-    }
-
     pub(super) fn resolve(lookup: impl Fn(&str) -> Option<String>) -> Self {
         let mut theme = match lookup("AOC_THEME").as_deref() {
             Some("catppuccin") => Self::catppuccin(),
@@ -171,6 +167,15 @@ impl Theme {
             theme.icons = &ASCII;
         }
         theme
+    }
+
+    /// Busy spinner frame, derived from elapsed time so it needs no state.
+    pub fn spinner(self, elapsed: Duration) -> &'static str {
+        const UNICODE: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+        const ASCII: [&str; 4] = ["|", "/", "-", "\\"];
+        let frames: &[&str] = if self.ascii { &ASCII } else { &UNICODE };
+        let index = elapsed.as_millis() / 100 % frames.len() as u128;
+        frames[usize::try_from(index).unwrap_or_default()]
     }
 
     pub fn begin_frame(self, frame: &mut Frame<'_>) {

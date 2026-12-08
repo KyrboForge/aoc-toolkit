@@ -247,10 +247,15 @@ and the selected puzzle's input cache status.
 | ← / → | Change year from the day list |
 | ↑ / ↓ | Select a day or part |
 | Enter / Esc | Open day details / return to the day list |
+| Ctrl+K or : | Command palette with the current screen's actions |
+| , / a | Settings / Support Advent of Code |
+| t / T in puzzles | Run native tests / show the last test result |
+| W / D | Start or stop watch mode / open the watched result |
+| S / H | Submit answer (browser fallback while live submission is disabled) / submission history |
 | r / Enter in details | Run both parts from the day list, or the selected part in details |
 | R / d | Rerun the shown result, or else the last run or test (same day and parts) / reopen the result or diagnostics |
 | f / F | Fetch the selected unlocked puzzle's input / force refresh from Advent of Code |
-| c / 1 / 2 | Copy the selected available answer / copy a specific part from the result view |
+| c / 1 / 2 | Copy the selected available answer / copy a specific part (result or day cards) |
 | n, then y | Create and register a solver for an unlocked day |
 | o | Open the selected puzzle in the browser |
 | u / s | Reload local project data / refresh verified stars for the year |
@@ -287,7 +292,8 @@ Press `F` to explicitly refresh the selected input, even if cached.
 `s` explicitly requests a star refresh. `aoc tui --demo` works offline with
 sample data and requires no project. See the [execution report guide](docs/structured-execution.md)
 for compatibility and cancellation behavior.
-See the [TUI guide](docs/tui.md) for themes, calendar markers, and terminal compatibility.
+See the [TUI guide](docs/tui.md) for all shortcuts, mouse support, saved settings,
+calendar markers, and terminal compatibility.
 
 ## Benchmarking
 

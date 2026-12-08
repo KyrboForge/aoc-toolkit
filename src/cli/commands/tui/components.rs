@@ -6,9 +6,9 @@ use ratatui::{
     widgets::{Block, Clear, Paragraph, Wrap},
 };
 
-use crate::application::run::{ExecutionPart, PartStatus, RunExecution};
+use crate::application::run::PartStatus;
 
-use super::theme::Theme;
+use super::{picker::Outcome, theme::Theme};
 
 pub(super) fn panel<'a>(theme: Theme, title: impl Into<Line<'a>>, focused: bool) -> Block<'a> {
     let (border, title_style) = if focused {
@@ -66,14 +66,16 @@ pub(super) fn part_badge(theme: Theme, status: Option<PartStatus>) -> Span<'stat
     }
 }
 
-pub(super) fn execution_part(run: &RunExecution, part: u8) -> Option<&ExecutionPart> {
-    run.execution_report
-        .as_ref()?
-        .days
-        .first()?
-        .parts
-        .iter()
-        .find(|result| result.part == part)
+pub(super) fn outcome_badge(theme: Theme, outcome: Outcome) -> Span<'static> {
+    let (label, tone) = match outcome {
+        Outcome::RanOk => ("Ran OK", theme.success),
+        Outcome::Panicked => ("Panicked", theme.error),
+        Outcome::RunFailed => ("Run failed", theme.error),
+        Outcome::TestsPassed => ("Tests passed", theme.success),
+        Outcome::TestsFailed => ("Tests failed", theme.error),
+        Outcome::Cancelled => ("Cancelled", theme.warning),
+    };
+    badge(label, tone)
 }
 
 pub(super) fn progress_bar(

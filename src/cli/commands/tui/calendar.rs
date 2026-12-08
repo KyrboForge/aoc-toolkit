@@ -1,4 +1,7 @@
-use ratatui::text::{Line, Span};
+use ratatui::{
+    layout::Rect,
+    text::{Line, Span},
+};
 
 use crate::application::{
     progress::{DayAvailability, ProgressDay, SolverRegistration, StarSnapshot, VerifiedStar},
@@ -86,21 +89,44 @@ pub(super) fn grid(
     snapshot: Option<&StarSnapshot>,
     theme: Theme,
     width: u16,
+    selected: Option<usize>,
 ) -> Vec<Line<'static>> {
-    days.chunks(grid_columns(width, CELL_WIDTH, days.len()))
+    days.chunks(columns(width, days.len()))
         .map(|row| {
             Line::from_iter(row.iter().flat_map(|day| {
                 let [local, one, two] = markers(day, snapshot, theme);
-                [
+                let mut cell = [
                     Span::styled(format!("{:02} ", day.day), theme.base),
                     local,
                     one,
                     two,
-                    Span::raw("  "),
-                ]
+                ];
+                if selected == Some(day.day) {
+                    for span in &mut cell {
+                        span.style = span.style.patch(theme.selection);
+                    }
+                }
+                cell.into_iter().chain([Span::raw("  ")])
             }))
         })
         .collect()
+}
+
+/// Screen cells of day `index` in a grid drawn at `area`, without the trailing gap.
+pub(super) fn cell(area: Rect, index: usize, columns: usize) -> Rect {
+    let column = u16::try_from(index % columns).unwrap_or(u16::MAX);
+    let row = u16::try_from(index / columns).unwrap_or(u16::MAX);
+    Rect::new(
+        area.x.saturating_add(column.saturating_mul(CELL_WIDTH)),
+        area.y.saturating_add(row),
+        CELL_WIDTH - 2,
+        1,
+    )
+    .intersection(area)
+}
+
+pub(super) fn columns(width: u16, count: usize) -> usize {
+    grid_columns(width, CELL_WIDTH, count)
 }
 
 pub(super) fn legend(theme: Theme) -> [Line<'static>; 2] {

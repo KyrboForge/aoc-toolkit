@@ -245,6 +245,7 @@ fn finish_run(picker: &mut Picker, request: Request, diagnostics: &'static str) 
             },
             local: None,
             account: None,
+            input_account: None,
             warning: None,
         })
     }));

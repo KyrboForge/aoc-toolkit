@@ -173,11 +173,7 @@ fn confirm_and_submit<T: SubmissionTransport, C: Fn() -> u64>(
     answer: Answer,
     confirm: impl FnOnce(&PendingSubmission) -> Result<bool, CliError>,
 ) -> Result<Option<SubmissionOutcome>, CliError> {
-    let pending = service.prepare(target, answer)?;
-    // The solver's input must belong to the account that would send the answer.
-    if input_account.is_some_and(|id| id != pending.account_id().get()) {
-        return Err(SubmissionError::AccountChanged.into());
-    }
+    let pending = service.prepare_from_input(input_account, target, answer)?;
     if !confirm(&pending)? {
         return Ok(None);
     }
@@ -214,7 +210,7 @@ fn session() -> Result<SubmissionSession, CliError> {
     SubmissionSession::resolve().map_err(CliError::SubmissionSession)
 }
 
-fn unix_seconds() -> Option<u64> {
+pub(in crate::cli) fn unix_seconds() -> Option<u64> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
@@ -312,7 +308,7 @@ fn cancelled() -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn outcome_message(outcome: SubmissionOutcome) -> &'static str {
+pub(in crate::cli) fn outcome_message(outcome: SubmissionOutcome) -> &'static str {
     match outcome {
         SubmissionOutcome::Correct => "Correct. The submitted part is now verified.",
         SubmissionOutcome::Incorrect => "Incorrect.",
