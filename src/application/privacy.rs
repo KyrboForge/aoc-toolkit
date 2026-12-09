@@ -133,15 +133,22 @@ pub enum AuditScope<'a> {
 pub fn audit(directory: &Path, scope: AuditScope<'_>) -> Result<AuditReport, PrivacyError> {
     let git = Git::discover(directory)?;
     let detector = Detector::from_local_cache()?;
+    audit_git(&git, scope, &detector)
+}
+
+fn audit_git(
+    git: &Git<'_>,
+    scope: AuditScope<'_>,
+    detector: &Detector,
+) -> Result<AuditReport, PrivacyError> {
     let mut report = AuditReport {
         cached_inputs: detector.input_count(),
         ..AuditReport::default()
     };
     let mut blob_rules = HashMap::new();
     let mut scan = |entry: git::Entry<'_>, commit: Option<&str>| {
-        let path_is_prohibited = prohibited_path(entry.path);
-        let mut rules = Vec::new();
-        if path_is_prohibited {
+        let (mut rules, path) = detector.inspect_path(entry.path);
+        if prohibited_path(entry.path) {
             rules.push(Rule::ProhibitedPath);
         }
         if let Some(oid) = entry.blob {
@@ -152,14 +159,17 @@ pub fn audit(directory: &Path, scope: AuditScope<'_>) -> Result<AuditReport, Pri
                     entry.insert(detector.content_rules(&blob))
                 }
             };
-            rules.extend_from_slice(detected);
+            for rule in detected {
+                if !rules.contains(rule) {
+                    rules.push(*rule);
+                }
+            }
         }
         if !rules.is_empty() {
-            let path = detector.public_path(entry.path);
             report
                 .findings
                 .extend(rules.into_iter().map(|rule| Finding {
-                    path: path.clone(),
+                    path: path.to_vec(),
                     rule,
                     commit: commit.map(str::to_owned),
                 }));
@@ -195,7 +205,8 @@ pub fn update_gitignore(directory: &Path) -> Result<GitignoreReport, PrivacyErro
             let mut seen = HashSet::new();
             git.index(|entry| {
                 if prohibited_path(entry.path) && seen.insert(entry.path.to_vec()) {
-                    tracked_paths.push(detector.public_path(entry.path));
+                    let (_, path) = detector.inspect_path(entry.path);
+                    tracked_paths.push(path.to_vec());
                 }
                 Ok(())
             })?;
@@ -240,3 +251,42 @@ pub fn update_gitignore(directory: &Path) -> Result<GitignoreReport, PrivacyErro
 }
 
 pub use hooks::{HookReport, install_hooks};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, process::Command};
+
+    #[test]
+    fn staged_audit_blocks_a_session_in_the_filename_without_printing_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let run_git = |args: &[&str]| {
+            let status = Command::new("git")
+                .args(args)
+                .current_dir(directory.path())
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap())
+                .env("HOME", directory.path())
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        run_git(&["init", "-q", "--template="]);
+        let token = format!("53616c7465645f5f{}", "01".repeat(32));
+        let path = format!("{token}.txt");
+        fs::write(directory.path().join(path), "synthetic file\n").unwrap();
+        run_git(&["add", "."]);
+
+        let git = Git::discover(directory.path()).unwrap();
+        let report = audit_git(&git, AuditScope::Staged, &Detector::default()).unwrap();
+        assert_eq!(
+            report.findings,
+            [Finding {
+                path: b"[redacted path]".to_vec(),
+                rule: Rule::SessionCredential,
+                commit: None,
+            }],
+        );
+    }
+}
