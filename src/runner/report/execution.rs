@@ -57,7 +57,21 @@ impl ExecutionReport {
     }
 
     fn write_report(&self, path: &Path, kind: ReportKind) -> io::Result<()> {
-        File::create_new(path)?.write_all(self.to_json(kind).to_string().as_bytes())
+        let mut options = File::options();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if matches!(
+            kind,
+            ReportKind::Execution {
+                include_answers: true
+            }
+        ) {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options
+            .open(path)?
+            .write_all(self.to_json(kind).to_string().as_bytes())
     }
 
     fn to_json(&self, kind: ReportKind) -> Value {
@@ -133,6 +147,38 @@ mod tests {
     use super::{DayReport, ExecutionReport, ReportKind};
     use crate::core::{Part, PartResult};
     use crate::runner::error::DayError;
+
+    #[cfg(unix)]
+    #[test]
+    fn answer_reports_are_private_in_a_searchable_directory() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        let path = directory.path().join("answers.json");
+        let report = ExecutionReport {
+            days: vec![DayReport {
+                year: 2025,
+                day: 3,
+                completed: vec![PartResult {
+                    part: Part::One,
+                    answer: "synthetic answer".to_owned(),
+                    duration: Duration::ZERO,
+                }],
+                outcome: Ok(()),
+            }],
+        };
+
+        report.write_execution_report(&path, true).unwrap();
+
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("synthetic answer")
+        );
+        assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o077, 0);
+    }
 
     #[test]
     fn adds_timings_to_execution_reports_and_preserves_progress_schema() {

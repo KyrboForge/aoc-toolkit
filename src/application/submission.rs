@@ -28,12 +28,6 @@ compile_error!("aoc_live_submission is only for local debug builds, not release 
 #[cfg(all(aoc_live_submission, test))]
 compile_error!("aoc_live_submission must not be used in test builds");
 
-#[cfg(aoc_live_submission)]
-const _: () = assert!(
-    matches!(option_env!("AOC_TOOLKIT_MAINTAINER_CONTACT"), Some(contact) if !contact.trim_ascii().is_empty()),
-    "aoc_live_submission requires a non-empty AOC_TOOLKIT_MAINTAINER_CONTACT at build time"
-);
-
 const MIN_COOLDOWN_SECONDS: u64 = 60;
 const UNCERTAIN_COOLDOWN_SECONDS: u64 = 300;
 const MAX_ANSWER_BYTES: usize = 1024;

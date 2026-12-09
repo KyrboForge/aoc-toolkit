@@ -11,6 +11,7 @@ pub use progress_report::{
 use super::output::OutputLog;
 #[cfg(feature = "tui")]
 use super::output::OutputStatus;
+use crate::client::inputs::has_input;
 use crate::project::{Language, Project};
 use crate::{ClientError, InputStore, adapters};
 use std::path::Path;
@@ -247,12 +248,23 @@ pub(super) fn prepare_inputs(
     if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Ok(None);
     }
-    let mut inputs = InputStore::global()?;
+    let bulk = days.len() > 1;
+    let mut inputs = if bulk {
+        InputStore::for_bulk()?
+    } else {
+        InputStore::global()?
+    };
     for &(year, day) in days {
         if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
             return Ok(None);
         }
-        inputs.get(year, day)?;
+        if bulk {
+            if !has_input(inputs.account_root(), year, day)? {
+                return Err(ClientError::BulkInputMissing { year, day });
+            }
+        } else {
+            inputs.get(year, day)?;
+        }
     }
     Ok(Some(inputs))
 }

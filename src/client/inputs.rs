@@ -1,9 +1,12 @@
 use super::error::ClientError;
 use super::http::AocHttpClient;
+use super::request::unix_timestamp;
 use super::{cache, session};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+
+mod negative;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputSource {
@@ -50,6 +53,11 @@ impl InputStore {
     #[cfg(feature = "cli")]
     pub(crate) fn for_submission_run() -> Result<Self, ClientError> {
         Self::open(|_, _| Err(ClientError::SubmissionAccountUnknown))
+    }
+
+    #[cfg(feature = "cli")]
+    pub(crate) fn for_bulk() -> Result<Self, ClientError> {
+        Self::open(|_, _| Err(ClientError::BulkAccountUnknown))
     }
 
     fn open(
@@ -101,6 +109,7 @@ impl InputStore {
     }
 
     /// Downloads a fresh puzzle input even when a cached copy exists.
+    /// Bypasses negative cache entries while honoring the shared request policy.
     /// The previous copy is preserved if downloading or storing fails.
     /// # Errors
     /// Returns an error if the input cannot be downloaded or stored.
@@ -118,6 +127,16 @@ impl InputStore {
         day: usize,
         force: bool,
     ) -> Result<(String, InputSource), ClientError> {
+        self.acquire_with_clock(year, day, force, unix_timestamp)
+    }
+
+    fn acquire_with_clock(
+        &mut self,
+        year: usize,
+        day: usize,
+        force: bool,
+        clock: impl FnOnce() -> Result<u64, ClientError>,
+    ) -> Result<(String, InputSource), ClientError> {
         let path = self.input_path(year, day);
 
         if !force && let Some(cached) = Self::read_cached(&path)? {
@@ -132,9 +151,27 @@ impl InputStore {
             return Ok((cached, InputSource::Cached));
         }
 
-        let input = self.download(year, day)?;
+        let negative_path = path.with_extension("unavailable");
+        let now = clock()?;
+        if !force
+            && let Some(retry_after_seconds) = negative::retry_after(&negative_path, now, year, day)
+        {
+            return Err(ClientError::InputNegativeCached {
+                retry_after_seconds,
+            });
+        }
+
+        let input = match self.download(year, day) {
+            Err(error @ ClientError::InputNotUnlocked) => {
+                // Preserve the HTTP result if this optional timestamp write fails.
+                let _ = cache::store(&negative_path, &now.to_string());
+                return Err(error);
+            }
+            result => result?,
+        };
 
         cache::store(&path, &input)?;
+        let _ = fs::remove_file(negative_path);
 
         Ok((input, InputSource::Downloaded))
     }
@@ -217,5 +254,7 @@ pub(crate) fn is_cached(account_root: &Path, year: usize, day: usize) -> std::io
     }
 }
 
+#[cfg(test)]
+pub(crate) mod test_server;
 #[cfg(test)]
 mod tests;

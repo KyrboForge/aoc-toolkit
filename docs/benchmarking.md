@@ -14,8 +14,8 @@ aoc bench                         # Latest registered day (both parts)
 aoc bench --year 2024             # Latest registered day in 2024
 aoc bench --year 2024 --day 7     # Both parts of 2024 day 7
 aoc bench -y 2024 -d 7 -p 2       # Part 2 of 2024 day 7
-aoc bench --year 2024 --all       # All registered days in 2024
-aoc bench --all                   # All registered solutions
+aoc bench --year 2024 --all       # All registered days in 2024 (cached inputs only)
+aoc bench --all                   # All registered solutions (cached inputs only)
 aoc bench --iterations 200 --warmup 20
 ```
 
@@ -24,7 +24,7 @@ Selector rules:
 - `-y` / `--year <YEAR>` selects an edition (default: latest registered year).
 - `-d` / `--day <DAY>` selects a day from `1` to `25` (default: latest registered day for the selected year).
 - `-p` / `--part <PART>` selects part `1` or `2` (default: both parts).
-- `--all` benchmarks all registered days (or all registered days in `--year`) and conflicts with `--day` and `--part`.
+- `--all` benchmarks all registered days (or all registered days in `--year`) and conflicts with `--day` and `--part`. On `main`, a multi-day selection uses cached inputs only: it never downloads, and fails with an error naming the first missing day, so run `aoc fetch` first. Release `0.1.0-beta.1` downloaded missing inputs for multi-day selections. A single selected day may still download one missing input, subject to the [request limits](responsible-automation.md#caching-and-request-limits).
 - `--day` is required when combining `--year` with `--part`.
 
 Iteration and history controls:

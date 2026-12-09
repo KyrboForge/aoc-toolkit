@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   merge:
-    uses: KyrboForge/actions/.github/workflows/auto-merge.yml@91dcbb910fd15e64b2277aa70d21651df9893b2f # main
+    uses: KyrboForge/actions/.github/workflows/auto-merge.yml@348a1012d33f82244877e4efadb192756ef75822 # main
     with:
       client-id: ${{ vars.AUTO_MERGE_APP_CLIENT_ID }}
       bot-login: ${{ vars.AUTO_MERGE_APP_BOT }}

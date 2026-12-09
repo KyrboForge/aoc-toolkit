@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use reqwest::{blocking::Client, header::HeaderValue};
 
 use super::*;
-use crate::application::progress::VerifiedStar;
+use crate::application::progress::{StarStore, VerifiedStar};
 use crate::application::submission::{
     SubmissionError, SubmissionOutcome, SubmissionStore, SubmissionTransport, parse_response,
 };
@@ -175,6 +175,10 @@ fn assert_attempt_stays_reserved(
             .unwrap(),
         SubmissionOutcome::NetworkError
     );
+    let star_store = StarStore::at_cache_root(directory.path()).with_submissions(
+        SubmissionStore::at_root(directory.path().join("submissions")),
+    );
+    assert!(star_store.load(ACCOUNT, 2025).unwrap().is_none());
     worker.join().unwrap();
     let reopened = SubmissionStore::at_root(directory.path().join("submissions"));
     assert_eq!(reopened.cooldown_remaining(ACCOUNT, NOW).unwrap(), 300);
@@ -302,13 +306,27 @@ fn bound_service_records_correct_and_incorrect_responses_without_raw_data() {
         let directory = tempfile::tempdir().unwrap();
         let service = crate::application::submission::SubmissionService::new(
             SubmissionStore::at_root(directory.path().join("submissions")),
-            crate::application::progress::StarStore::at_cache_root(directory.path()),
+            StarStore::at_cache_root(directory.path()).with_submissions(SubmissionStore::at_root(
+                directory.path().join("submissions"),
+            )),
             LocalTransport(http(&base, &directory.path().join("network"))),
             || NOW,
         );
         let pending = service.prepare(target(), answer()).unwrap();
         assert_eq!(service.submit(pending.confirm()).unwrap(), outcome);
         worker.join().unwrap();
+        let snapshot = service.stars().load(ACCOUNT, target().year()).unwrap();
+        if outcome == SubmissionOutcome::Correct {
+            let snapshot = snapshot.unwrap();
+            assert_eq!(
+                snapshot.star(target().day(), target().part()),
+                VerifiedStar::Earned
+            );
+            assert_eq!(snapshot.star(target().day(), 2), VerifiedStar::Unknown);
+            assert_eq!(snapshot.synced_at_unix_seconds(), 0);
+        } else {
+            assert!(snapshot.is_none());
+        }
         let reopened = SubmissionStore::at_root(directory.path().join("submissions"));
         assert_eq!(reopened.history(ACCOUNT, 2025).unwrap()[0].outcome, outcome);
         let persisted =
@@ -318,6 +336,60 @@ fn bound_service_records_correct_and_incorrect_responses_without_raw_data() {
         assert!(!persisted.contains(SESSION));
         let network = std::fs::read_to_string(directory.path().join("network/state.json")).unwrap();
         assert!(network.contains(r#""next_progress_at": 0,"#), "{network}");
+    }
+}
+
+#[test]
+fn server_errors_send_once_even_with_a_success_shaped_body() {
+    for status in [
+        "500 Internal Server Error",
+        "502 Bad Gateway",
+        "503 Service Unavailable",
+        "504 Gateway Timeout",
+    ] {
+        let (base, worker) = serve(move |stream| {
+            write_response(
+                stream,
+                status,
+                "Retry-After: 360\r\n",
+                "<main><article>That's the right answer!</article></main>",
+            );
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let submissions = directory.path().join("submissions");
+        let service = crate::application::submission::SubmissionService::new(
+            SubmissionStore::at_root(submissions.clone()),
+            StarStore::at_cache_root(directory.path())
+                .with_submissions(SubmissionStore::at_root(submissions.clone())),
+            LocalTransport(http(&base, &directory.path().join("network"))),
+            || NOW,
+        );
+        let pending = service.prepare(target(), answer()).unwrap();
+        assert_eq!(
+            service.submit(pending.confirm()).unwrap(),
+            SubmissionOutcome::Unknown
+        );
+        worker.join().unwrap();
+        assert!(
+            service
+                .stars()
+                .load(ACCOUNT, target().year())
+                .unwrap()
+                .is_none()
+        );
+
+        let reopened = SubmissionStore::at_root(submissions);
+        assert_eq!(reopened.cooldown_remaining(ACCOUNT, NOW).unwrap(), 360);
+        assert!(matches!(
+            reopened.prepare(
+                ACCOUNT,
+                target(),
+                answer(),
+                [VerifiedStar::Unknown; 2],
+                NOW + 360
+            ),
+            Err(SubmissionError::Unreconciled)
+        ));
     }
 }
 

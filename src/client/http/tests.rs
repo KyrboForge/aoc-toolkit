@@ -1,3 +1,5 @@
+mod contact_headers;
+
 use super::*;
 use crate::client::test_support::serve_once;
 
@@ -536,29 +538,87 @@ fn rejects_a_logged_out_calendar_even_with_http_200() {
     server.join().unwrap();
 }
 
-#[test]
-fn star_sync_user_agent_includes_the_configured_contact() {
-    let contact = "maintainer@example.invalid";
-    let header = user_agent(Some(contact)).unwrap();
+// Synthetic syntax fixtures, never used as a configured maintainer contact.
+const CONTACT_EMAIL: &str = "maintainer+fixture@toolkit-fixture.net";
+const CONTACT_URL: &str = "https://toolkit-fixture.net/contact";
 
-    assert_eq!(
-        header.to_str().unwrap(),
-        format!("{USER_AGENT} contact: {contact}"),
+#[test]
+fn user_agent_preserves_product_version_and_repository_with_or_without_contact() {
+    let stock = concat!(
+        "aoc-toolkit/",
+        env!("CARGO_PKG_VERSION"),
+        " (https://github.com/KyrboForge/aoc-toolkit/issues)"
     );
-    assert_eq!(
-        user_agent(None).unwrap(),
-        HeaderValue::from_static(USER_AGENT),
-    );
+    assert_eq!(user_agent(None).unwrap(), stock);
+    for contact in [CONTACT_EMAIL, CONTACT_URL] {
+        assert_eq!(
+            user_agent(Some(contact)).unwrap(),
+            format!("{stock} contact: {contact}"),
+        );
+    }
 }
 
 #[test]
-fn star_sync_user_agent_rejects_invalid_contact_values() {
-    for contact in [" ", "user@example.invalid\r\nX-Injected: yes", "żółć"] {
-        assert!(matches!(
-            user_agent(Some(contact)),
-            Err(ClientError::InvalidSyncContact),
-        ));
+fn user_agent_rejects_invalid_contact_values() {
+    let too_long = format!("https://toolkit-fixture.net/{}", "a".repeat(255));
+    for contact in [
+        "",
+        "maintainer",
+        " maintainer@toolkit-fixture.net",
+        "user@example.invalid\r\nX-Injected: yes",
+        "maintainer@toolkit-fixture.net\u{7f}",
+        "<maintainer@toolkit-fixture.net>",
+        "https://toolkit-fixture.net/(contact)",
+        "https://toolkit-fixture.net/żółć",
+        "http://toolkit-fixture.net",
+        "https:///toolkit-fixture.net",
+        r"https://toolkit-fixture.net\contact",
+        "https://user:password@toolkit-fixture.net/contact",
+        "https://127.0.0.1/contact",
+        "https://localhost/contact",
+        "https://example.com/contact",
+        "https://sub.EXAMPLE.ORG/contact",
+        "maintainer@work.internal",
+        "maintainer@toolkit.invalid",
+        "no-reply@toolkit-fixture.net",
+        "user@@toolkit-fixture.net",
+        ".user@toolkit-fixture.net",
+        "user..fixture@toolkit-fixture.net",
+        "user@-toolkit-fixture.net",
+        &too_long,
+    ] {
+        assert!(
+            matches!(
+                user_agent(Some(contact)),
+                Err(ClientError::InvalidSyncContact)
+            ),
+            "accepted invalid contact {contact:?}",
+        );
     }
+}
+
+#[test]
+fn selects_a_valid_override_before_the_approved_source_contact() {
+    assert_eq!(
+        select_contact(Some(CONTACT_EMAIL), Some(CONTACT_URL)),
+        Some(CONTACT_EMAIL),
+    );
+    assert_eq!(select_contact(None, Some(CONTACT_URL)), Some(CONTACT_URL));
+    assert_eq!(
+        select_contact(Some("invalid"), Some(CONTACT_URL)),
+        Some(CONTACT_URL),
+    );
+    assert_eq!(select_contact(Some("invalid"), Some("invalid")), None);
+    assert_eq!(select_contact(None, None), None);
+}
+
+#[test]
+#[ignore = "BLOCKED: no approved maintainer contact (#107)"]
+fn release_contact() {
+    assert!(
+        select_contact(None, APPROVED_MAINTAINER_CONTACT).is_some(),
+        "BLOCKED (#107): set APPROVED_MAINTAINER_CONTACT in src/client/http.rs to a maintainer-approved public, monitored contact",
+    );
 }
 
 #[test]
