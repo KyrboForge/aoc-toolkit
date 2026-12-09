@@ -232,7 +232,7 @@ Method: the implementation was read on `0b6b287` (source and tests), not only th
 
 **Not verified**
 
-- Sources: the official About page and automation guidance were read; the community automation wiki on Reddit was inaccessible (blocked to automated clients), so its current text is unverified.
+- Sources: the official About page was read. The community automation wiki on Reddit was inaccessible to automated clients during this audit; a later PR reviewer read it (see [Request intervals](#request-intervals-against-the-published-guidance)).
 - Linux and Windows runtime behaviour, file permissions and hook behaviour; the real OS keychain; live Advent of Code response wording; browser registration. CI covers builds and tests on those platforms but is not manual verification.
 - A manual-check list stays in [live validation](live-validation.md); it has not been run.
 - Live-only behaviour: real response wording, redirects and server limits; Windows `LockFileEx` locking; a real kill of a process mid-POST (the in-process tests simulate it); a CLI process racing a TUI worker (same locks and code path, but no test mixes them); TUI quit during an in-flight Send.
@@ -251,14 +251,21 @@ Date: 2026-12-09, on `6d1dbda`. Offline: code reading and the existing mock test
 
 Non-blocking findings:
 
-- A very large valid `Retry-After` (or body wait) blocks all requests for that long, and `aoc recover-requests` does not shorten it. This is the documented decision above (a valid server wait is never shortened); deleting the state file is the manual remedy and is not self-service.
+- A very large valid `Retry-After` (or body wait) blocks all requests for that long, and `aoc recover-requests` does not shorten it. This is the documented decision above: a valid server wait must be observed in full. Do not delete or edit the request state file to shorten it; that would bypass a known server wait and discard other safety markers. `aoc recover-requests` clears only an unfinished-request marker and preserves every cooldown.
 - A failed directory sync after the reservation is written, before the POST, leaves an unreconciled hold for a request that was never sent. It fails closed and needs `aoc submit reconcile`.
 - When another process holds the shared request lock, a submission reports "not sent" with a retry delay of `None`; the message does not say a request is in flight. The behaviour is safe.
 - The history hold is per answer fingerprint: a different answer for the same part is allowed after the five-minute cooldown (documented in [submission](submission.md)).
 
 ### Request intervals against the published guidance
 
-Sources: the official [About](https://adventofcode.com/about) page was read and states no automation or rate rules. The community automation wiki and the "please don't spam requests" thread on Reddit were **not readable** by automated clients, so their current text is **unverified**. The comparison below uses the toolkit's documented rules and must be repeated by the maintainer against the live pages.
+Sources:
+
+- The official [About](https://adventofcode.com/about) page states no automation or rate rules.
+- The community [automation wiki](https://www.reddit.com/r/adventofcode/wiki/faqs/automation/) and the 2018 post [Please don't spam requests to AoC](https://www.reddit.com/r/adventofcode/comments/a1qovy/please_dont_spam_requests_to_aoc/) were not readable by the agent that wrote this section. A PR reviewer read both on 2026-12-09 and reported the following. This is reviewer-read evidence, not this review's own retrieval and not maintainer approval:
+  - The wiki discusses intervals of several minutes for automated statistics and 15 minutes for private leaderboard JSON, and asks for input caching and a maintainer contact.
+  - The 2018 post asks tools to throttle requests to once every few minutes.
+  - Neither source explicitly endorses a 60 s spacing for explicit user-initiated operations, and neither explicitly authorizes programmatic answer submission.
+- A newer 2025 reminder surfaced in search, but its full text was inaccessible. Its scope is not inferred here.
 
 | Operation | Trigger | Interval enforced | Notes |
 | --- | --- | --- | --- |
@@ -268,13 +275,13 @@ Sources: the official [About](https://adventofcode.com/about) page was read and 
 | Submission | One explicit, confirmed POST | 60 s spacing, per-account cooldown (at least one minute, five for unknown outcomes), at least 15 min after 429/403 | One POST, no retry, no redirects. Disabled in release builds. |
 | Scheduled or statistical requests | None exist | Not applicable | There is no daemon, timer or background polling. The calendar throttle is the closest equivalent, and the toolkit runs it only when a person asks. |
 
-Conclusion: every request is user-initiated and spaced at or above the figures the toolkit documents. Whether those figures satisfy the community guidance is a maintainer judgment that stays OPEN until a person reads the Reddit pages.
+Conclusion: every request is user-initiated and spaced at or above the figures the toolkit documents. The calendar throttle (15 min) matches the guidance for automated statistics. The 60 s spacing for explicit user operations is shorter than "every few minutes" and is not explicitly endorsed by the sources. This is not a claim of formal compliance. The maintainer's policy decision stays PENDING.
 
 ### Readiness for the controlled live validation
 
 **Verdict: CONDITIONAL GO for the maintainer-run validation in [live validation](live-validation.md); NO-GO for activation.** The code path has no known release-blocking defect. The validation can start once:
 
-1. The maintainer reads the Reddit automation wiki and the "don't spam" thread, and records the date and the decision that programmatic submission is acceptable (nothing in this review establishes it).
+1. The maintainer records the date and the decision that programmatic submission is acceptable, and whether the 60 s spacing for explicit user operations stands. Neither the community sources nor this review establish it.
 2. The commit to build has green CI, and the maintainer confirms the GitHub Issues contact is public and monitored.
 3. The maintainer runs the checklist by hand with their own account. Agents and CI must not.
 
