@@ -736,3 +736,4 @@ mod lifecycle;
 mod matrix;
 mod mouse;
 mod shell;
+mod workspace;

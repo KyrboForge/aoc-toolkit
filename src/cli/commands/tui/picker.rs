@@ -71,6 +71,10 @@ impl PartSuccess {
         self.execution.as_ref()?.answer.as_deref()
     }
 
+    pub fn attempt(&self) -> Option<u64> {
+        self.attempt
+    }
+
     pub fn elapsed(&self) -> Option<std::time::Duration> {
         let duration = self.execution.as_ref()?.duration.as_ref()?;
         Some(std::time::Duration::new(

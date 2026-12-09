@@ -87,8 +87,9 @@ fn desired_height(picker: &Picker, puzzle: Puzzle, part: u8, width: u16) -> u16 
     let answer_rows = answer(picker, puzzle, part)
         .line_count(width.saturating_sub(4))
         .clamp(1, 3);
-    if picker.run_part(puzzle, part, None).is_some() {
-        9 + u16::try_from(answer_rows - 1).unwrap_or_default()
+    if let Some((_, stale)) = picker.run_part(puzzle, part, None) {
+        // borders, status, [stale note], gap, answer, summary, gap, actions
+        7 + u16::from(stale) + u16::try_from(answer_rows).unwrap_or_default()
     } else {
         6
     }
@@ -122,12 +123,13 @@ fn card(
     } else {
         status_chip(theme, Status::Info, "Not run")
     };
-    let block = filled_panel(theme, format!(" Part {part} "), focused);
+    let block = filled_panel(
+        theme,
+        title(theme.icons.separator, puzzle, part, area.width),
+        focused,
+    );
     let mut inner = block.inner(area);
     frame.render_widget(block, area);
-    if inner.height >= 7 {
-        take_top(&mut inner, 1);
-    }
     let mut labels = vec![outcome];
     if stale {
         labels.extend([
@@ -137,14 +139,12 @@ fn card(
     }
     let status_area = take_top(&mut inner, 1);
     frame.render_widget(Line::from(labels), status_area);
+    if let Some((success, true)) = retained {
+        let note = Line::styled(provenance(success.attempt()), theme.warning);
+        frame.render_widget(note, take_top(&mut inner, 1));
+    }
     if retained.is_some() && inner.height >= 5 {
         take_top(&mut inner, 1);
-        let label = if stale {
-            "Last successful answer"
-        } else {
-            "Answer"
-        };
-        frame.render_widget(Line::styled(label, theme.muted), take_top(&mut inner, 1));
     }
 
     let code = KeyCode::Char(if part == 1 { '1' } else { '2' });
@@ -158,17 +158,20 @@ fn card(
     let answer_height = u16::try_from(answer_rows)
         .unwrap_or(u16::MAX)
         .min(inner.height.saturating_sub(reserved));
-    let answer_area = take_top(&mut inner, answer_height);
+    let answer_style = if stale {
+        theme.warning.bold()
+    } else {
+        ratatui::style::Style::new().bold()
+    };
     frame.render_widget(
-        answer.style(if stale {
-            theme.warning
-        } else {
-            ratatui::style::Style::new()
-        }),
-        answer_area,
+        answer.style(answer_style),
+        take_top(&mut inner, answer_height),
     );
     if show_summary {
-        frame.render_widget(summary(picker, puzzle, part), take_top(&mut inner, 1));
+        frame.render_widget(
+            summary(picker, puzzle, part, inner.width),
+            take_top(&mut inner, 1),
+        );
     }
     if show_actions {
         if inner.height >= 2 {
@@ -201,7 +204,24 @@ fn card(
     picker.mouse.region(area, Hit::Part(index));
 }
 
-fn summary(picker: &Picker, puzzle: Puzzle, part: u8) -> Line<'static> {
+/// Where a stale answer came from.
+fn provenance(attempt: Option<u64>) -> String {
+    attempt.map_or_else(
+        || "From an earlier run".to_owned(),
+        |id| format!("From run #{id}"),
+    )
+}
+
+/// The exact puzzle and part, shortened to the part alone when the card is narrow.
+fn title(separator: &str, (year, day): Puzzle, part: u8, width: u16) -> String {
+    if width >= 30 {
+        format!(" {year} / Day {day:02}{separator}Part {part} ")
+    } else {
+        format!(" Part {part} ")
+    }
+}
+
+fn summary(picker: &Picker, puzzle: Puzzle, part: u8, width: u16) -> Line<'static> {
     let theme = picker.theme;
     let mut spans = Vec::new();
     if let Some(time) = picker
@@ -223,5 +243,28 @@ fn summary(picker: &Picker, puzzle: Puzzle, part: u8) -> Line<'static> {
         }
         VerifiedStar::Unknown => Span::styled("? Star unknown", theme.muted),
     });
+    // shortcut: test status only when it fits the card, wrap onto a second row if cards grow.
+    let tests = picker
+        .tests
+        .get(&(puzzle, Some(part)))
+        .or_else(|| picker.tests.get(&(puzzle, None)));
+    if let Some(report) = tests {
+        let (label, tone) = if report.is_success() {
+            ("Tests passed", theme.success)
+        } else {
+            ("Tests failed", theme.error)
+        };
+        let extra = [Span::raw(theme.icons.separator), Span::styled(label, tone)];
+        let line = Line::from(
+            spans
+                .iter()
+                .cloned()
+                .chain(extra.iter().cloned())
+                .collect::<Vec<_>>(),
+        );
+        if line.width() <= usize::from(width) {
+            return line;
+        }
+    }
     Line::from(spans)
 }

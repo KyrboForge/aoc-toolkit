@@ -13,13 +13,13 @@ use crate::application::progress::{DayAvailability, SolverRegistration};
 use super::{
     actions, benchmark, calendar, cards,
     components::{
-        self, Status, action_chip, dialog, filled_panel, status_chip, tab_chip, table_header,
-        table_selected, take_top,
+        self, Status, action_chip, dialog, filled_panel, outcome_chip, status_chip, tab_chip,
+        table_header, table_selected, take_top,
     },
     dashboard,
     mouse::{self, Hit},
     palette,
-    picker::{Overlay, Panel, Picker},
+    picker::{Outcome, Overlay, Panel, Picker},
     result, settings, submission, support,
     theme::Theme,
     work::{Account, Task},
@@ -198,6 +198,35 @@ fn dashboard_notice(picker: &Picker) -> bool {
     })
 }
 
+/// One status source: the latest execution outcome. READY only when it succeeded or nothing ran.
+fn idle_status<'a>(picker: &Picker, notice: &'a str) -> (Span<'static>, &'a str) {
+    let theme = picker.theme;
+    match picker.history.front().map(|&(_, outcome)| outcome) {
+        Some(
+            outcome @ (Outcome::Panicked
+            | Outcome::RunFailed
+            | Outcome::TestsFailed
+            | Outcome::Cancelled),
+        ) => {
+            // The chip already names the outcome; drop the notice's repeated leading label.
+            let rest = ["Run failed", "Test failed", "Cancelled"]
+                .iter()
+                .find_map(|label| {
+                    notice.strip_prefix(theme.chrome(&format!("{label} · ")).as_ref())
+                })
+                .unwrap_or(notice);
+            (outcome_chip(theme, outcome), rest)
+        }
+        _ => (
+            Span::styled(
+                format!(" {} READY ", theme.icons.busy),
+                theme.surfaces.success_fill.bold(),
+            ),
+            notice,
+        ),
+    }
+}
+
 fn draw_status(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area: Rect) {
     let theme = picker.theme;
     let benchmark_status = picker.benchmark.in_flight.as_ref().map(|in_flight| {
@@ -242,14 +271,8 @@ fn draw_status(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area
     } else if picker.is_dashboard() && picker.result_view.is_none() && !picker.benchmark.open {
         Line::styled(status, theme.muted)
     } else {
-        Line::from(vec![
-            // Idle, not success: the notice beside it may report a failure.
-            Span::styled(
-                format!(" {} READY ", theme.icons.busy),
-                theme.surfaces.success_fill.bold(),
-            ),
-            Span::styled(format!("  {status}"), theme.muted),
-        ])
+        let (chip, status) = idle_status(picker, &status);
+        Line::from(vec![chip, Span::styled(format!("  {status}"), theme.muted)])
     };
     let warning = picker
         .watch
@@ -821,10 +844,7 @@ fn draw_parts(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, mut a
     let Some(puzzle) = picker.puzzle() else {
         return;
     };
-    let mut title = Line::styled(
-        format!("Day {:02} / PUZZLE WORKSPACE", puzzle.1),
-        theme.text().bold(),
-    );
+    let mut title = Line::styled("PUZZLE WORKSPACE", theme.text().bold());
     let locked = picker
         .selected()
         .is_some_and(|day| day.availability == DayAvailability::Locked);
@@ -847,7 +867,7 @@ fn draw_parts(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, mut a
         );
     }
     if title.width() + right.width() >= usize::from(area.width) {
-        title = Line::styled(format!("Day {:02} / Parts", puzzle.1), theme.text().bold());
+        title = Line::styled("WORKSPACE", theme.text().bold());
     }
     if title.width() + right.width() < usize::from(area.width) {
         append_right(&mut title, right, usize::from(area.width));
@@ -926,9 +946,13 @@ fn draw_watch_banner(
         banner.width.saturating_sub(2 * padding),
         u16::from(!banner.is_empty()),
     );
-    frame
-        .buffer_mut()
-        .set_style(banner, theme.surfaces.success_fill);
+    // Tone follows the last watched outcome so a failing watch never looks healthy.
+    let (fill, tone) = match watch.last {
+        Some("Run failed" | "Tests failed") => (theme.surfaces.error_fill, theme.error),
+        Some("Cancelled") => (theme.surfaces.warning_fill, theme.warning),
+        _ => (theme.surfaces.success_fill, theme.success),
+    };
+    frame.buffer_mut().set_style(banner, fill);
     let width = usize::from(row.width);
     let marker = if status.len() + marker_width <= width {
         format!("{} ", theme.icons.watch)
@@ -940,9 +964,9 @@ fn draw_watch_banner(
     } else {
         ""
     };
-    let mut text = Line::styled(format!("{marker}{prefix}{status}"), theme.success.bold());
+    let mut text = Line::styled(format!("{marker}{prefix}{status}"), tone.bold());
     if let Some(outcome) = watch.last {
-        let tail = Line::styled(format!("Last: {outcome}"), theme.success);
+        let tail = Line::styled(format!("Last: {outcome}"), tone);
         if text.width() + tail.width() + 2 < usize::from(row.width) {
             append_right(&mut text, tail, usize::from(row.width));
         }

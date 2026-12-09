@@ -10,7 +10,7 @@ use ratatui::{
 use crate::application::run::{DayFailure, PartStatus};
 
 use super::{
-    components::{action_chip, filled_panel, outcome_badge, outcome_chip, take_top},
+    components::{action_chip, filled_panel, outcome_badge, take_top},
     mouse::Hit,
     picker::{Outcome, Picker, Puzzle, ResultView, RunAttempt, RunIssue, Selection},
     work::{Operation, Target, Task},
@@ -111,23 +111,25 @@ pub(super) fn draw_attempt(
         puzzle,
         part: selection,
     };
-    let part_label = selection.map_or_else(|| "BOTH PARTS".into(), |part| format!("PART {part}"));
-    let id = attempt.id.map_or_else(String::new, |id| format!("  #{id}"));
-    let block = filled_panel(
-        theme,
-        format!(" LATEST RUN ATTEMPT  /  {part_label}{id} "),
-        false,
-    )
-    .style(theme.surfaces.shell);
-    let stale = [1, 2].into_iter().any(|part| {
-        selection.is_none_or(|only| only == part)
-            && picker
-                .run_part(puzzle, part, Some(selection))
-                .is_some_and(|(_, stale)| stale)
+    let part_label = selection.map_or_else(|| "Both parts".into(), |part| format!("Part {part}"));
+    let id = attempt.id.map_or_else(String::new, |id| {
+        format!("run #{id}{}", theme.icons.separator)
     });
     let diagnostics = attempt_diagnostics(attempt);
     let actions = attempt_actions(picker, task, target, attempt.id);
-    let outcome = outcome_chip(theme, attempt.outcome);
+    if diagnostics.trim().is_empty() {
+        // Nothing to explain: the cards and status line already carry the outcome.
+        let mut chips = vec![(
+            Span::styled(format!("{id}{part_label}  "), theme.muted),
+            None,
+        )];
+        chips.extend(actions);
+        let line = Rect { height: 1, ..area };
+        frame.render_widget(picker.mouse.chips(line, chips), line);
+        return 1;
+    }
+    let block =
+        filled_panel(theme, format!(" {id}{part_label} "), false).style(theme.surfaces.shell);
     let excerpt = Paragraph::new(plain_lines(diagnostics))
         .wrap(Wrap { trim: false })
         .style(if attempt.outcome == Outcome::RanOk {
@@ -140,41 +142,16 @@ pub(super) fn draw_attempt(
     } else {
         u16::try_from(excerpt.line_count(block.inner(area).width).min(3)).unwrap_or_default()
     };
-    let spacious = area.height >= 9 && (stale || diagnostic_rows > 0);
-    let desired = 3
-        + diagnostic_rows
-        + u16::from(stale)
-        + u16::from(!actions.is_empty())
-        + 2 * u16::from(spacious);
+    let desired = 2 + diagnostic_rows + u16::from(!actions.is_empty());
     let area = Rect {
         height: area.height.min(desired),
         ..area
     };
     let mut inner = block.inner(area);
     frame.render_widget(block, area);
-    if spacious {
-        take_top(&mut inner, 1);
-    }
-    frame.render_widget(Line::from(outcome), take_top(&mut inner, 1));
-    if spacious {
-        take_top(&mut inner, 1);
-    }
-    let reserve = u16::from(stale) + u16::from(!actions.is_empty());
-    let excerpt_height = diagnostic_rows.min(
-        inner
-            .height
-            .saturating_sub(reserve.min(inner.height.saturating_sub(1))),
-    );
+    let reserved = u16::from(!actions.is_empty()).min(inner.height.saturating_sub(1));
+    let excerpt_height = diagnostic_rows.min(inner.height - reserved);
     frame.render_widget(excerpt, take_top(&mut inner, excerpt_height));
-    if stale && inner.height > u16::from(!actions.is_empty()) {
-        frame.render_widget(
-            Line::styled(
-                "Earlier answer retained / no submission prefill",
-                theme.warning,
-            ),
-            take_top(&mut inner, 1),
-        );
-    }
     let action_area = take_top(&mut inner, 1);
     frame.render_widget(picker.mouse.chips(action_area, actions), action_area);
     area.height

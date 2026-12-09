@@ -58,19 +58,30 @@ Left / Right changes the year and Up / Down the day. Enter opens the day's
 parts, where Enter runs the selected part. A narrow terminal shows one of the
 two panels at a time.
 
-The parts panel shows one card per part: execution status
-(for example Running, Ran OK, Panicked, Run failed or Cancelled), the measured
-duration, the verified star (earned, not earned or unknown) and the answer as
-the solver returned it. Cards sit side by side when wide, stack when there is
-height, and otherwise show the selected part only. `1` / `2` copy a part's
-answer and `c` copies the selected or only available one. `d` reopens the
-result or diagnostics. A failed or cancelled attempt leaves the last successful
-answer and time for each affected part visible, marked `STALE`. If only
-one part fails in a both-parts run, the other part shows its fresh result. This
-works across single-part and both-parts runs. The result view scrolls through
-the latest attempt's outcome and diagnostics and any retained answers. `R` and
-`l` use the displayed attempt's target. "Ran OK" and "Tests passed" describe
-local execution. Verified stars come from Advent of Code.
+The parts panel shows one card per part, titled with the exact puzzle and part
+(for example `2025 / Day 02 · Part 1`). The answer is the main content, shown as
+the solver returned it and wrapped rather than truncated. Above it sit the
+execution status (for example Running, Ran OK, Panicked, Run failed or
+Cancelled); below it the measured duration, the verified star (earned, not
+earned or unknown) and, when tests ran, "Tests passed" or "Tests failed".
+Cards sit side by side when wide, stack when there is height, and otherwise
+show the selected part only. `1` / `2` copy a part's answer and `c` copies the
+selected or only available one. `d` reopens the result or diagnostics.
+
+A failed, cancelled, panicked or compile-failed attempt leaves the last
+successful answer and time for each affected part visible, marked `STALE` and
+named by the run it came from ("From run #3"). A stale answer is never current:
+it is not prefilled for submission and the card shows "No prefill". If only one
+part fails in a both-parts run, the other part shows its fresh result. A
+compact strip under the cards shows the latest attempt with its first few
+diagnostic lines and `d` for the full text; in the result view `R` reruns, and
+`R` and `l` use the displayed attempt's target. The status bar carries the single
+status chip: `READY` appears only when the latest attempt did not fail, and a
+failed, cancelled or panicked attempt shows its own red or yellow chip instead.
+The result view scrolls through the latest attempt's outcome, diagnostics and
+any retained answers. "Ran OK" and "Tests passed" describe local execution.
+Verified stars come from Advent of Code. The data model records one duration per
+part; no separate parse or setup timing is shown.
 
 Registry loading and solver runs use the configured local Cargo runner on a
 background worker. Cancellation stops the active Cargo process tree during
@@ -265,7 +276,9 @@ it in a browser. Support goes to Advent of Code.
 Press `W` to watch a target and rerun it when project files change. The target
 is the selected day and part in the puzzle picker, the run or test shown in a
 result view, or the last run on the dashboard. Navigating elsewhere does not
-change it. The header shows the target, its state and the last outcome.
+change it. The header shows the target, its state and the last outcome; its
+tone follows that outcome, so a failed or cancelled watched run is red or yellow
+rather than green.
 
 | Key | Action |
 | --- | --- |
