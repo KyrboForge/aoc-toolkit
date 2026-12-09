@@ -32,6 +32,20 @@ const MIN_COOLDOWN_SECONDS: u64 = 60;
 const UNCERTAIN_COOLDOWN_SECONDS: u64 = 300;
 const MAX_ANSWER_BYTES: usize = 1024;
 
+/// Line/paragraph separators plus invisible or bidirectional formatting characters
+/// that would make the confirmed answer differ visually from what is sent.
+fn is_invisible_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
+}
+
 /// A validated edition, day and part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "TargetFields")]
@@ -100,14 +114,15 @@ impl Answer {
     /// # Errors
     ///
     /// Returns an error for an empty answer, more than 1024 bytes after
-    /// trimming, or any control character or line break.
+    /// trimming, or any control, line-break, zero-width or bidirectional
+    /// formatting character.
     pub fn new(input: &str) -> Result<Self, SubmissionError> {
         let trimmed = input.trim();
         if trimmed.is_empty()
             || trimmed.len() > MAX_ANSWER_BYTES
             || trimmed
                 .chars()
-                .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+                .any(|c| c.is_control() || is_invisible_format(c))
         {
             return Err(SubmissionError::InvalidAnswer);
         }

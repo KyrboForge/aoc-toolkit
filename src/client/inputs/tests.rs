@@ -521,6 +521,25 @@ fn negative_entries_expire_at_ttl_or_unlock() {
 }
 
 #[test]
+fn a_future_dated_negative_entry_still_defers_the_request() {
+    let directory = tempdir().unwrap();
+    let server = InputServer::new("404 Not Found", PLAIN, UNLOCK_BODY);
+    let mut store = server.store(directory.path(), 123);
+    assert!(matches!(
+        store.acquire_with_clock(2025, 1, false, || Ok(UNLOCK + 600)),
+        Err(ClientError::InputNotUnlocked)
+    ));
+    // The clock moved backwards after the marker was written.
+    let success = InputServer::new("200 OK", PLAIN, "synthetic input");
+    let mut reopened = success.store(directory.path(), 123);
+    assert!(matches!(
+        reopened.acquire_with_clock(2025, 1, false, || Ok(UNLOCK)),
+        Err(ClientError::InputNegativeCached { .. })
+    ));
+    assert_eq!(success.requests(), Vec::<String>::new());
+}
+
+#[test]
 fn refresh_bypasses_the_negative_entry_but_honors_the_request_coordinator() {
     let directory = tempdir().unwrap();
     let server = InputServer::new("404 Not Found", PLAIN, UNLOCK_BODY);

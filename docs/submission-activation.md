@@ -13,7 +13,7 @@ evidence listed here, reviewed by the maintainer, and it can be reversed.
 
 | Condition | State |
 | --- | --- |
-| Approved, monitored public maintainer contact in the User-Agent of every request ([#107]) | **Missing.** No approved contact exists, and none is invented or substituted. The build-time check validates the contact's *format* only (a plausible public address or URL, not a private-looking or placeholder one). Format validation is not evidence that anyone reads the contact; only the maintainer can establish that. The `release_contact` test stays ignored and failing by design. |
+| Approved, monitored public maintainer contact in the User-Agent of every request ([#107]) | **Decided (maintainer).** The maintainer approved GitHub Issues (`https://github.com/KyrboForge/aoc-toolkit/issues`) as the public maintainer contact for 0.1.0. This is a maintainer decision, not a formal Advent of Code approval. The build-time check validates the contact's *format* only; that the channel is monitored is the maintainer's commitment. Public reachability was checked unauthenticated on 2026-12-09 and must be rechecked before release. The `release_contact` test now passes and guards the source contact. All other conditions below are unchanged. |
 | TUI binds the reviewed session to the send ([#89]) | **Fixed and tested; live submission stays disabled.** Prepare carries a redacted SHA-256 fingerprint of the reviewed account and token into Send, and Send rechecks it through `SubmissionSession::ensure_current`, the same check the CLI POST uses (`post_if_current`). A rotated token, a different account, or a removed or unreadable session or binding sends zero requests and asks the user to review again. Tests: `src/cli/commands/tui/submission/tests.rs` and `src/client/submission.rs`. |
 | Current Advent of Code rules support programmatic submission | **Not established.** The About page contains no automation rules. The community automation FAQ could not be read from the official site in this review, only through third-party excerpts, and no official text on programmatic submission was found. A maintainer must read the official FAQ and decide. |
 | One real, deliberate, maintainer-run validation ([live validation](live-validation.md)) | **Not performed.** It is manual and maintainer-only. Agents and CI never run it. |
@@ -86,9 +86,10 @@ A single later PR, reviewed by the maintainer, changes only the following.
 
 ## Preconditions (all required, in order)
 
-1. The maintainer supplies an approved monitored contact and confirms it is
-   monitored (format validation does not prove it); the User-Agent carries it
-   on every network path for prebuilt releases and `cargo install`.
+1. The approved contact (GitHub Issues, a maintainer decision) is publicly
+   reachable and monitored (format validation does not prove it); the
+   User-Agent carries it on every network path for prebuilt releases and
+   `cargo install`.
 2. The TUI session-binding blocker above is fixed and tested.
 3. The maintainer reads the official Advent of Code automation guidance and
    records, in the PR, that programmatic submission is acceptable. Anything

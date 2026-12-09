@@ -547,7 +547,7 @@ fn user_agent_preserves_product_version_and_repository_with_or_without_contact()
     let stock = concat!(
         "aoc-toolkit/",
         env!("CARGO_PKG_VERSION"),
-        " (https://github.com/KyrboForge/aoc-toolkit/issues)"
+        " (https://github.com/KyrboForge/aoc-toolkit)"
     );
     assert_eq!(user_agent(None).unwrap(), stock);
     for contact in [CONTACT_EMAIL, CONTACT_URL] {
@@ -613,11 +613,24 @@ fn selects_a_valid_override_before_the_approved_source_contact() {
 }
 
 #[test]
-#[ignore = "BLOCKED: no approved maintainer contact (#107)"]
 fn release_contact() {
-    assert!(
-        select_contact(None, APPROVED_MAINTAINER_CONTACT).is_some(),
-        "BLOCKED (#107): set APPROVED_MAINTAINER_CONTACT in src/client/http.rs to a maintainer-approved public, monitored contact",
+    // Release-qualification guard: the source default must stay a valid public contact.
+    assert_eq!(
+        select_contact(None, APPROVED_MAINTAINER_CONTACT),
+        Some("https://github.com/KyrboForge/aoc-toolkit/issues"),
+    );
+}
+
+#[test]
+fn default_user_agent_names_repository_and_maintainer_contact() {
+    assert_eq!(
+        user_agent(APPROVED_MAINTAINER_CONTACT).unwrap(),
+        concat!(
+            "aoc-toolkit/",
+            env!("CARGO_PKG_VERSION"),
+            " (https://github.com/KyrboForge/aoc-toolkit)",
+            " contact: https://github.com/KyrboForge/aoc-toolkit/issues"
+        ),
     );
 }
 
@@ -648,6 +661,34 @@ fn retry_after_is_applied_to_subsequent_requests() {
     };
 
     assert!((3_590..=3_600).contains(&retry_after_seconds,));
+}
+
+#[test]
+fn malformed_retry_after_falls_back_to_the_minimum_backoff() {
+    let (url, server) = serve_once(
+        "429 Too Many Requests",
+        "Content-Type: text/plain\r\n\
+         Retry-After: soon\r\n",
+        b"rate-limited",
+    );
+
+    let client = AocHttpClient::for_test(&url).unwrap();
+
+    assert!(matches!(
+        client.fetch_input(2025, 1, "test-session"),
+        Err(ClientError::RateLimited)
+    ));
+
+    server.join().unwrap();
+
+    let Err(ClientError::RequestDeferred {
+        retry_after_seconds,
+    }) = client.fetch_input(2025, 2, "test-session")
+    else {
+        panic!("A malformed Retry-After must still defer");
+    };
+
+    assert!((890..=900).contains(&retry_after_seconds));
 }
 
 #[test]

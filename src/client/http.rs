@@ -25,11 +25,13 @@ const BASE_URL: &str = "https://adventofcode.com";
 const USER_AGENT: &str = concat!(
     "aoc-toolkit/",
     env!("CARGO_PKG_VERSION"),
-    " (https://github.com/KyrboForge/aoc-toolkit/issues)"
+    " (https://github.com/KyrboForge/aoc-toolkit)"
 );
 
-// Set only after the maintainer approves a public, monitored contact (#107).
-const APPROVED_MAINTAINER_CONTACT: Option<&str> = None;
+// Maintainer decision for 0.1.0 (#107): GitHub Issues is the public, monitored contact.
+// This is not an Advent of Code approval. A dedicated address may replace it later.
+const APPROVED_MAINTAINER_CONTACT: Option<&str> =
+    Some("https://github.com/KyrboForge/aoc-toolkit/issues");
 const MAINTAINER_CONTACT: Option<&str> = select_contact(
     option_env!("AOC_TOOLKIT_MAINTAINER_CONTACT"),
     APPROVED_MAINTAINER_CONTACT,
