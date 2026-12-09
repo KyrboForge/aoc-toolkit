@@ -15,18 +15,20 @@ jobs:
   validate:
     name: Validate protected release tag
     runs-on: ${{ vars.RELEASE_LINUX_RUNNER || 'ubuntu-26.04' }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: KyrboForge/actions/setup-rust@786d47ec6c26ba89f3bda769a5f9c647c60e0599 # main
+      - uses: KyrboForge/actions/setup-rust@0f59052b4081bf92d302ba630657258902a98e79 # main
         with:
           cache: 'false'
-      - uses: KyrboForge/actions/validate-rust-release@786d47ec6c26ba89f3bda769a5f9c647c60e0599 # main
+      - uses: KyrboForge/actions/validate-rust-release@0f59052b4081bf92d302ba630657258902a98e79 # main
         with:
           package: aoc-toolkit
+      - run: cargo +stable install cargo-audit --locked
+      - run: cargo +stable audit
 
   ci:
     needs: validate
@@ -34,41 +36,17 @@ jobs:
     permissions:
       contents: read
 
-  release-matrix:
-    uses: KyrboForge/actions/.github/workflows/rust-release-matrix.yml@786d47ec6c26ba89f3bda769a5f9c647c60e0599 # main
-
   build:
-    name: Build / ${{ matrix.target }}
-    needs: [ci, release-matrix]
-    runs-on: ${{ fromJSON(vars.RELEASE_RUNNERS || '{}')[matrix.target] || matrix.runner }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.release-matrix.outputs.matrix) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@786d47ec6c26ba89f3bda769a5f9c647c60e0599 # main
-        with:
-          cache: 'false'
-      - uses: KyrboForge/actions/build-rust-binary@786d47ec6c26ba89f3bda769a5f9c647c60e0599 # main
-        with:
-          binary: aoc
-          target: ${{ matrix.target }}
-      - uses: KyrboForge/actions/package-rust-binary@786d47ec6c26ba89f3bda769a5f9c647c60e0599 # main
-        with:
-          binary: aoc
-          target: ${{ matrix.target }}
-          asset: aoc-toolkit-${{ github.ref_name }}-${{ matrix.target }}
-          extra-files: |
-            README.md
-            LICENSE
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ matrix.target }}
-          path: dist/*
-          if-no-files-found: error
+    needs: ci
+    uses: KyrboForge/actions/.github/workflows/rust-release.yml@0f59052b4081bf92d302ba630657258902a98e79 # main
+    with:
+      binary: aoc
+      asset-prefix: aoc-toolkit-${{ github.ref_name }}
+      runner-overrides: ${{ vars.RELEASE_RUNNERS || '{}' }}
+      tests-already-validated: true
+      extra-files: |
+        README.md
+        LICENSE
 
   publish-release:
     name: Publish to crates.io and GitHub
@@ -83,24 +61,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@786d47ec6c26ba89f3bda769a5f9c647c60e0599 # main
+      - uses: KyrboForge/actions/setup-rust@0f59052b4081bf92d302ba630657258902a98e79 # main
         with:
           cache: 'false'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ${{ runner.temp }}/release-dist
           merge-multiple: true
-      - uses: KyrboForge/actions/verify-release-assets@786d47ec6c26ba89f3bda769a5f9c647c60e0599 # main
+      - uses: KyrboForge/actions/verify-release-assets@0f59052b4081bf92d302ba630657258902a98e79 # main
         with:
           directory: ${{ runner.temp }}/release-dist
           count: '6'
-      - uses: KyrboForge/actions/github-release@786d47ec6c26ba89f3bda769a5f9c647c60e0599 # main
+      - uses: KyrboForge/actions/github-release@0f59052b4081bf92d302ba630657258902a98e79 # main
         with:
           mode: draft
           directory: ${{ runner.temp }}/release-dist
           token: ${{ github.token }}
-      - uses: KyrboForge/actions/publish-rust-crate@786d47ec6c26ba89f3bda769a5f9c647c60e0599 # main
-      - uses: KyrboForge/actions/github-release@786d47ec6c26ba89f3bda769a5f9c647c60e0599 # main
+      - uses: KyrboForge/actions/publish-rust-crate@0f59052b4081bf92d302ba630657258902a98e79 # main
+      - uses: KyrboForge/actions/github-release@0f59052b4081bf92d302ba630657258902a98e79 # main
         with:
           mode: publish
           directory: ${{ runner.temp }}/release-dist
@@ -111,7 +89,7 @@ jobs:
     needs: publish-release
     permissions:
       contents: read
-    uses: KyrboForge/actions/.github/workflows/update-homebrew-tap.yml@786d47ec6c26ba89f3bda769a5f9c647c60e0599 # main
+    uses: KyrboForge/actions/.github/workflows/update-homebrew-tap.yml@0f59052b4081bf92d302ba630657258902a98e79 # main
     with:
       binary: aoc
       allow-prerelease: true
