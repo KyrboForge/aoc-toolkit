@@ -38,7 +38,7 @@ In priority order. All of them block 0.1.0; items 1 and 2 should also be settled
 | No sensitive fixtures or packaged assets | PASS | Package list and pattern scan. |
 | Privacy guards (#64) and HTTP safeguards (#63) demonstrated | PASS, except blocker 3 and the [deviation below](#known-limitations) | [Security](#security-and-privacy) |
 | Submission safety (#61) | PASS offline; live path NOT VERIFIED | [Submission](#submission-safety) |
-| Green CI on the supported platforms | See [results](#test-results) | |
+| Green CI on the supported platforms | PASS | [Test results](#test-results) |
 | Release candidate tested before 0.1.0 | NOT VERIFIED | No RC exists. |
 | All release-blocking issues closed | FAIL | Blockers above. |
 
@@ -46,11 +46,11 @@ In priority order. All of them block 0.1.0; items 1 and 2 should also be settled
 
 | Platform | CI tests | Release binary built | Runtime checked by hand |
 | --- | --- | --- | --- |
-| macOS ARM64 | See results | beta.1 | PASS (local runs and beta.1 asset) |
-| macOS x86_64 | See results | beta.1 | NOT VERIFIED |
-| Linux x86_64 / ARM64 (GNU) | See results | beta.1 | NOT VERIFIED |
-| Windows x86_64 (MSVC) | See results | beta.1 | NOT VERIFIED |
-| Windows ARM64 (MSVC) | See results | beta.1 | NOT APPLICABLE (outside the stated support target) |
+| macOS ARM64 | PASS (`macos-15`) | beta.1 | PASS (local runs and beta.1 asset) |
+| macOS x86_64 | PASS (`macos-15-intel`) | beta.1 | NOT VERIFIED |
+| Linux x86_64 / ARM64 (GNU) | PASS (`ubuntu-24.04`, `ubuntu-24.04-arm`) | beta.1 | NOT VERIFIED |
+| Windows x86_64 (MSVC) | PASS (`windows-2025`) | beta.1 | NOT VERIFIED |
+| Windows ARM64 (MSVC) | PASS (`windows-11-arm`, informational) | beta.1 | NOT APPLICABLE (outside the stated support target) |
 
 Binary floors read from the beta.1 assets: macOS 11.0 (ARM64), macOS 10.12 (x86_64), **glibc 2.39** (Linux). Nothing was executed at those floors. [Releasing](releasing.md) requires documenting them before claiming stable binary compatibility; glibc 2.39 excludes distributions such as Ubuntu 22.04 and Debian 12.
 
@@ -188,7 +188,11 @@ Ignored tests are subprocess fixtures and manual checks; they were not run on th
 
 Four process tests failed intermittently on unmodified `a0bae6e`. Both causes were in the test fixtures and are fixed here: generated runner projects shared one executable name in a shared Cargo target directory, and the benchmark metadata tests raced the child's PID file. No production code changed for this.
 
-CI results for the supported platforms are on the pull request's checks.
+CI on the pull request head `f142db9` (all jobs succeeded, including `CI Gate`, the dependency audit and the platform matrix):
+
+`Quality` (fmt-check, lint, lint-core), `Features` (core, client, runner, cli, default), `Package verification`, and `Platform` on `macos-15`, `macos-15-intel`, `ubuntu-24.04`, `ubuntu-24.04-arm`, `windows-2025`, `windows-11-arm`.
+
+This is test execution on CI runners, not manual runtime verification of the installed binaries.
 
 ## Known limitations
 
