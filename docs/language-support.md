@@ -1,6 +1,6 @@
 # Language support
 
-Rust is the first adapter and is under development (serving as the reference implementation for project initialization, scaffolding, execution, and `aoc bench` benchmarking). The toolkit has not yet declared a stable public support matrix or cross-language runner protocol. Other languages are planned but not implemented.
+Rust is the only implemented adapter and the reference for project initialization, scaffolding, execution, and benchmarking. The toolkit has not yet declared a stable public support matrix or cross-language runner protocol. Other languages are planned but not implemented.
 
 ## Support tiers
 

@@ -19,6 +19,16 @@ See [privacy safeguards](privacy.md) for local audits, hooks and diagnostic reda
 
 The global CLI discovers a project through aoc.toml and invokes its configured language adapter. The Rust adapter invokes Cargo; the local runner is compiled with the user's solutions. No dynamic Rust plugin ABI is required.
 
+## Cargo features
+
+| Feature selection | Purpose |
+| --- | --- |
+| `--no-default-features` | Dependency-free Rust solver contracts, registry and execution primitives. |
+| `client` | Authentication, HTTP and account-specific global input caching. |
+| `runner` | Local Rust runner, independent of authentication and HTTP. |
+| `cli` | Global `aoc` executable, project configuration and adapters. Enables `client`. |
+| `tui` (default) | Interactive terminal frontend. Enables `cli`. |
+
 ## Runner execution protocol
 
 The global CLI orchestrates execution through the configured language adapter:
@@ -44,7 +54,7 @@ The runner does not depend on HTTP, credential storage, session management, or t
 
 ## Input storage
 
-Use the platform cache directory with a `kyrboforge/aoc-toolkit` suffix, or an explicit absolute `AOC_TOOLKIT_CACHE_DIR` override. Store inputs under `inputs/<account-id>/<year>/<day>.txt` and verified account associations under `sessions/<session-fingerprint>.txt`. The session fingerprint is SHA-256; raw tokens are never used as file names. Session tokens are resolved from the process environment, then the nearest `.env`, then the OS credential store. `.env` is read without mutating the process environment. Invalid overrides or malformed configuration fail closed. All session consumers share this resolution policy; `auth status` reports the effective source and cached account binding without HTTP, `auth status --verify` explicitly checks the server, and `setup` refuses to replace an expired override with a stored credential that would remain inactive. Cached inputs can be reused after session rotation once the new session has been associated with the same account.
+The client uses the configured [cache root](configuration.md#global-cache) and shared [session resolution policy](authentication.md#session-precedence). It reads `.env` without mutating the process environment.
 
 Session-to-account bindings are immutable for a given token fingerprint: writes acquire `sessions.lock`, check the existing mapping, and reject conflicting identities or malformed mappings instead of silently overwriting them. A rotated token may be associated with the same account. Writes use a temporary file in the destination directory followed by atomic replacement. There is no project-local input cache or migration fallback.
 
@@ -56,7 +66,7 @@ Session verification requests the fixed AoC settings endpoint without following 
 
 Commands parse arguments, coordinate use cases and determine exit status. Application services return typed results and reports, while `cli/output` renders terminal messages. Interactive input remains in the command layer. The global terminal presentation is centralized in `cli/output` for authentication, browser registration, setup, fetch, benchmark reports, scaffold reports and top-level errors. The local runner has its own output layer; the TUI consumes application results and structured runner reports.
 
-The fetch use case resolves the requested unlocked puzzles through the edition calendar before accessing credentials. Bulk acquisition is sequential, stops on the first error and shares the same cache and download path as run. A persistent `download.lock` file at the cache root coordinates downloads across accounts and processes using the same cache. Cache hits bypass the lock; misses recheck the cache after acquiring it, then download and atomically persist the input if still absent. An explicit forced fetch (`--force` or TUI `F`) bypasses both cache checks but still uses the shared lock, response validation, atomic replacement and cooldown; a failed refresh leaves an existing input untouched. Settings verification acquires the same lock. All HTTP paths also acquire a shared network lock under the platform cache directory, independently of the configurable input cache root. The coordinator persists a request reservation before sending, spaces request starts by at least 60 seconds, and applies a global 15-minute calendar interval and persisted server backoff. Requests during cooldown return a deferred error instead of sleeping or retrying. This coordinates processes sharing the same platform cache directory, not separate OS users or devices. Bulk force is rejected at both the CLI and application boundaries.
+The fetch use case resolves unlocked puzzles through the edition calendar before accessing credentials. Fetch and run share the same acquisition path. A persistent `download.lock` file at the cache root coordinates downloads and settings verification across accounts and processes using that cache. The request coordinator uses a separate lock at the platform cache root. See [caching and request limits](responsible-automation.md#caching-and-request-limits).
 
 The global CLI opens the TUI by default only when no subcommand is supplied,
 the TUI feature is enabled, and both stdin and stdout are terminals. Otherwise
@@ -80,9 +90,9 @@ waits for the worker.
 
 `application/watch` is shared by `aoc watch` and the TUI and keeps four concerns apart. The monitor turns native filesystem notifications into wake-ups; the debouncer waits for a 300 ms quiet period; a content snapshot of the non-ignored files decides whether anything changed, so atomic saves and the toolkit's own writes do not loop; execution runs one pinned target (operation, year, day, part) through the existing runner and test services. Presentation stays in the frontends.
 
-Only one execution runs at a time. A change during a run cancels it, with a per-run flag separate from shutdown, so a hanging solver cannot block its own fix. Only session preparation may acquire input; every later execution reads the cache directory captured then and never touches credentials or HTTP. Ignore rules and platform limits are listed in the README.
+Only one execution runs at a time. A change during a run cancels it, with a per-run flag separate from shutdown, so a hanging solver cannot block its own fix. Only session preparation may acquire input; every later execution reads the cache directory captured then and never touches credentials or HTTP. See [watch mode](watch.md) for ignored paths and platform limits.
 
-Before each watched execution, the toolkit checks that the project root and validated `aoc.toml` settings still match the loaded project. Restart `aoc` to apply settings changes. Snapshots compare files larger than 64 MiB by size and modification time.
+Before each watched execution, the toolkit checks that the project root and validated `aoc.toml` settings still match the loaded project.
 
 ## Rust managed registries
 
@@ -113,6 +123,6 @@ The current execution protocol and authentication backend are implemented but re
 
 Generated Rust project integration tests exercise initialization, solver registration, explicit and default execution, individual parts, per-year and multi-year execution, nested project discovery, the internal JSON planning protocol, and cached single/bulk fetches. Failure-path coverage includes unregistered days and years, solver panics and mixed-success executions, missing prepared input directories and files, invalid selectors, session override precedence, dotenv resolution, and rejection of invalid overrides without exposing tokens. Tests use synthetic inputs, a temporary cache and a local toolkit dependency with Cargo offline mode. They do not require live credentials or real AoC inputs. A rejecting proxy is used for HTTP requests in these tests; this is not an operating-system network sandbox.
 
-## Planned progress export (P3)
+## Progress tracking and export
 
-Progress tracking will distinguish local solver registration and execution from stars verified by Advent of Code. The planned `aoc progress --sync` explicitly refreshes remote progress. An opt-in README export will render a year/day/star matrix and totals from stored progress, updating only a bounded managed Markdown section. Repeated exports must be idempotent and preserve unrelated user content. Preview/stdout and explicit update modes are planned; no puzzle inputs, answers, tokens, or account identifiers will be exported. A normal `aoc run` must not silently overwrite README files or trigger a remote sync.
+Shared progress use cases combine runner outcomes with cached verified stars. Local runs can update an opted-in managed Markdown section from saved data. Remote refresh requires an explicit sync. See [progress tracking and README export](progress.md).

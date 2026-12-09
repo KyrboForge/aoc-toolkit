@@ -10,13 +10,9 @@ Measurement flags on `aoc bench` conflict with the `history` and `compare` subco
 
 ### Recording or suppressing history (`aoc bench`)
 
-```sh
-aoc bench                                   # Measure and save to local history, then compare
-aoc bench --year 2024 --day 7               # Measure both parts of 2024 Day 07 and save
-aoc bench -y 2024 -d 7 -p 2 --no-history    # Measure without saving or post-run comparison
-```
-
-By default, `aoc bench` saves a validated summary record after measurement completes and prints a concise comparison against the most recent earlier comparable run (if one exists). Pass `--no-history` to skip both saving and the post-run comparison.
+See [benchmarking](benchmarking.md) for measurement flags. By default, `aoc bench`
+saves a validated summary and prints a comparison against earlier comparable
+measurements when available.
 
 ### Listing saved runs (`aoc bench history`)
 
@@ -24,7 +20,7 @@ By default, `aoc bench` saves a validated summary record after measurement compl
 aoc bench history                           # Latest 20 saved runs for the project language
 aoc bench history -y 2024 -d 7              # Runs containing 2024 Day 07
 aoc bench history -y 2024 -d 7 -p 2         # Runs containing 2024 Day 07 Part 2
-aoc bench history --limit 5                 # Show at most 5 runs (1 to 1000, default 20)
+aoc bench history -y 2024 -d 7 --limit 5    # Show up to 5 matching runs
 aoc bench history --language rust           # Inspect a specific language store
 ```
 
