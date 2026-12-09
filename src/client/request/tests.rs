@@ -33,7 +33,7 @@ fn rejects_requests_during_global_cooldown() {
     assert!(matches!(
         result,
         Err(ClientError::RequestDeferred {
-            retry_after_seconds: 30,
+            retry_after_seconds: 150,
         })
     ));
 }
@@ -49,7 +49,7 @@ fn allows_request_after_cooldown() {
         .unwrap();
 
     coordinator
-        .execute_with_clock(RequestKind::Input, || Ok(1_060), |_| Ok(()))
+        .execute_with_clock(RequestKind::Input, || Ok(1_180), |_| Ok(()))
         .unwrap();
 }
 
@@ -78,7 +78,7 @@ fn persists_cooldown_between_instances() {
     assert!(matches!(
         result,
         Err(ClientError::RequestDeferred {
-            retry_after_seconds: 59,
+            retry_after_seconds: 179,
         })
     ));
 }
@@ -107,8 +107,9 @@ fn applies_global_progress_cooldown() {
         })
     ));
 
+    // The calendar throttle does not extend to other kinds once the global spacing has elapsed.
     coordinator
-        .execute_with_clock(RequestKind::Input, || Ok(1_100), |_| Ok(()))
+        .execute_with_clock(RequestKind::Input, || Ok(1_180), |_| Ok(()))
         .unwrap();
 }
 
@@ -272,7 +273,7 @@ fn clock_rollback_does_not_bypass_cooldown() {
     assert!(matches!(
         result,
         Err(ClientError::RequestDeferred {
-            retry_after_seconds: 160,
+            retry_after_seconds: 280,
         })
     ));
 }
@@ -300,7 +301,7 @@ fn failed_request_still_reserves_cooldown() {
     assert!(matches!(
         result,
         Err(ClientError::RequestDeferred {
-            retry_after_seconds: 50,
+            retry_after_seconds: 170,
         })
     ));
 }
@@ -394,7 +395,7 @@ fn settled_state_is_readable_without_an_unsettled_field() {
 fn recovery_waits_fifteen_minutes_and_preserves_every_cooldown() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("state.json");
-    let state = r#"{"schema_version":1,"state":{"next_request_at":1060,"next_progress_at":2500,"blocked_until":3000,"unsettled_since":1000}}"#;
+    let state = r#"{"schema_version":1,"state":{"next_request_at":1180,"next_progress_at":2500,"blocked_until":3000,"unsettled_since":1000}}"#;
     std::fs::write(&path, state).unwrap();
     let coordinator = RequestCoordinator::at_root(directory.path().to_owned());
     assert!(matches!(
@@ -409,7 +410,7 @@ fn recovery_waits_fifteen_minutes_and_preserves_every_cooldown() {
     let json: serde_json::Value = serde_json::from_slice(&recovered).unwrap();
     assert_eq!(
         json["state"],
-        serde_json::json!({"next_request_at":1060,"next_progress_at":2500,"blocked_until":3000})
+        serde_json::json!({"next_request_at":1180,"next_progress_at":2500,"blocked_until":3000})
     );
     assert!(!coordinator.recover_with_clock(|| Ok(2_900)).unwrap());
     assert_eq!(std::fs::read(&path).unwrap(), recovered);
@@ -454,4 +455,111 @@ fn failed_presend_write_prevents_operation() {
         |_| panic!("An unreserved request must not execute"),
     );
     assert!(matches!(result, Err(ClientError::Io { .. })));
+}
+
+fn write_state(directory: &std::path::Path, state: &str) {
+    std::fs::write(
+        directory.join("state.json"),
+        format!(r#"{{"schema_version":1,"state":{state}}}"#),
+    )
+    .unwrap();
+}
+
+fn read_state(directory: &std::path::Path) -> serde_json::Value {
+    let bytes = std::fs::read(directory.join("state.json")).unwrap();
+    serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["state"].clone()
+}
+
+fn deferred(retry_after_seconds: u64, coordinator: &RequestCoordinator, now: u64) -> bool {
+    matches!(
+        coordinator.execute_with_clock::<()>(
+            RequestKind::Input,
+            || Ok(now),
+            |_| panic!("The request must be deferred"),
+        ),
+        Err(ClientError::RequestDeferred { retry_after_seconds: actual }) if actual == retry_after_seconds
+    )
+}
+
+#[test]
+fn spacing_is_one_hundred_eighty_seconds() {
+    let directory = tempdir().unwrap();
+    let coordinator = RequestCoordinator::at_root(directory.path().to_path_buf());
+    coordinator
+        .execute_with_clock(RequestKind::Input, || Ok(1_000), |_| Ok(()))
+        .unwrap();
+    assert_eq!(read_state(directory.path())["next_request_at"], 1_180);
+    assert!(deferred(1, &coordinator, 1_179));
+    coordinator
+        .execute_with_clock(RequestKind::Input, || Ok(1_180), |_| Ok(()))
+        .unwrap();
+    assert_eq!(read_state(directory.path())["next_request_at"], 1_360);
+}
+
+#[test]
+fn state_saved_by_the_sixty_second_policy_still_loads_and_is_never_shortened() {
+    for unsettled in ["", r#","unsettled_since":1000"#] {
+        let directory = tempdir().unwrap();
+        write_state(
+            directory.path(),
+            &format!(
+                r#"{{"next_request_at":1060,"next_progress_at":0,"blocked_until":0{unsettled}}}"#
+            ),
+        );
+        let coordinator = RequestCoordinator::at_root(directory.path().to_path_buf());
+        if unsettled.is_empty() {
+            assert!(deferred(1, &coordinator, 1_059));
+            coordinator
+                .execute_with_clock(RequestKind::Input, || Ok(1_060), |_| Ok(()))
+                .unwrap();
+            assert_eq!(read_state(directory.path())["next_request_at"], 1_240);
+            assert!(deferred(1, &coordinator, 1_239));
+        } else {
+            assert!(matches!(
+                coordinator.execute_with_clock::<()>(
+                    RequestKind::Input,
+                    || Ok(50_000),
+                    |_| panic!("An unsettled attempt must block"),
+                ),
+                Err(ClientError::RequestUnsettled)
+            ));
+            assert!(coordinator.recover_with_clock(|| Ok(1_900)).unwrap());
+            // The saved reservation is kept as written; recovery never extends or shortens it.
+            assert_eq!(read_state(directory.path())["next_request_at"], 1_060);
+            coordinator
+                .execute_with_clock(RequestKind::Input, || Ok(1_900), |_| Ok(()))
+                .unwrap();
+            assert_eq!(read_state(directory.path())["next_request_at"], 2_080);
+        }
+    }
+}
+
+#[test]
+fn a_saved_later_deadline_is_not_lowered_by_the_new_interval() {
+    let directory = tempdir().unwrap();
+    write_state(
+        directory.path(),
+        r#"{"next_request_at":5000,"next_progress_at":9000,"blocked_until":7000}"#,
+    );
+    let coordinator = RequestCoordinator::at_root(directory.path().to_path_buf());
+    assert!(deferred(6_000, &coordinator, 1_000));
+    coordinator
+        .execute_with_clock(RequestKind::Input, || Ok(7_000), |_| Ok(()))
+        .unwrap();
+    // Only the request deadline advances; the later saved deadlines stay as written.
+    let state = read_state(directory.path());
+    assert_eq!(state["next_request_at"], 7_180);
+    assert_eq!(state["next_progress_at"], 9_000);
+    assert_eq!(state["blocked_until"], 7_000);
+
+    let directory = tempdir().unwrap();
+    write_state(
+        directory.path(),
+        r#"{"next_request_at":9000,"next_progress_at":0,"blocked_until":0}"#,
+    );
+    let coordinator = RequestCoordinator::at_root(directory.path().to_path_buf());
+    coordinator
+        .execute_with_clock(RequestKind::Input, || Ok(9_000), |_| Ok(()))
+        .unwrap();
+    assert_eq!(read_state(directory.path())["next_request_at"], 9_180);
 }
