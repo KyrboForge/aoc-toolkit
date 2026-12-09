@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - uses: KyrboForge/actions/setup-rust@69d4f74d0eceaa6c27711b123765ecb08b29bbaa # main
+      - uses: KyrboForge/actions/setup-rust@57d5145f9adff746dfbaa9ccb50c053566029a91 # main
         with:
           components: rustfmt,clippy
           cache: 'false'
@@ -95,7 +95,7 @@ jobs:
 
       - name: Create narrowly scoped release token
         id: app-token
-        uses: KyrboForge/actions/release-token@69d4f74d0eceaa6c27711b123765ecb08b29bbaa # main
+        uses: KyrboForge/actions/release-token@57d5145f9adff746dfbaa9ccb50c053566029a91 # main
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
