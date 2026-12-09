@@ -44,13 +44,36 @@ jobs:
       asset-prefix: aoc-toolkit-${{ github.ref_name }}
       runner-overrides: ${{ vars.RELEASE_RUNNERS || '{}' }}
       tests-already-validated: true
+      third-party-notices: required
+      third-party-notices-config: .github/about.toml
       extra-files: |
         README.md
         LICENSE
 
+  verify-notices:
+    name: Verify third-party notices in archives
+    needs: build
+    runs-on: ${{ vars.RELEASE_LINUX_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/release-dist
+          merge-multiple: true
+      - uses: KyrboForge/actions/verify-release-assets@69d4f74d0eceaa6c27711b123765ecb08b29bbaa # main
+        with:
+          directory: ${{ runner.temp }}/release-dist
+          count: '6'
+      - run: .github/scripts/verify-release-notices.sh "$RUNNER_TEMP/release-dist" "$GITHUB_WORKSPACE"
+
   publish-release:
     name: Publish to crates.io and GitHub
-    needs: build
+    needs: [build, verify-notices]
     runs-on: ${{ vars.RELEASE_LINUX_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 30
     environment: release
