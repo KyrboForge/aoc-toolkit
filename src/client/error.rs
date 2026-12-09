@@ -40,6 +40,13 @@ pub enum ClientError {
     )]
     BulkInputMissing { year: usize, day: usize },
 
+    #[cfg(feature = "cli")]
+    #[error(
+        "Not attempted: aoc fetch --all downloads one input per invocation; \
+         run it again to fetch the next missing day"
+    )]
+    BulkInputDeferred { year: usize, day: usize },
+
     #[error("Advent of Code request rate limit exceeded")]
     RateLimited,
 

@@ -33,7 +33,10 @@ Before a CLI POST, the toolkit checks that the current token and its local
 account binding still match the session used for review. A changed or
 unreadable session or binding requires a new review. The TUI resolves the
 session again for the send and rejects a different account ID. Its review
-currently does not detect replacement of the token for the same account.
+currently does not detect replacement of the token for the same account. This
+is tracked as an activation blocker for live submission ([#89], see the
+[activation plan](submission-activation.md)); it has no effect while live
+submission is disabled.
 
 ## Local policy and history
 
@@ -197,3 +200,4 @@ submission or record it as unknown.
 
 [#61]: https://github.com/KyrboForge/aoc-toolkit/issues/61
 [#64]: https://github.com/KyrboForge/aoc-toolkit/issues/64
+[#89]: https://github.com/KyrboForge/aoc-toolkit/issues/89

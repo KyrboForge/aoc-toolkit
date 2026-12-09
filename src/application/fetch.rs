@@ -145,6 +145,11 @@ pub(crate) fn execute_bulk(
     if let Some(&(year, day)) = missing.first() {
         confirm(&missing)?;
         reports.push(fetch_one(store, year, day, false));
+        reports.extend(missing[1..].iter().map(|&(year, day)| FetchReport {
+            year,
+            day,
+            outcome: Err(ClientError::BulkInputDeferred { year, day }),
+        }));
         reports.sort_unstable_by_key(|report| (report.year, report.day));
     }
     Ok(reports)

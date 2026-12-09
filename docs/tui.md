@@ -99,7 +99,7 @@ benchmark field.
 | Dashboard and Puzzles | `Tab` / `Shift+Tab` | Switch screen |
 | | `r` | Run both parts (dashboard, day list) |
 | | `n`, then `y` | Create and register a solver; any other key cancels |
-| | `f` / `F` | Fetch input / force refresh it |
+| | `f` / `F` | Fetch the selected day's input / force refresh it (one day, never bulk; request limits apply) |
 | | `o` | Open the puzzle in the browser |
 | | `u` / `s` | Reload the project / sync verified stars |
 | | `b` | Benchmark workspace |

@@ -718,11 +718,13 @@ fn fetches_complete_cached_edition() {
         assert_stdout_contains(&output, &format!("2025 / Day {day:02} — Cached"));
     }
 
-    assert_stdout_contains(&output, "Cached     : 12");
+    assert_stdout_contains(&output, "Cached        : 12");
 
-    assert_stdout_contains(&output, "Downloaded : 0");
+    assert_stdout_contains(&output, "Downloaded    : 0");
 
-    assert_stdout_contains(&output, "Failed     : 0");
+    assert_stdout_contains(&output, "Failed        : 0");
+
+    assert_stdout_contains(&output, "Not attempted : 0");
 
     assert!(!cache.join("download.lock").exists());
     assert!(!root.join("inputs").exists());
@@ -1254,4 +1256,64 @@ fn bulk_fetch_lists_missing_inputs_and_refuses_a_non_terminal() {
         std::io::ErrorKind::WouldBlock
     );
     assert!(!unverified_cache.join("download.lock").exists());
+}
+
+fn bulk_fetch_without_requests(cache: &Path, cached_days: &[usize]) -> Output {
+    let directory = tempdir().unwrap();
+    prepare_cache(cache);
+    for &day in cached_days {
+        cache_input(cache, 2025, day, "cached-input");
+    }
+    let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    proxy.set_nonblocking(true).unwrap();
+    let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
+    let output = aoc_command(directory.path(), cache)
+        .env("HTTPS_PROXY", &proxy_url)
+        .env("https_proxy", &proxy_url)
+        .args(["fetch", "--year", "2025", "--all"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        proxy.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    output
+}
+
+#[test]
+fn bulk_fetch_cold_cache_lists_every_missing_day_and_fails_without_requests() {
+    let directory = tempdir().unwrap();
+    let output = bulk_fetch_without_requests(&directory.path().join("cache"), &[]);
+
+    assert!(!output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for day in 1..=12 {
+        assert!(stdout.contains(&format!("2025 / Day {day:02}")), "{stdout}");
+    }
+    assert_failure(&output, "interactive terminal");
+}
+
+#[test]
+fn bulk_fetch_partial_cache_lists_only_missing_days_and_fails_without_requests() {
+    let directory = tempdir().unwrap();
+    let output = bulk_fetch_without_requests(&directory.path().join("cache"), &[1, 2]);
+
+    assert!(!output.status.success());
+    assert_stdout_contains(&output, "Missing inputs");
+    assert_stdout_contains(&output, "2025 / Day 03");
+    assert_stdout_excludes(&output, "2025 / Day 01");
+    assert_stdout_excludes(&output, "2025 / Day 02");
+    assert_failure(&output, "interactive terminal");
+}
+
+#[test]
+fn bulk_fetch_with_everything_cached_needs_no_confirmation_or_requests() {
+    let directory = tempdir().unwrap();
+    let all: Vec<usize> = (1..=12).collect();
+    let output = bulk_fetch_without_requests(&directory.path().join("cache"), &all);
+
+    assert_success(&output);
+    assert_stdout_contains(&output, "Cached        : 12");
+    assert_stdout_contains(&output, "Not attempted : 0");
+    assert_stdout_excludes(&output, "Missing inputs");
 }

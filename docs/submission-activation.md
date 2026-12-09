@@ -13,7 +13,8 @@ evidence listed here, reviewed by the maintainer, and it can be reversed.
 
 | Condition | State |
 | --- | --- |
-| Approved, monitored public maintainer contact in the User-Agent of every request ([#107]) | **Missing.** No approved contact exists. The `release_contact` test stays ignored and failing by design. |
+| Approved, monitored public maintainer contact in the User-Agent of every request ([#107]) | **Missing.** No approved contact exists, and none is invented or substituted. The build-time check validates the contact's *format* only (a plausible public address or URL, not a private-looking or placeholder one). Format validation is not evidence that anyone reads the contact; only the maintainer can establish that. The `release_contact` test stays ignored and failing by design. |
+| TUI binds the reviewed session to the send ([#89]) | **Blocker, open.** The CLI send rechecks the reviewed token and account binding before the POST. The TUI Prepare and Send steps each resolve their own session (`src/cli/commands/tui/submission.rs`), so it rejects a different account ID but not a same-account token rotation between review and Send. Harmless while the gate is closed; activation must not proceed until it is fixed and tested (see below). |
 | Current Advent of Code rules support programmatic submission | **Not established.** The About page contains no automation rules. The community automation FAQ could not be read from the official site in this review, only through third-party excerpts, and no official text on programmatic submission was found. A maintainer must read the official FAQ and decide. |
 | One real, deliberate, maintainer-run validation ([live validation](live-validation.md)) | **Not performed.** It is manual and maintainer-only. Agents and CI never run it. |
 | Independent review of the submission code path | **Not performed.** |
@@ -69,20 +70,32 @@ A single later PR, reviewed by the maintainer, changes only the following.
    [responsible automation](responsible-automation.md), the
    [release qualification](release-qualification.md) blockers and the README
    only after the gate changes, so docs never claim more than the build does.
-6. **Interface.** TUI changes are coordinated with #89.
+6. **Interface.** TUI changes are coordinated with #89. This PR does not edit
+   the TUI submission code, to avoid overlapping #89's worktree. The TUI
+   session-binding fix is an **activation blocker** owned by #89 (or a
+   follow-up agreed with it), with these tests required before activation:
+   - Prepare with token A, rotate to token B for the same account, then Send:
+     no POST, and the user must review again.
+   - Prepare for account X, switch to account Y, then Send: no POST (the
+     existing account-ID rejection, kept as a regression).
+   - An unreadable or removed session or binding between review and Send: no
+     POST.
+   - The TUI and CLI paths share one binding check, not two copies.
 
 ## Preconditions (all required, in order)
 
-1. The maintainer supplies an approved monitored contact; the User-Agent
-   carries it on every network path for prebuilt releases and `cargo install`.
-2. The maintainer reads the official Advent of Code automation guidance and
+1. The maintainer supplies an approved monitored contact and confirms it is
+   monitored (format validation does not prove it); the User-Agent carries it
+   on every network path for prebuilt releases and `cargo install`.
+2. The TUI session-binding blocker above is fixed and tested.
+3. The maintainer reads the official Advent of Code automation guidance and
    records, in the PR, that programmatic submission is acceptable. Anything
    short of that is a NO-GO.
-3. The maintainer completes [live validation](live-validation.md) on a
+4. The maintainer completes [live validation](live-validation.md) on a
    non-final puzzle they solved themselves and posts the redacted record.
-4. An independent reviewer (not the author) reviews the submission path and the
+5. An independent reviewer (not the author) reviews the submission path and the
    gate change, including the threat that a release build submits unexpectedly.
-5. CI is green with only mocked transport.
+6. CI is green with only mocked transport.
 
 ## Reversal plan
 
@@ -95,6 +108,7 @@ A single later PR, reviewed by the maintainer, changes only the following.
 - A server rate limit or an unfinished-request marker is handled by the shared
   coordinator and `aoc recover-requests`, not by retrying.
 
+[#89]: https://github.com/KyrboForge/aoc-toolkit/issues/89
 [#105]: https://github.com/KyrboForge/aoc-toolkit/issues/105
 [#106]: https://github.com/KyrboForge/aoc-toolkit/issues/106
 [#107]: https://github.com/KyrboForge/aoc-toolkit/issues/107

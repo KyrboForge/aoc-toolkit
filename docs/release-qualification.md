@@ -135,7 +135,7 @@ All tests use synthetic data and mocked transports. No real credential store ent
 | Answer-bearing execution reports | PASS after fix on Unix | Reports are created owner-only (0600) in a searchable directory (`answer_reports_are_private_in_a_searchable_directory`). Windows relies on the default ACLs of the temporary directory; NOT VERIFIED. |
 | Optional GitHub Actions privacy example | PASS (mock) | The example installs a pinned commit that has the filename and UTF-16 checks, because the published beta lacks them, and runs from a temporary directory. Exercised with synthetic data only. Must be re-pinned to the release before the tag. |
 | Per-input negative cache (#63) | PASS (mock) | Only an unlock 404 with the exact AoC message, as one or two lines, is stored. It is keyed by account, year and day and expires after five minutes, or at the puzzle's unlock time if that comes sooner. Generic 404, 401/403, redirects, 429, 5xx and transport errors are never stored, `--force` bypasses it and a stored input is never overwritten. Request counts in `src/client/inputs/tests.rs` use a local test server and a fixed clock. The exact live wording is NOT VERIFIED; a mismatch fails safe by storing nothing. |
-| Bulk fetch and multi-day runs (#63) | PASS (mock) | `aoc fetch --all` lists missing inputs, needs a verified local account, a terminal and a typed `yes`, and downloads at most one missing day per invocation. Non-interactive use fails closed. Multi-day `run` and `bench` use cached inputs only and report the missing days; single-day `run`, `watch` and `fetch` are unchanged (`tests/cli_workflow.rs`). |
+| Bulk fetch and multi-day runs (#63) | PASS (mock) | `aoc fetch --all` lists missing inputs, needs a verified local account, a terminal and a typed `yes`, and downloads at most one missing day per invocation. Every other missing day is reported as not attempted, the summary counts cached, downloaded, failed and not-attempted days, and the exit status is 0 only if every selected day is cached or downloaded. Non-interactive use and a declined confirmation fail closed with no request. Process-level regression tests cover cold, partially cached and all-cached runs; the one allowed download and the declined confirmation are covered at unit level, because the CLI cannot be pointed at the in-process server and there is no pty helper. Multi-day `run` and `bench` use cached inputs only and report the missing days; single-day `run`, `watch` and `fetch` are unchanged (`tests/cli_workflow.rs`). |
 | User-Agent on every network path | PASS (mock) | Wire-capture tests cover input, calendar, authentication check and submission requests. The contact is present only when valid; with none the stock agent is sent (`src/client/http/tests/contact_headers.rs`). |
 | Ignore patterns, agent instructions, packaged files, fixtures | PASS | |
 | Browser extension | PASS (code) | Requests only `nativeMessaging`; desktop registration NOT VERIFIED. |
@@ -186,16 +186,17 @@ Interactive TUI startup and shutdown: NOT VERIFIED (maintainer dogfooding).
 
 ## Test results
 
-Local, macOS ARM64, on the tree of the pull request for #107 and #108:
+Local, macOS ARM64, on the pull request branch merged with `origin/main` (79bc0e3, current at the time of this run). Platform CI results are separate evidence and are read from the pull request checks, not from this table:
 
 | Command | Result |
 | --- | --- |
 | `cargo fmt-check`, `lint`, `lint-core`, `lint-client`, `lint-runner`, `lint-cli` | PASS |
 | `cargo check-all` | PASS |
-| `cargo test-all` | PASS: 786 passed, 6 ignored |
-| `cargo test-core` / `test-client` / `test-runner` / `test-cli` | PASS: 3 / 106 (1 ignored) / 55 / 551 (4 ignored) passed |
+| `cargo test-all` | PASS: 790 passed, 6 ignored |
+| `cargo test-core` / `test-client` / `test-runner` / `test-cli` | PASS: 3 / 106 (1 ignored) / 55 / 552 (4 ignored) passed |
 | `cargo test-scaffold` | PASS: 32 passed |
 | `cargo package --locked --allow-dirty` | PASS: verification build succeeded; contents scanned for credential-like and private file names |
+| Per-ref pre-push audit | PASS | Each updated ref is scanned against its own remote tip only, so another ref's old tip cannot hide a commit (`pre_push_does_not_let_another_refs_old_tip_hide_a_commit_in_this_refs_range` and the existing new-ref, delete and force-rewrite cases in `tests/privacy.rs`). |
 | Release build with `--cfg aoc_live_submission` | PASS: fails with the expected compile error |
 | `cargo test --lib release_contact -- --ignored` | Fails with `BLOCKED (#107)`, as intended until a contact is approved |
 

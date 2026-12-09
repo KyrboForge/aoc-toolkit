@@ -112,9 +112,13 @@ mod tests {
         .unwrap();
         let prompt = String::from_utf8(output).unwrap();
         assert!(prompt.contains("Download 2025 / Day 02"));
-        assert_eq!(reports.len(), 2);
+        assert_eq!(reports.len(), 3);
         assert!(matches!(reports[0].outcome, Ok(InputSource::Cached)));
         assert!(matches!(reports[1].outcome, Ok(InputSource::Downloaded)));
+        assert!(matches!(
+            reports[2].outcome,
+            Err(ClientError::BulkInputDeferred { day: 3, .. })
+        ));
         assert_eq!(server.requests(), ["GET /2025/day/2/input HTTP/1.1"]);
 
         let reports = fetch::execute_bulk(&mut store, &DAYS, |missing| {
@@ -139,8 +143,17 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(reports.len(), 1);
-        assert!(reports[0].outcome.is_err());
+        assert_eq!(reports.len(), 3);
+        assert!(matches!(
+            reports[0].outcome,
+            Err(ClientError::UnexpectedStatus(_))
+        ));
+        for (report, day) in reports[1..].iter().zip([2, 3]) {
+            assert!(matches!(
+                report.outcome,
+                Err(ClientError::BulkInputDeferred { year: 2025, day: d }) if d == day
+            ));
+        }
         assert_eq!(server.requests(), ["GET /2025/day/1/input HTTP/1.1"]);
     }
 }

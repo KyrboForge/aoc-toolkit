@@ -426,6 +426,30 @@ fn pre_push_does_not_exclude_a_new_ref_history_using_other_ref_updates() {
 }
 
 #[test]
+fn pre_push_does_not_let_another_refs_old_tip_hide_a_commit_in_this_refs_range() {
+    let repo = Repo::new();
+    repo.put("README.md", "root");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "root"]);
+    let root = repo.git(&["rev-parse", "HEAD"]);
+    repo.put("private/input.txt", "synthetic");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "add"]);
+    let old = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["rm", "-q", "--", "private/input.txt"]);
+    repo.git(&["commit", "-qm", "remove"]);
+    let tip = repo.git(&["rev-parse", "HEAD"]);
+
+    // Ref `a` already has `old` on the remote; ref `b` does not, so the commit
+    // that added the file is new for `b` even though `a`'s base contains it.
+    let updates =
+        format!("refs/heads/a {tip} refs/heads/a {old}\nrefs/heads/b {tip} refs/heads/b {root}\n");
+    let command = repo.aoc(&["privacy", "audit", "--pre-push", "origin"]);
+    let output = with_input(command, updates.as_bytes());
+    findings(&output, &["private/input.txt", &old[..7]]);
+}
+
+#[test]
 fn pre_push_audits_a_blob_introduced_by_a_merge() {
     let repo = Repo::new();
     repo.put("base", "base");
