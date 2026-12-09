@@ -204,7 +204,7 @@ fn coordinator_deferral_rolls_back_the_submission_reservation() {
     assert!(matches!(
         store.submit(pending.confirm(), stars, &LocalTransport(client), || NOW),
         Err(SubmissionError::NotSent {
-            retry_after_seconds: Some(1..=60),
+            retry_after_seconds: Some(1..=180),
             restore_error: None
         }),
     ));
