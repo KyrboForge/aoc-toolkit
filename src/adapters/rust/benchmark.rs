@@ -282,6 +282,10 @@ profile = "dev"
         use std::time::Instant;
 
         const VERSION: &str = "rustc 1.2.3 (abc 2000-01-01)";
+        // The PID file appears atomically, so its presence means it is complete.
+        const PROCESS_TREE: &str = "sleep 60 &\necho $! > ../pid.tmp\nmv ../pid.tmp ../pid\nwait";
+        // Generous: a loaded machine can take over a second to start the shell.
+        const STARTUP_LIMIT: Duration = Duration::from_secs(5);
 
         struct Fixture {
             dir: tempfile::TempDir,
@@ -410,8 +414,8 @@ profile = "dev"
 
         #[test]
         fn timeout_kills_and_reaps_the_process_tree() {
-            let fixture = Fixture::new("sleep 60 &\necho $! > ../pid\nwait");
-            let outcome = fixture.run(&AtomicBool::new(false), Duration::from_millis(300));
+            let fixture = Fixture::new(PROCESS_TREE);
+            let outcome = fixture.run(&AtomicBool::new(false), STARTUP_LIMIT);
             assert_eq!(
                 outcome,
                 Metadata::Unavailable(MetadataUnavailableReason::TimedOut)
@@ -425,12 +429,15 @@ profile = "dev"
 
         #[test]
         fn cancellation_aborts_promptly_and_reaps_the_process_tree() {
-            let fixture = Fixture::new("sleep 60 &\necho $! > ../pid\nwait");
+            let fixture = Fixture::new(PROCESS_TREE);
             let cancelled = AtomicBool::new(false);
             let started = Instant::now();
             let outcome = std::thread::scope(|scope| {
                 scope.spawn(|| {
-                    std::thread::sleep(Duration::from_millis(300));
+                    let pid = fixture.dir.path().join("pid");
+                    while !pid.is_file() && started.elapsed() < STARTUP_LIMIT {
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
                     cancelled.store(true, Ordering::Relaxed);
                 });
                 fixture.run(&cancelled, Duration::from_secs(60))

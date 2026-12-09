@@ -227,10 +227,15 @@ fn main() {
     fn fake_project(directory: &Path) -> Project {
         let root = directory.join("project");
         fs::create_dir_all(root.join("src")).unwrap();
+        // Cargo can share a target directory across these otherwise isolated projects.
+        let fixture = directory.file_name().unwrap().to_str().unwrap();
+        let package = format!("synthetic-runner-{}", fixture.trim_start_matches('.'));
         fs::write(
             root.join("Cargo.toml"),
-            "[package]\nname = \"synthetic-runner\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
-             [workspace]\n",
+            format!(
+                "[package]\nname = \"{package}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+                 [workspace]\n"
+            ),
         )
         .unwrap();
         fs::write(root.join("src/main.rs"), FAKE_RUNNER).unwrap();
