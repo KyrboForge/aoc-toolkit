@@ -4,7 +4,7 @@ The package and executable share one SemVer version. A version tag (vX.Y.Z) must
 
 ## What is enforced and where
 
-Audited read-only on 2026-12-09. `tests/release_workflow_policy.rs` checks the structure of the checked-in release workflows (triggers, job `needs` chain, permissions, environments); its CI result is PENDING in the [release qualification](release-qualification.md). In the workflow files, `release.yml` triggers only on `v*` tags; only `publish-release` has `contents: write` and `id-token: write` and uses `environment: release`; *Prepare release* is dispatch-only, main-only and uses `environment: release-prepare`.
+Audited read-only on 2026-12-09. `tests/release_workflow_policy.rs` checks the structure of the checked-in release workflows (triggers, job `needs` chain, what `ci`, `build` and `verify-notices` execute, permissions, environments); its CI result is PENDING in the [release qualification](release-qualification.md). In the workflow files, `release.yml` triggers only on `v*` tags; only `publish-release` has `contents: write` and `id-token: write` and uses `environment: release`; *Prepare release* is dispatch-only, main-only and uses `environment: release-prepare`.
 
 What these checks do not show: which workflow files can read the Release App key. The checked-in workflows reference it only in *Prepare release* and in the `update-homebrew-tap` job of `release.yml`, but that is a property of today's files, not an access control. See [Release App key](#release-app-key-capability-and-residual-risk).
 

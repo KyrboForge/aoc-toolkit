@@ -185,6 +185,7 @@ fn check_release(wf: &Yaml) -> Result<(), Vec<String>> {
     let mut errs = vec![];
     check_triggers(wf, &mut errs);
     check_graph(wf, &mut errs);
+    check_execution(wf, &mut errs);
     check_conditions(wf, &mut errs);
     check_publish_order(wf, &mut errs);
     check_exact_tag(wf, &mut errs);
@@ -242,6 +243,72 @@ fn check_graph(wf: &Yaml, errs: &mut Vec<String>) {
         if !anc.contains(dep) {
             errs.push(format!("publish-release must transitively depend on {dep}"));
         }
+    }
+}
+
+fn check_execution(wf: &Yaml, errs: &mut Vec<String>) {
+    // 3b. What the jobs execute, not just how they are wired.
+    let ci = get(jobs(wf), "ci")
+        .and_then(|j| get(j, "uses"))
+        .and_then(Yaml::as_str);
+    if ci != Some("./.github/workflows/ci.yml") {
+        errs.push(format!(
+            "ci.uses must be ./.github/workflows/ci.yml, found {ci:?}"
+        ));
+    }
+
+    let build = get(jobs(wf), "build");
+    let b_uses = build.and_then(|j| get(j, "uses")).and_then(Yaml::as_str);
+    let pinned = b_uses
+        .and_then(|u| u.strip_prefix("KyrboForge/actions/.github/workflows/rust-release.yml@"))
+        .is_some_and(|r| r.len() == 40 && r.bytes().all(|c| c.is_ascii_hexdigit()));
+    if !pinned {
+        errs.push(format!(
+            "build.uses must be KyrboForge/actions/.github/workflows/rust-release.yml@<40-hex sha>, found {b_uses:?}"
+        ));
+    }
+    for (k, want) in [
+        ("binary", "aoc"),
+        ("tests-already-validated", "true"),
+        ("third-party-notices", "required"),
+        ("third-party-notices-config", ".github/about.toml"),
+    ] {
+        let got = build
+            .and_then(|j| get(j, "with"))
+            .and_then(|w| get(w, k))
+            .and_then(text);
+        if got.as_deref() != Some(want) {
+            errs.push(format!("build.with.{k} must be {want:?}, found {got:?}"));
+        }
+    }
+
+    let Some(vn) = get(jobs(wf), "verify-notices") else {
+        return; // reported by check_graph
+    };
+    let s = steps(vn);
+    let dir = s.get(1).and_then(|st| with(st, "path")).and_then(text);
+    let ok = s.len() == 4
+        && uses(&s[0]) == "actions/checkout"
+        && uses(&s[1]) == "actions/download-artifact"
+        && dir.is_some()
+        && with(&s[1], "merge-multiple").and_then(text).as_deref() == Some("true")
+        && is_action(&s[2], "verify-release-assets")
+        && with(&s[2], "count").and_then(text).as_deref() == Some("6")
+        && with(&s[2], "directory").and_then(text) == dir
+        && get(&s[3], "run").and_then(Yaml::as_str).is_some_and(|r| {
+            r.split_whitespace().collect::<Vec<_>>()
+                == [
+                    ".github/scripts/verify-release-notices.sh",
+                    "\"$RUNNER_TEMP/release-dist\"",
+                    "\"$GITHUB_WORKSPACE\"",
+                ]
+        });
+    if !ok {
+        errs.push(
+            "verify-notices steps must be, in order: checkout, download-artifact (path, merge-multiple), \
+             verify-release-assets (count 6, same directory), run verify-release-notices.sh with release-dist and workspace"
+                .into(),
+        );
     }
 }
 
@@ -632,6 +699,118 @@ fn parser_keeps_on_as_string_key() {
         get(&real("release.yml"), "on").is_some(),
         "YAML 1.2: `on` is a string key"
     );
+}
+
+fn set_in(y: &mut Yaml, section: &str, k: &str, v: Yaml) {
+    set(get_mut(y, section).unwrap(), k, v);
+}
+
+fn verify_step(wf: &mut Yaml, i: usize) -> &mut Yaml {
+    let Some(Yaml::Array(s)) = get_mut(job_mut(wf, "verify-notices"), "steps") else {
+        panic!("no steps");
+    };
+    &mut s[i]
+}
+
+fn verify_steps(wf: &mut Yaml) -> &mut Vec<Yaml> {
+    let Some(Yaml::Array(s)) = get_mut(job_mut(wf, "verify-notices"), "steps") else {
+        panic!("no steps");
+    };
+    s
+}
+
+#[test]
+fn rejects_ci_replaced_with_other_workflow() {
+    for other in [
+        "./.github/workflows/other.yml",
+        "evil/repo/.github/workflows/ci.yml@main",
+    ] {
+        let mut wf = real("release.yml");
+        set(job_mut(&mut wf, "ci"), "uses", key(other));
+        assert_err(check_release(&wf), "ci.uses");
+    }
+}
+
+#[test]
+fn rejects_build_replaced_with_other_workflow() {
+    for other in [
+        "evil/actions/.github/workflows/rust-release.yml@d655039dfeeb8329adefefe7138fbc9fb5a45554",
+        "KyrboForge/actions/.github/workflows/other.yml@d655039dfeeb8329adefefe7138fbc9fb5a45554",
+        "KyrboForge/actions/.github/workflows/rust-release.yml@main",
+    ] {
+        let mut wf = real("release.yml");
+        set(job_mut(&mut wf, "build"), "uses", key(other));
+        assert_err(check_release(&wf), "build.uses");
+    }
+}
+
+#[test]
+fn rejects_build_without_required_notices() {
+    let mut wf = real("release.yml");
+    get_mut(job_mut(&mut wf, "build"), "with")
+        .unwrap()
+        .as_mut_hash()
+        .unwrap()
+        .remove(&key("third-party-notices"));
+    assert_err(check_release(&wf), "build.with.third-party-notices");
+}
+
+#[test]
+fn rejects_build_with_optional_notices_or_changed_inputs() {
+    for (k, v) in [
+        ("third-party-notices", "optional"),
+        ("third-party-notices-config", "other.toml"),
+        ("binary", "other"),
+        ("tests-already-validated", "false"),
+    ] {
+        let mut wf = real("release.yml");
+        set_in(job_mut(&mut wf, "build"), "with", k, key(v));
+        assert_err(check_release(&wf), &format!("build.with.{k}"));
+    }
+}
+
+#[test]
+fn rejects_verify_notices_without_run_step() {
+    let mut wf = real("release.yml");
+    verify_steps(&mut wf).pop();
+    assert_err(check_release(&wf), "verify-notices steps");
+}
+
+#[test]
+fn rejects_verify_notices_with_replaced_script() {
+    for run in [
+        "true",
+        ".github/scripts/other.sh \"$RUNNER_TEMP/release-dist\" \"$GITHUB_WORKSPACE\"",
+    ] {
+        let mut wf = real("release.yml");
+        set(verify_step(&mut wf, 3), "run", key(run));
+        assert_err(check_release(&wf), "verify-notices steps");
+    }
+}
+
+#[test]
+fn rejects_verify_notices_without_download_or_asset_check() {
+    for i in [1, 2] {
+        let mut wf = real("release.yml");
+        verify_steps(&mut wf).remove(i);
+        assert_err(check_release(&wf), "verify-notices steps");
+    }
+}
+
+#[test]
+fn rejects_verify_notices_with_changed_asset_count_or_directory() {
+    for (k, v) in [("count", "5"), ("directory", "elsewhere")] {
+        let mut wf = real("release.yml");
+        set_in(verify_step(&mut wf, 2), "with", k, key(v));
+        assert_err(check_release(&wf), "verify-notices steps");
+    }
+}
+
+#[test]
+fn rejects_verify_notices_run_before_download() {
+    let mut wf = real("release.yml");
+    verify_steps(&mut wf).swap(1, 3);
+    assert_err(check_release(&wf), "verify-notices steps");
 }
 
 #[test]
