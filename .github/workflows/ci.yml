@@ -3,6 +3,26 @@ name: CI
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      benchmark-platform:
+        description: Optional single native platform for a benchmark; all warms normal CI caches
+        type: choice
+        options: [all, ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025, windows-11-arm]
+        default: all
+      benchmark-cache:
+        description: Cold Cargo target or restore existing dependency cache (read only); compiler cache has its own scope
+        type: choice
+        options: [cold, warm]
+        default: warm
+      benchmark-mode:
+        description: Test engine for single-platform benchmark only; normal CI uses nextest
+        type: choice
+        options: [cargo, nextest, cargo-sccache, nextest-sccache]
+        default: nextest
+      benchmark-runner:
+        description: Provisioned runner label for selected benchmark platform (empty uses the default)
+        type: string
+        default: ''
   workflow_call:
 
 permissions:
@@ -11,6 +31,11 @@ concurrency:
   group: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')) && format('ci-ref-{0}', github.ref) || format('ci-run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
 jobs:
+  routes:
+    uses: KyrboForge/actions/.github/workflows/rust-runner-routing.yml@d655039dfeeb8329adefefe7138fbc9fb5a45554 # main
+    with:
+      overrides: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && format('{{{0}:{1}}}', toJSON(inputs.benchmark-platform), toJSON(inputs.benchmark-runner || inputs.benchmark-platform)) || '{}' }}
+
   platform-matrix:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -23,11 +48,14 @@ jobs:
           persist-credentials: false
       - uses: KyrboForge/actions/rust-change-detection@d655039dfeeb8329adefefe7138fbc9fb5a45554 # main
         id: select
+        with:
+          platforms: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && format('[{0}]', toJSON(inputs.benchmark-platform)) || '["ubuntu-24.04","ubuntu-24.04-arm","macos-15","macos-15-intel","windows-2025","windows-11-arm"]' }}
       - uses: KyrboForge/actions/actionlint@d655039dfeeb8329adefefe7138fbc9fb5a45554 # main
 
   quality:
+    needs: routes
     name: Quality / ${{ matrix.check }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ fromJSON(needs.routes.outputs.ci)['ubuntu-26.04'] || 'ubuntu-26.04' }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -41,12 +69,14 @@ jobs:
         with:
           components: rustfmt,clippy
           cache: ${{ matrix.check != 'fmt-check' }}
+          cache-policy: trusted
           cache-key: ${{ matrix.check }}
       - run: cargo +stable ${{ matrix.check }}
 
   features:
+    needs: routes
     name: Features / ${{ matrix.features }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ fromJSON(needs.routes.outputs.ci)['ubuntu-26.04'] || 'ubuntu-26.04' }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -68,14 +98,25 @@ jobs:
           persist-credentials: false
       - uses: KyrboForge/actions/setup-rust@d655039dfeeb8329adefefe7138fbc9fb5a45554 # main
         with:
+          cache-policy: trusted
           cache-key: features-${{ matrix.features }}
-      - name: Test
-        run: cargo +stable test --locked ${{ matrix.args }}
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Test feature configuration and doctests
+        shell: bash
+        env:
+          FEATURE_ARGS: ${{ matrix.args }}
+        run: |
+          set -euo pipefail
+          read -r -a feature_args <<< "$FEATURE_ARGS"
+          cargo +stable nextest run --locked --no-fail-fast --ignore-default-filter --no-tests=fail "${feature_args[@]}"
+          cargo +stable test --locked --doc "${feature_args[@]}"
 
   platforms:
-    needs: platform-matrix
+    needs: [platform-matrix, routes]
     name: Platform / ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ fromJSON(needs.routes.outputs.ci)[matrix.os] || matrix.os }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -87,7 +128,60 @@ jobs:
           persist-credentials: false
       - uses: KyrboForge/actions/setup-rust@d655039dfeeb8329adefefe7138fbc9fb5a45554 # main
         with:
-          cache-key: platform-${{ matrix.os }}
+          # Match the historical platform-<os>-platforms namespace on native
+          # default runners. Only alternate runners and experimental compiler
+          # wrappers get a new scope. Preserve warm caches across migration.
+          # PRs and tags restore only; default-branch maintenance can write.
+          cache-policy: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && (inputs.benchmark-cache == 'cold' && 'disabled' || 'restore-only') || 'trusted' }}
+          shared-cache-key: platform-${{ matrix.os }}
+          cache-key: ${{ format('platforms{0}{1}', (fromJSON(needs.routes.outputs.ci)[matrix.os] || matrix.os) != matrix.os && format('-{0}', fromJSON(needs.routes.outputs.ci)[matrix.os]) || '', github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && endsWith(inputs.benchmark-mode, '-sccache') && '-sccache' || '') }}
+      - if: github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && endsWith(inputs.benchmark-mode, '-sccache') && runner.os == 'Windows'
+        name: Reject unsupported Windows compiler-cache benchmark
+        shell: bash
+        run: |
+          echo "::error::AoC Windows fixtures isolate the user configuration directory; sccache is not supported in these tests."
+          exit 1
+      # Compiler cache is experimental here, not part of required CI.
+      - if: github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && endsWith(inputs.benchmark-mode, '-sccache') && runner.os != 'Windows'
+        id: compiler-cache
+        uses: KyrboForge/actions/setup-sccache@d655039dfeeb8329adefefe7138fbc9fb5a45554 # main
+        with:
+          cache-policy: restore-only
+          scope: aoc-platform-${{ matrix.os }}-${{ fromJSON(needs.routes.outputs.ci)[matrix.os] || matrix.os }}
+      - if: github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && endsWith(inputs.benchmark-mode, '-sccache')
+        name: Verify experimental compiler cache is enabled
+        shell: bash
+        env:
+          ENABLED: ${{ steps.compiler-cache.outputs.enabled }}
+        run: |
+          [[ "$ENABLED" == true ]] || { echo "::error::Benchmark compiler cache was not enabled"; exit 1; }
+      - name: Verify native Rust host
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.os }}
+        run: |
+          set -euo pipefail
+          case "$PLATFORM" in
+            ubuntu-24.04) expected=x86_64-unknown-linux-gnu ;;
+            ubuntu-24.04-arm) expected=aarch64-unknown-linux-gnu ;;
+            macos-15) expected=aarch64-apple-darwin ;;
+            macos-15-intel) expected=x86_64-apple-darwin ;;
+            windows-2025) expected=x86_64-pc-windows-msvc ;;
+            windows-11-arm) expected=aarch64-pc-windows-msvc ;;
+            *) echo "::error::Unsupported platform"; exit 1 ;;
+          esac
+          actual=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
+          [[ "$actual" == "$expected" ]] || { echo "::error::Expected $expected, got $actual"; exit 1; }
+      - if: github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && inputs.benchmark-cache == 'cold'
+        name: Isolate cold benchmark target
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp="$RUNNER_TEMP"
+          if [[ "$RUNNER_OS" == Windows ]]; then temp=$(cygpath -u "$temp"); fi
+          target=$(mktemp -d "$temp/aoc-benchmark.XXXXXX")
+          if [[ "$RUNNER_OS" == Windows ]]; then target=$(cygpath -w "$target"); fi
+          printf 'CARGO_TARGET_DIR=%s\nCARGO_INCREMENTAL=0\n' "$target" >> "$GITHUB_ENV"
       - name: Check out the v1 project runner fixture
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -96,9 +190,24 @@ jobs:
           persist-credentials: false
       # The upgrade test builds this fixture offline against its own lockfile.
       - run: cargo +stable fetch --locked --manifest-path .test-fixtures/runner-v1/Cargo.toml
-      - run: cargo +stable test-all
+      - if: github.event_name != 'workflow_dispatch' || inputs.benchmark-platform == 'all' || startsWith(inputs.benchmark-mode, 'nextest')
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Run all-feature tests and doctests
+        shell: bash
         env:
           AOC_TOOLKIT_LEGACY_RUNNER_PATH: ${{ github.workspace }}/.test-fixtures/runner-v1
+          TEST_ENGINE: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && inputs.benchmark-mode || 'nextest' }}
+        run: |
+          set -euo pipefail
+          case "$TEST_ENGINE" in
+            cargo|cargo-sccache) cargo +stable test-all ;;
+            nextest|nextest-sccache)
+              cargo +stable nextest run --locked --all-features --no-fail-fast --ignore-default-filter --no-tests=fail
+              cargo +stable test --locked --all-features --doc ;;
+            *) echo "::error::Invalid test engine"; exit 1 ;;
+          esac
       # PRs exercise the CLI with the already built test-profile binary.
       # Main and manual runs additionally verify the release profile; tag runs skip it because release.yml builds and smoke-tests release binaries.
       - if: github.event_name == 'pull_request'
@@ -112,9 +221,15 @@ jobs:
       - if: github.event_name != 'pull_request' && github.ref_type != 'tag'
         run: cargo +stable run --locked --release --bin aoc -- --help
 
+      - if: ${{ always() && steps.compiler-cache.outputs.enabled == 'true' }}
+        name: Compiler cache statistics
+        shell: bash
+        run: sccache --show-stats || echo "::warning::Compiler cache statistics unavailable"
+
   package:
+    needs: routes
     name: Package verification
-    runs-on: ubuntu-26.04
+    runs-on: ${{ fromJSON(needs.routes.outputs.ci)['ubuntu-26.04'] || 'ubuntu-26.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -122,6 +237,7 @@ jobs:
           persist-credentials: false
       - uses: KyrboForge/actions/setup-rust@d655039dfeeb8329adefefe7138fbc9fb5a45554 # main
         with:
+          cache-policy: trusted
           cache-key: package
       - run: cargo +stable package --locked
       - name: Verify templates are packaged
@@ -154,7 +270,7 @@ jobs:
   ci-gate:
     name: CI Gate
     if: ${{ always() }}
-    needs: [platform-matrix, quality, features, platforms, package]
+    needs: [routes, platform-matrix, quality, features, platforms, package]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

@@ -33,11 +33,10 @@ jobs:
       - run: .github/scripts/test-verify-release-notices.sh
 
   build:
-    uses: KyrboForge/actions/.github/workflows/rust-release.yml@69d4f74d0eceaa6c27711b123765ecb08b29bbaa # main
+    uses: KyrboForge/actions/.github/workflows/rust-release.yml@d655039dfeeb8329adefefe7138fbc9fb5a45554 # main
     with:
       binary: aoc
       asset-prefix: aoc-toolkit-dry-run
-      runner-overrides: ${{ vars.RELEASE_RUNNERS || '{}' }}
       # The dry run checks packaging and notices, not tests: ci.yml tests every PR on the supported platforms.
       tests-already-validated: true
       third-party-notices: required
@@ -59,7 +58,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/release-dist
           merge-multiple: true
-      - uses: KyrboForge/actions/verify-release-assets@69d4f74d0eceaa6c27711b123765ecb08b29bbaa # main
+      - uses: KyrboForge/actions/verify-release-assets@d655039dfeeb8329adefefe7138fbc9fb5a45554 # main
         with:
           directory: ${{ runner.temp }}/release-dist
           count: '6'

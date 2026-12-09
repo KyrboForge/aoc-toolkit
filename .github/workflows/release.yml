@@ -42,7 +42,7 @@ jobs:
     with:
       binary: aoc
       asset-prefix: aoc-toolkit-${{ github.ref_name }}
-      runner-overrides: ${{ vars.RELEASE_RUNNERS || '{}' }}
+      cache-release: true
       tests-already-validated: true
       third-party-notices: required
       third-party-notices-config: .github/about.toml
@@ -65,7 +65,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/release-dist
           merge-multiple: true
-      - uses: KyrboForge/actions/verify-release-assets@69d4f74d0eceaa6c27711b123765ecb08b29bbaa # main
+      - uses: KyrboForge/actions/verify-release-assets@d655039dfeeb8329adefefe7138fbc9fb5a45554 # main
         with:
           directory: ${{ runner.temp }}/release-dist
           count: '6'

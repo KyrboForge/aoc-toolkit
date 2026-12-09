@@ -1,0 +1,12 @@
+name: Warm trusted release cache
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  warm-release:
+    uses: KyrboForge/actions/.github/workflows/rust-release.yml@d655039dfeeb8329adefefe7138fbc9fb5a45554 # main
+    with:
+      binary: aoc
+      asset-prefix: cache-warm-unused
+      warm-cache-only: true

@@ -1,0 +1,22 @@
+# nextest runs each test in its own process. Rust Mutex/OnceLock guards
+# inside the test binaries cannot protect shared Cargo fixture directories
+# across those processes. Keep shared fixture users mutually exclusive.
+[test-groups]
+protocol-fixtures = { max-threads = 1 }
+cli-fixtures = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = 'binary(=benchmark_protocol) & test(host_protocol::)'
+test-group = 'protocol-fixtures'
+
+# cli_workflow (including its benchmark helpers) and release_smoke share
+# nested Cargo target directories. Run them serially across both binaries.
+[[profile.default.overrides]]
+filter = 'binary(=cli_workflow) | binary(=release_smoke)'
+test-group = 'cli-fixtures'
+
+# Signal/process-tree tests have deadlines and need CPU resources for child
+# compilation and execution. Do not compete with other nextest tests.
+[[profile.default.overrides]]
+filter = 'binary(=cli_workflow) & test(benchmark::unix_cancellation::)'
+threads-required = 'num-test-threads'
