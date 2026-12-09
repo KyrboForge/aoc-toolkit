@@ -230,7 +230,50 @@ Method: the implementation was read on `0b6b287` (source and tests), not only th
 - Sources: the official About page and automation guidance were read; the community automation wiki on Reddit was inaccessible (blocked to automated clients), so its current text is unverified.
 - Linux and Windows runtime behaviour, file permissions and hook behaviour; the real OS keychain; live Advent of Code response wording; browser registration. CI covers builds and tests on those platforms but is not manual verification.
 - A manual-check list stays in [live validation](live-validation.md); it has not been run.
-- The second-pass review of the audit's submission-concurrency area did not finish (agent usage limit). It remains pending and is not independent evidence for a live-submission GO.
+- Live-only behaviour: real response wording, redirects and server limits; Windows `LockFileEx` locking; a real kill of a process mid-POST (the in-process tests simulate it); a CLI process racing a TUI worker (same locks and code path, but no test mixes them); TUI quit during an in-flight Send.
+
+## Submission concurrency review and request intervals (#108, #61)
+
+Date: 2026-12-09, on `6d1dbda`. Offline: code reading and the existing mock tests, plus a full `cargo test-all` baseline. An independent read-only review of the submission path ran separately from the author's own read, and nothing contacted Advent of Code. This closes the previously unfinished concurrency review. It found no release blocker.
+
+| Area | Result | Evidence |
+| --- | --- | --- |
+| One POST in flight, no queueing | PASS (mock) | The per-account store lock is held across the POST; the global request lock is taken with `try_lock` for submissions (`concurrent_submission_processes_do_not_queue_and_backoff_survives` is a real multi-process test; `concurrent_submission_rejects_without_queueing`). Lock order is account then request lock, so no cycle. CLI and TUI share this path. |
+| Persistent cooldowns | PASS (mock) | `persists_cooldown_between_instances`, `clock_rollback_does_not_bypass_cooldown`, saturating arithmetic. |
+| Interrupted requests | PASS (mock) | Reservation and the coordinator's unsettled marker are written before the POST; a kill leaves both and blocks later requests until `aoc recover-requests` after 15 minutes (`interrupted_post_leaves_a_durable_hold`, `interrupted_operation_leaves_a_persistent_hold`, `recovery_waits_fifteen_minutes_and_preserves_every_cooldown`). |
+| Ambiguous delivery | PASS (mock) | Timeout, reset, oversized or invalid body and 5xx keep the hold and are never retried; only provably unsent cases roll back (`peer_closing_after_receiving_the_post_leaves_an_ambiguous_attempt`, `not_sent_restores_previous_history_and_cooldown`). |
+| Account isolation, duplicates | PASS (mock) | State, lock and cooldown are keyed per account; the reviewed binding is rechecked in CLI and TUI; `ConfirmedSubmission` is consumed once. |
+
+Non-blocking findings:
+
+- A very large valid `Retry-After` (or body wait) blocks all requests for that long, and `aoc recover-requests` does not shorten it. This is the documented decision above (a valid server wait is never shortened); deleting the state file is the manual remedy and is not self-service.
+- A failed directory sync after the reservation is written, before the POST, leaves an unreconciled hold for a request that was never sent. It fails closed and needs `aoc submit reconcile`.
+- When another process holds the shared request lock, a submission reports "not sent" with a retry delay of `None`; the message does not say a request is in flight. The behaviour is safe.
+- The history hold is per answer fingerprint: a different answer for the same part is allowed after the five-minute cooldown (documented in [submission](submission.md)).
+
+### Request intervals against the published guidance
+
+Sources: the official [About](https://adventofcode.com/about) page was read and states no automation or rate rules. The community automation wiki and the "please don't spam requests" thread on Reddit were **not readable** by automated clients, so their current text is **unverified**. The comparison below uses the toolkit's documented rules and must be repeated by the maintainer against the live pages.
+
+| Operation | Trigger | Interval enforced | Notes |
+| --- | --- | --- | --- |
+| Input download | User command, once per missing puzzle | 60 s between any two requests, per OS user, across processes | Cached after download; an unlock 404 is remembered for up to five minutes; no polling or retry loop; `fetch --all` downloads at most one missing day per invocation. |
+| Authentication check | User command (`auth status --verify`) | Same 60 s | Never in the background. |
+| Calendar and star sync | User command or explicit TUI key; never scheduled | 15 min between calendar requests | Verified local progress is read without a request. |
+| Submission | One explicit, confirmed POST | 60 s spacing, per-account cooldown (at least one minute, five for unknown outcomes), at least 15 min after 429/403 | One POST, no retry, no redirects. Disabled in release builds. |
+| Scheduled or statistical requests | None exist | Not applicable | There is no daemon, timer or background polling. The calendar throttle is the closest equivalent, and the toolkit runs it only when a person asks. |
+
+Conclusion: every request is user-initiated and spaced at or above the figures the toolkit documents. Whether those figures satisfy the community guidance is a maintainer judgment that stays OPEN until a person reads the Reddit pages.
+
+### Readiness for the controlled live validation
+
+**Verdict: CONDITIONAL GO for the maintainer-run validation in [live validation](live-validation.md); NO-GO for activation.** The code path has no known release-blocking defect. The validation can start once:
+
+1. The maintainer reads the Reddit automation wiki and the "don't spam" thread, and records the date and the decision that programmatic submission is acceptable (nothing in this review establishes it).
+2. The commit to build has green CI, and the maintainer confirms the GitHub Issues contact is public and monitored.
+3. The maintainer runs the checklist by hand with their own account. Agents and CI must not.
+
+Outstanding after the validation: Linux and Windows runtime checks, a real keychain and the live response wording. Activation needs its own decision ([activation plan](submission-activation.md)).
 
 ## Known limitations
 
