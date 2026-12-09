@@ -210,6 +210,76 @@ fn detects_bom_marked_utf16_content_without_printing_it() {
 }
 
 #[test]
+fn detects_raw_content_in_bom_marked_files_without_duplicate_findings() {
+    let repo = Repo::new();
+    let inputs = repo.cache.join("inputs/90123456/2025");
+    fs::create_dir_all(&inputs).unwrap();
+    let input = "synthetic mixed encoding input fixture";
+    fs::write(inputs.join("1.txt"), input).unwrap();
+    let session = "c".repeat(72);
+    let credential = format!("SESSION_ID={session}");
+    let prose = "<article class=\"day-desc\">mixed encoding fixture</article>";
+    let content = format!("{input}\n{credential}\n{prose}");
+    repo.put("utf8.dat", &content);
+
+    for (endian, bom, surrogate) in [
+        ("le", [0xff, 0xfe], 0xd800_u16.to_le_bytes()),
+        ("be", [0xfe, 0xff], 0xd800_u16.to_be_bytes()),
+    ] {
+        let mut even = bom.to_vec();
+        even.extend_from_slice(content.as_bytes());
+        if even.len().is_multiple_of(2) {
+            even.push(b'!');
+        }
+        fs::write(repo.root.join(format!("{endian}-even.dat")), even).unwrap();
+
+        let mut odd = bom.to_vec();
+        odd.extend_from_slice(&surrogate);
+        odd.push(b'!');
+        odd.extend_from_slice(content.as_bytes());
+        fs::write(repo.root.join(format!("{endian}-odd.dat")), odd).unwrap();
+    }
+
+    let mut both = vec![0xff, 0xfe];
+    both.extend(credential.encode_utf16().flat_map(u16::to_le_bytes));
+    both.extend_from_slice(credential.as_bytes());
+    fs::write(repo.root.join("both.dat"), both).unwrap();
+
+    repo.git(&["add", "."]);
+    let output = repo.privacy(&["audit", "--staged"]);
+    assert!(!output.status.success());
+    let report = diagnostic(&output);
+    for hidden in [input, &session, prose] {
+        assert!(
+            !report.contains(hidden),
+            "matched contents appeared in output"
+        );
+    }
+    for path in [
+        "utf8.dat",
+        "le-even.dat",
+        "le-odd.dat",
+        "be-even.dat",
+        "be-odd.dat",
+    ] {
+        for rule in ["cached input", "session credential", "puzzle prose"] {
+            let finding = format!("{path} — {rule}");
+            assert!(
+                report.lines().any(|line| line == finding),
+                "missing {finding}"
+            );
+        }
+    }
+    assert_eq!(
+        report
+            .lines()
+            .filter(|line| *line == "both.dat — session credential")
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn detects_full_cached_inputs_credentials_and_prose_without_printing_them() {
     let repo = Repo::new();
     let account = "90123456";

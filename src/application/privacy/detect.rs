@@ -110,15 +110,15 @@ impl Detector {
 
     pub fn content_rules(&self, blob: &[u8]) -> Vec<Rule> {
         let decoded = decode_utf16_blob(blob);
-        let blob = decoded.as_ref().map_or(blob, String::as_bytes);
+        let decoded = decoded.as_deref().map(str::as_bytes);
         let mut rules = Vec::new();
-        if self.matches_input(blob) {
+        if self.matches_input(blob) || decoded.is_some_and(|text| self.matches_input(text)) {
             rules.push(Rule::CachedInput);
         }
-        if self.matches_session(blob) {
+        if self.matches_session(blob) || decoded.is_some_and(|text| self.matches_session(text)) {
             rules.push(Rule::SessionCredential);
         }
-        if puzzle_prose(blob) {
+        if puzzle_prose(blob) || decoded.is_some_and(puzzle_prose) {
             rules.push(Rule::PuzzleProse);
         }
         rules
