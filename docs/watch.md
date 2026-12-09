@@ -17,7 +17,7 @@ To watch in the terminal interface, see [TUI watch controls](tui.md#watch-mode) 
 
 ## Ignored paths
 
-Watch ignores `target/`, directories containing `CACHEDIR.TAG`, `.git`, `.aoc-toolkit`, `.env*`, `Cargo.lock`, the managed progress README, a configured cache directory inside the project, `puzzle.md`, `puzzle.html`, `puzzle.txt`, and common editor temporary files.
+Watch ignores `target/`, directories containing `CACHEDIR.TAG`, `.git`, `.aoc-toolkit`, names starting with `.env` (such as `.env`, `.env.local` and `.envrc`), `Cargo.lock`, the managed progress README, a configured cache directory inside the project, `puzzle.md`, `puzzle.html`, `puzzle.txt`, and common editor temporary files.
 
 ## Limits
 
