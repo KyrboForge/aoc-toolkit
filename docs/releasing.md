@@ -1,10 +1,12 @@
 # Releasing
 
-The package and executable share one SemVer version. A version tag (vX.Y.Z) must match Cargo.toml. Release tags must point to reviewed commits on main.
+The package and executable share one SemVer version. A version tag (vX.Y.Z) must match Cargo.toml. Release tags point to commits on main. Through *Prepare release* the tagged commit is a generated version-bump commit on top of the reviewed main tip, not the reviewed commit itself (see [What approval covers](#what-approval-covers)).
 
 ## What is enforced and where
 
-Audited read-only on 2026-12-09. `tests/release_workflow_policy.rs` pins the workflow invariants in CI: `release.yml` triggers only on `v*` tags; only `publish-release` has `contents: write` and `id-token: write` and uses `environment: release`; *Prepare release* is dispatch-only, main-only and uses `environment: release-prepare`; no other workflow holds release secrets or `id-token`.
+Audited read-only on 2026-12-09. `tests/release_workflow_policy.rs` checks the structure of the checked-in release workflows (triggers, job `needs` chain, permissions, environments); its CI result is PENDING in the [release qualification](release-qualification.md). In the workflow files, `release.yml` triggers only on `v*` tags; only `publish-release` has `contents: write` and `id-token: write` and uses `environment: release`; *Prepare release* is dispatch-only, main-only and uses `environment: release-prepare`.
+
+What these checks do not show: which workflow files can read the Release App key. The checked-in workflows reference it only in *Prepare release* and in the `update-homebrew-tap` job of `release.yml`, but that is a property of today's files, not an access control. See [Release App key](#release-app-key-capability-and-residual-risk).
 
 | Control | Enforced by | Status |
 | --- | --- | --- |
@@ -20,7 +22,7 @@ Audited read-only on 2026-12-09. `tests/release_workflow_policy.rs` pins the wor
 | Least-privilege job permissions | Workflow files, pinned by `tests/release_workflow_policy.rs` | ENFORCED |
 | Required reviewers on `release` and `release-prepare` | Environment settings | MANUAL, not yet applied |
 | Administrator bypass of environment protections disabled | Environment settings | MANUAL, not yet applied |
-| Release App key limited to the release environments | Secret scope | MANUAL, not yet applied |
+| Release App key readable only by the release jobs | Secret scope | NOT ENFORCED; PROPOSAL, see [below](#proposal-environment-scoped-release-app-key) |
 | crates.io trusted publisher and "Require Trusted Publishing" | crates.io settings | NOT VERIFIED |
 | Identity of the ruleset bypass integration 4705724 (presumed the release App) | GitHub apps | NOT VERIFIED |
 
@@ -36,7 +38,7 @@ None of these settings is applied by any workflow, and the pull request that add
    - Uncheck "Allow administrators to bypass configured protection rules".
    - Keep deployment tags restricted to `v*`.
 2. Environment **release-prepare**: the same reviewer and bypass settings; keep the deployment branch restricted to `main`.
-3. Release App private key (`RELEASE_APP_PRIVATE_KEY`): today an organization secret shared with selected repositories, so any workflow run in this repository can read it. Move it to environment secrets on `release-prepare` and `release`, then remove the organization secret. The `update-homebrew-tap` job runs in no environment and also passes this secret to the shared workflow. **Open maintainer decision:** keep the organization secret scoped to this repository only, or request an upstream `KyrboForge/actions` change adding an environment input to `update-homebrew-tap.yml`. Do not remove the organization secret before this is decided, or the Homebrew job fails.
+3. Release App private key (`RELEASE_APP_PRIVATE_KEY`): no change in this checklist. Scoping it to environments is an [open proposal](#proposal-environment-scoped-release-app-key) that needs an upstream change first. Do not change the organization secret or its repository selection in the meantime: the `release` environment's publish job does not use it, but *Prepare release* and the Homebrew job do.
 4. Optional decisions, not applied:
    - Disable "Allow GitHub Actions to create and approve pull requests" (Settings, Actions, General) only after confirming that trusted auto-merge, Renovate and Dependabot do not need it.
    - Enable "Require actions to be pinned to a full-length commit SHA". The repository already pins by SHA.
@@ -47,6 +49,42 @@ Already in place and to be kept: immutable releases enabled; the "Release tag cr
 Keep environment and repository administration restricted to trusted maintainers. Re-running an existing workflow run still waits at a configured environment. Users with Write access can create releases manually for existing tags; limit Write access to trusted collaborators.
 
 After applying the checklist, re-audit the settings and record the evidence in the [release qualification](release-qualification.md). With a single maintainer, approval is a deliberate confirmation step that stops accidental or ambient publication; it is not a two-person control.
+
+## What approval covers
+
+Approving the `release-prepare` deployment authorizes the *Prepare release* job to start. It is not the moment the tag is pushed. After approval the job (`prepare-release.yml`) bumps `Cargo.toml` and `Cargo.lock` to the requested version, runs the lint and test aliases and `cargo package --locked --allow-dirty`, mints the release App token, creates a generated commit `chore(release): v<version>` and pushes it to main together with the tag `v<version>` in one atomic push. It aborts if main moved since the job's checkout, or if anything other than `Cargo.toml` and `Cargo.lock` changed.
+
+Consequences for review:
+
+- The tag points to that generated version-bump commit, not to the reviewed main commit the workflow ran on. The reviewer approves a main tip and a requested version; the version-bump diff is produced after approval and is visible in the job log (`git diff -- Cargo.toml Cargo.lock`) and in the pushed commit.
+- The checks in the job run on the pre-commit working tree. `release.yml` then validates and runs CI on the exact tagged commit.
+- Approving the `release` deployment later is the point of publication, after CI and archive verification have run on the tag.
+
+## Release App key: capability and residual risk
+
+`RELEASE_APP_PRIVATE_KEY` is an organization secret with visibility "selected repositories" (read-only API check, 2026-12-09); this repository can read it and has no repository-level secret of its own. Not being referenced by another checked-in workflow does not make it inaccessible. Any workflow run in this repository that receives secrets can reference it, for example a workflow file pushed on a branch in this repository by someone with Write access. Pull requests from forks do not receive secrets.
+
+What the key can do, traced from the workflow files:
+
+- **Push tags and main.** *Prepare release* creates an installation token with `KyrboForge/actions/release-token` (scoped to this repository; the action sets no `permission-*` limits, so the token has the App installation's permissions, which are NOT VERIFIED here). The tag-creation ruleset lists integration 4705724 as a bypass actor (presumed this App, NOT VERIFIED), so the token can push `v*` tags. A pushed `v*` tag triggers `release.yml`.
+- **Publishing still needs the `release` environment.** `publish-release` is the only job with `id-token: write` and `contents: write` and it uses `environment: release`. Today that environment has no required reviewers (audit above), so until the checklist is applied a tag push publishes without a pause. After it is applied, an approval is required before publication.
+- **crates.io.** Trusted Publishing is bound to the workflow file and environment as configured on crates.io. That configuration is NOT VERIFIED from GitHub. Whether another workflow or environment could obtain a crates.io token depends on it.
+- **Homebrew tap.** The `update-homebrew-tap` job (no environment) passes the key to the shared workflow, which creates a token scoped to the tap with `contents: write` and `pull-requests: write`. It can push the `release/<package>-<tag>` branch, open the formula pull request and enable auto-merge. The tap ruleset (pull request and `CI Gate` required) limits what merges; it was read 2026-12-09.
+
+Residual risk: a workflow with secret access in this repository can mint a token that bypasses the tag-creation ruleset, and so start `release.yml`, without passing the `release-prepare` approval. Publication would still wait at `release`, once reviewers are configured. Write access, branch protection and review of workflow changes therefore remain the controls.
+
+Do not remove or narrow the shared organization secret globally, and do not copy the key into the `release` environment: `publish-release` does not use it.
+
+## PROPOSAL: environment-scoped Release App key
+
+Status: PROPOSAL awaiting maintainer approval. This pull request changes no setting, secret or shared workflow.
+
+1. **Upstream, additive.** In `KyrboForge/actions`, let `update-homebrew-tap.yml` accept an optional `environment` input, applied at the called job (`jobs.update.environment`). A caller job that uses `uses:` cannot declare an environment or pass environment secrets itself ([reusable workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)), so the called job must carry it. The default (empty) must leave current consumers unchanged.
+2. **Prepare release.** Its job already declares `environment: release-prepare` (`prepare-release.yml`), so it can read an environment secret there without workflow changes beyond the secret itself.
+3. **Per repository, in order:** create the environment and its environment secret; pin the new actions SHA; set the `environment` input; verify on a release or dry run; only then remove this repository from the organization secret's selected repositories. Remove it earlier and *Prepare release* or the Homebrew job fails.
+4. **Decision point (maintainer decision): how does tap promotion get its credential?**
+   - Recommended: its own environment, for example `homebrew-tap`, with deployment tags `v*`, administrator bypass off and no extra required reviewer, because publication was already approved at `release`. Trade-off: the key is still an App key with the permissions above, and the environment adds a policy gate but not a second approval.
+   - Alternative: a separate credential scoped only to the tap repository (for example a second App installation). Trade-off: smaller blast radius, but another secret to create, rotate and audit.
 
 ## Crates.io Trusted Publishing
 
@@ -70,7 +108,7 @@ Do not put real credentials in the repository or workflow logs.
 1. Update Cargo.toml and Cargo.lock, and update README.md or other documentation when user-facing behavior changes. Review and merge through the normal PR flow. GitHub Releases is the source of release history; release notes are generated automatically. Use descriptive PR titles.
 2. Run CI and review package contents and dependency audit.
    Before tagging, run `cargo test --lib release_contact -- --ignored` and confirm it passes with the approved public, monitored source contact.
-3. Create the tag with the *Prepare release* workflow (manual dispatch, main only, environment `release-prepare`). It bumps the version, runs checks and `cargo package`, mints a release App token and pushes main and the tag `v<version>` atomically; tag creation relies on the App's bypass in the tag-creation ruleset. Once the setup above is applied, approving the `release-prepare` deployment is the moment the App pushes main and the tag. Creating a tag by hand is limited by ruleset to organization admins.
+3. Create the tag with the *Prepare release* workflow (manual dispatch, main only, environment `release-prepare`). Once the setup above is applied, approving the deployment authorizes the job to start; the job then bumps the version, runs checks and `cargo package`, mints a release App token, commits the bump and pushes main and the tag `v<version>` atomically. The tag points to that generated commit (see [What approval covers](#what-approval-covers)). Tag creation relies on the App's bypass in the tag-creation ruleset. Creating a tag by hand is limited by ruleset to organization admins.
 4. The tag push starts `release.yml`, which validates the tag, runs CI on it, builds six native binaries with required third-party notices, and verifies the archives and SHA-256 checksums (`verify-notices` job; publication waits for it).
 5. The publish job uses environment `release`. Once the setup above is applied it pauses for approval, and approving the `release` deployment is the point of publication. Until then it does not pause: the job runs without approval. After approval it creates a draft GitHub release with twelve assets (six archives and six checksums), verifies the draft, publishes the crate to crates.io, then publishes the GitHub release automatically. Prerelease versions are marked as prereleases.
 6. After publication, `update-homebrew-tap` opens a pull request in the Homebrew tap from `release/<package>-<tag>` that changes the formula only. Auto-merge is enabled only when the tap requires a status check, so it merges once the required `CI Gate` passes. The workflow refuses to downgrade the formula. This job runs in no environment. If it fails the release stays published; rerun that job.
