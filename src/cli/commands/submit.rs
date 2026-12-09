@@ -9,7 +9,7 @@ use clap::{Args, CommandFactory, Subcommand, error::ErrorKind};
 use crate::application::progress::{
     LocalProgressStore, StarStore, StarSyncError, current_edition_year,
 };
-use crate::application::run::{RunOptions, execute_for_submission};
+use crate::application::run::{RunError, RunOptions, execute_for_submission};
 use crate::application::submission::{
     Answer, LIVE_SUBMISSION_ENABLED, PendingSubmission, PuzzlePart, SubmissionError,
     SubmissionOutcome, SubmissionService, SubmissionStore, SubmissionTransport, answer_from_run,
@@ -121,7 +121,13 @@ fn submit(
         None => {
             let root = std::env::current_dir().map_err(CliError::CurrentDirectory)?;
             let found = Project::discover(&root)?;
-            let (execution, account) = execute_for_submission(&found, options)?;
+            let (execution, account) =
+                execute_for_submission(&found, options).map_err(|error| match error {
+                    RunError::Client(crate::ClientError::InputUnavailable) => {
+                        CliError::SubmissionInputUnavailable
+                    }
+                    other => other.into(),
+                })?;
             let answer = answer_from_run(&execution, target)?;
             if let Some(report) = &execution.progress_report {
                 super::run::record_progress(
@@ -224,6 +230,7 @@ fn history(year: usize) -> Result<ExitCode, CliError> {
     let now = unix_seconds().ok_or(SubmissionError::InvalidClock)?;
     let remaining = store.cooldown_remaining(account, now)?;
     println!("Account {account} · {year} · Remaining submission cooldown {remaining}s");
+    println!("{}", submission_request_status());
     println!("Timestamp (Unix seconds) | Day | Part | Outcome");
     for attempt in attempts {
         println!(
@@ -235,6 +242,17 @@ fn history(year: usize) -> Result<ExitCode, CliError> {
         );
     }
     Ok(ExitCode::SUCCESS)
+}
+
+pub(in crate::cli) fn submission_request_status() -> String {
+    match SubmissionSession::request_retry_after() {
+        Ok(seconds) => format!("Shared request cooldown {seconds}s"),
+        Err(crate::ClientError::RequestUnsettled) => {
+            "A shared request is running or unsettled. If none runs, see aoc recover-requests."
+                .into()
+        }
+        Err(_) => "Shared request status unavailable. Submission may be blocked.".into(),
+    }
 }
 
 fn reconcile(target: PuzzlePart) -> Result<ExitCode, CliError> {
@@ -273,6 +291,7 @@ fn confirm(
     answer: &Answer,
     action: &str,
 ) -> Result<bool, CliError> {
+    let code = super::confirmation_code().map_err(CliError::SubmissionPrompt)?;
     confirm_with(
         io::stdin().lock(),
         io::stdout().lock(),
@@ -280,17 +299,19 @@ fn confirm(
         target,
         answer,
         action,
+        code,
     )
     .map_err(CliError::SubmissionPrompt)
 }
 
 fn confirm_with(
-    input: impl BufRead,
+    mut input: impl BufRead,
     mut output: impl Write,
     account: NonZeroU64,
     target: PuzzlePart,
     answer: &Answer,
     action: &str,
+    code: u32,
 ) -> io::Result<bool> {
     writeln!(
         output,
@@ -300,7 +321,11 @@ fn confirm_with(
         target.part(),
         answer.as_str()
     )?;
-    super::confirm_yes(input, output, action)
+    write!(output, "{action}? Type {code} to confirm: ")?;
+    output.flush()?;
+    let mut reply = String::new();
+    input.read_line(&mut reply)?;
+    Ok(reply.trim_end_matches(['\r', '\n']) == code.to_string())
 }
 
 fn cancelled() -> ExitCode {
@@ -369,23 +394,42 @@ mod tests {
             || 1_767_225_600,
         );
         let target = PuzzlePart::new(2025, 1, 1).unwrap();
-        let run = |input_account, confirmed| {
+        let run = |input_account, reply: &str| {
             confirm_and_submit(
                 &service,
                 input_account,
                 target,
                 Answer::new("synthetic-answer").unwrap(),
-                |_| Ok(confirmed),
+                |pending| {
+                    let mut display = Vec::new();
+                    let confirmed = confirm_with(
+                        reply.as_bytes(),
+                        &mut display,
+                        pending.account_id(),
+                        pending.target(),
+                        pending.answer(),
+                        "Submit this answer",
+                        4821,
+                    )
+                    .unwrap();
+                    let display = String::from_utf8(display).unwrap();
+                    assert!(display.contains("Account 1 · 2025 · Day 1 · Part 1"));
+                    assert!(display.contains("Answer: synthetic-answer"));
+                    Ok(confirmed)
+                },
             )
         };
 
         assert!(matches!(
-            run(Some(2), true),
+            run(Some(2), "4821\n"),
             Err(CliError::Submission(SubmissionError::AccountChanged))
         ));
-        assert_eq!(run(Some(1), false).unwrap(), None);
+        assert_eq!(run(Some(1), "no\n").unwrap(), None);
         assert_eq!(posts.get(), 0);
-        assert_eq!(run(None, true).unwrap(), Some(SubmissionOutcome::Correct));
+        assert_eq!(
+            run(None, "4821\n").unwrap(),
+            Some(SubmissionOutcome::Correct)
+        );
         assert_eq!(posts.get(), 1);
 
         let repeat = confirm_and_submit(
@@ -417,15 +461,15 @@ mod tests {
     }
 
     #[test]
-    fn displays_the_exact_selection_and_requires_a_typed_yes() {
+    fn displays_the_exact_selection_and_requires_the_shown_code() {
         let target = PuzzlePart::new(2025, 1, 2).unwrap();
         let answer = Answer::new("exact + & synthetic answer").unwrap();
         for (reply, proceed) in [
-            ("yes\n", true),
-            ("yes\r\n", true),
-            ("Y\n", false),
-            ("YES\n", false),
-            (" yes\n", false),
+            ("4821\n", true),
+            ("4821\r\n", true),
+            ("yes\n", false),
+            ("4820\n", false),
+            (" 4821\n", false),
             ("\n", false),
             ("", false),
         ] {
@@ -437,7 +481,8 @@ mod tests {
                     NonZeroU64::MIN,
                     target,
                     &answer,
-                    "Submit this answer"
+                    "Submit this answer",
+                    4821
                 )
                 .unwrap(),
                 proceed
@@ -445,6 +490,7 @@ mod tests {
             let display = String::from_utf8(display).unwrap();
             assert!(display.contains("Account 1 · 2025 · Day 1 · Part 2"));
             assert!(display.contains("Answer: exact + & synthetic answer\n"));
+            assert!(display.contains("Type 4821 to confirm"));
         }
     }
 }

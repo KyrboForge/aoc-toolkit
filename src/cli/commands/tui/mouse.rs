@@ -142,16 +142,20 @@ fn button(picker: &Picker, label: &str) -> Option<KeyCode> {
             chars.next().is_none().then_some(KeyCode::Char(first))?
         }
     };
-    let allowed = match picker.overlay {
-        // Dialogs that lead to a submission are answered by keyboard only.
-        Some(Overlay::Submission(_)) => {
-            code == KeyCode::Esc || (code == KeyCode::Char('q') && !picker.is_typing())
-        }
+    let allowed = match &picker.overlay {
+        // Opening the browser is safe; confirming a submission requires keyboard input.
+        Some(Overlay::Submission(dialog)) => submission_button(dialog, picker, code),
         // `Enter` would run whatever is selected, including a submission.
         Some(Overlay::Palette(_)) => code == KeyCode::Esc,
         _ => clickable(code),
     };
     allowed.then_some(code)
+}
+
+fn submission_button(dialog: &Dialog, picker: &Picker, code: KeyCode) -> bool {
+    code == KeyCode::Esc
+        || (code == KeyCode::Char('q') && !picker.is_typing())
+        || (code == KeyCode::Enter && dialog.browser_puzzle().is_some())
 }
 
 /// Keys that confirm or start submission work are never clicked.
@@ -283,8 +287,8 @@ fn click(
         }
     };
     if !clickable(code)
-        || (matches!(picker.overlay, Some(Overlay::Submission(_)))
-            && !(code == KeyCode::Esc || (code == KeyCode::Char('q') && !picker.is_typing())))
+        || matches!(&picker.overlay, Some(Overlay::Submission(dialog))
+            if !submission_button(dialog, picker, code))
     {
         return nothing;
     }
@@ -298,14 +302,4 @@ pub(super) fn capture(enabled: bool) -> io::Result<()> {
     } else {
         crossterm::execute!(io::stdout(), DisableMouseCapture)
     }
-}
-
-/// Ratatui's panic hook restores the screen but leaves mouse reporting on.
-pub(super) fn release_on_panic() {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        // Fails only where capture was never enabled, so there is nothing to undo.
-        let _ = capture(false);
-        previous(info);
-    }));
 }

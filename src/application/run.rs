@@ -141,11 +141,14 @@ fn execute_inner(
 
     let days = decode_plan(&output.stdout)?;
     let inputs = if include_answers && cancelled.is_none() {
-        prepare_inputs_with(&days, None, InputStore::for_submission_run)?
+        let inputs = InputStore::for_submission_run()?;
+        for &(year, day) in &days {
+            inputs.require_cached(year, day)?;
+        }
+        inputs
     } else {
-        prepare_inputs(&days, cancelled)?
-    }
-    .ok_or(RunError::Cancelled)?;
+        prepare_inputs(&days, cancelled)?.ok_or(RunError::Cancelled)?
+    };
 
     let account = Some(inputs.account_id());
     if request_report {
@@ -241,18 +244,10 @@ pub(super) fn prepare_inputs(
     days: &[(usize, usize)],
     cancelled: Option<&AtomicBool>,
 ) -> Result<Option<InputStore>, ClientError> {
-    prepare_inputs_with(days, cancelled, InputStore::global)
-}
-
-fn prepare_inputs_with(
-    days: &[(usize, usize)],
-    cancelled: Option<&AtomicBool>,
-    open: impl FnOnce() -> Result<InputStore, ClientError>,
-) -> Result<Option<InputStore>, ClientError> {
     if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Ok(None);
     }
-    let mut inputs = open()?;
+    let mut inputs = InputStore::global()?;
     for &(year, day) in days {
         if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
             return Ok(None);
@@ -335,6 +330,98 @@ mod tests {
 
     use super::{RunError, RunOptions, execute_with_cancellable_runner};
     use crate::project::{Project, ProjectConfig};
+
+    #[cfg(unix)]
+    #[test]
+    fn submission_runner_requires_cached_input_without_contacting_http() {
+        use std::{fs, net::TcpListener, os::unix::fs::PermissionsExt, process::Command};
+
+        use sha2::{Digest, Sha256};
+
+        const CHILD: &str = "AOC_SUBMISSION_MISSING_INPUT_CHILD";
+        const SESSION: &str = "synthetic-missing-cache";
+        const NAME: &str = "application::run::tests::submission_runner_requires_cached_input_without_contacting_http";
+        if std::env::var_os(CHILD).is_some() {
+            let project = Project::discover(&std::env::current_dir().unwrap()).unwrap();
+            let options = RunOptions {
+                year: Some(2025),
+                day: Some(1),
+                part: Some(1),
+                all: false,
+            };
+            assert!(matches!(
+                super::execute_for_submission(&project, &options),
+                Err(RunError::Client(crate::ClientError::InputUnavailable))
+            ));
+            return;
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::write(
+            root.join("aoc.toml"),
+            "schema_version = 1\n[project]\nlanguage = 'rust'\nsolutions = 'src'\n\
+             [runner]\nmanifest = 'Cargo.toml'\nprofile = 'dev'\n",
+        )
+        .unwrap();
+        let cargo = root.join("cargo");
+        fs::write(
+            &cargo,
+            r#"#!/bin/sh
+case "$*" in
+    *--plan) printf '[[2025,1]]' ;;
+    *) printf 'unexpected execution' > ran; exit 1 ;;
+esac
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(cargo, fs::Permissions::from_mode(0o700)).unwrap();
+        let sessions = root.join("cache/sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        let fingerprint = hex::encode(Sha256::digest(SESSION.as_bytes()));
+        fs::write(sessions.join(format!("{fingerprint}.txt")), "1").unwrap();
+
+        // A regression attempting HTTP can reach only this loopback proxy.
+        let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        proxy.set_nonblocking(true).unwrap();
+        let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME, "--nocapture"])
+            .env_clear()
+            .current_dir(root)
+            .env(CHILD, "1")
+            .env("SESSION_ID", SESSION)
+            .env("HOME", root)
+            .env("XDG_CACHE_HOME", root.join("platform-cache"))
+            .env("AOC_TOOLKIT_CACHE_DIR", root.join("cache"))
+            .env("PATH", root)
+            .env("HTTPS_PROXY", &proxy_url)
+            .env("ALL_PROXY", &proxy_url)
+            .spawn()
+            .unwrap();
+        // Drain any unexpected connection to make an attempted HTTP request fail promptly.
+        let mut child = child;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        let mut contacted = false;
+        let status = loop {
+            match proxy.accept() {
+                Ok(_) => contacted = true,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(error) => panic!("Loopback proxy failed: {error}"),
+            }
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("Submission child did not finish");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert!(status.success());
+        assert!(!contacted && !root.join("ran").exists());
+    }
 
     #[test]
     fn pre_cancelled_run_skips_planning() {

@@ -367,6 +367,26 @@ impl BenchmarkWorkspace {
         self.config.editing = None;
     }
 
+    pub(super) fn paste_text(&mut self, text: &str) {
+        if !self.open || self.warnings_modal.is_some() || self.in_flight.is_some() {
+            return;
+        }
+        let editing = self.config.editing;
+        let field = editing.or_else(|| {
+            (self.tab == BenchmarkTab::Run)
+                .then(|| self.run_focus.field())
+                .flatten()
+        });
+        if let Some(field) = field {
+            for ch in text
+                .chars()
+                .filter(|ch| !ch.is_control() && (editing.is_some() || ch.is_ascii_digit()))
+            {
+                self.config.push_char(field, ch);
+            }
+        }
+    }
+
     pub(crate) fn is_editing(&self) -> bool {
         self.open && self.config.editing.is_some()
     }

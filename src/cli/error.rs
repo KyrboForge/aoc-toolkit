@@ -45,6 +45,11 @@ pub enum CliError {
     )]
     LiveSubmissionUnavailable { year: usize, day: usize },
 
+    #[error(
+        "Submission requires cached puzzle input. Run `aoc fetch` first or submit in your browser."
+    )]
+    SubmissionInputUnavailable,
+
     #[error("Answer confirmation requires interactive stdin and stdout")]
     SubmissionTerminalRequired,
 

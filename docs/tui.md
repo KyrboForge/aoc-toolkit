@@ -194,11 +194,21 @@ Enter opens it in your browser so you can submit there. Use Up / Down or
 
 `H` shows the local submission history and cooldown for the account of the
 configured session for the year on screen, and `r` there releases a local hold on an attempt with an
-uncertain outcome after you enter the answer and type `yes`. Neither sends a
-request. A confirmation is accepted only while the terminal is large enough to
-show the account, puzzle and whole answer. Prefill requires a fresh answer
-with its input account from an eligible attempt. `S` and `H` require project
-mode. See the [submission guide](submission.md) for the policy and
+uncertain outcome after you enter the answer and the four-digit code shown in
+the review. History and reconciliation make no Advent of Code requests. When
+live submission is enabled, `S` uses the same confirmation prompt. The terminal
+must fit the account, puzzle, whole answer and code before it can accept
+confirmation. Prefill requires a fresh answer with its input account from an
+eligible attempt. Press `m` to replace the prefilled answer with masked manual
+entry. A new run of that part, including a watch rerun, or a target selection
+change discards the prefilled review. The TUI clears queued input before drawing
+a review and rejects paste events reported by the terminal. With no bracketed
+paste, the terminal delivers pasted text as ordinary keystrokes, including the
+code if it is pasted after the review appears. For an uncertain, failed or
+blocked submission, press Enter or click **Open puzzle page** to check the
+original target in a browser.
+History reads the shared request cooldown from disk.
+`S` and `H` require project mode. See the [submission guide](submission.md) for the policy and
 confirmation rules.
 
 An offline worker test on Unix verifies that a confirmed mock response reloads

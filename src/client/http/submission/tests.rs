@@ -389,3 +389,136 @@ fn unsettled_request_prevents_even_connecting_for_submission() {
         std::io::ErrorKind::WouldBlock
     );
 }
+
+#[test]
+fn concurrent_submission_processes_do_not_queue_and_backoff_survives() {
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+
+    const ROLE: &str = "AOC_SUBMISSION_PROCESS_ROLE";
+    const BASE: &str = "AOC_SUBMISSION_PROCESS_BASE";
+    const NAME: &str = "client::http::submission::tests::concurrent_submission_processes_do_not_queue_and_backoff_survives";
+    if let Ok(role) = std::env::var(ROLE) {
+        run_submission_process(&role, &std::env::var(BASE).unwrap());
+        return;
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let (arrived, wait_for_post) = mpsc::channel();
+    let (release, wait_for_release) = mpsc::channel();
+    let (base, server) = serve(move |stream| {
+        arrived.send(()).unwrap();
+        wait_for_release
+            .recv_timeout(Duration::from_secs(8))
+            .unwrap();
+        write_response(stream, "429 Too Many Requests", "Retry-After: 1200\r\n", "");
+    });
+    let child = |role: &str| {
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME, "--nocapture"])
+            .current_dir(root.path())
+            .env(ROLE, role)
+            .env(BASE, &base)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let assert_passed = |output: std::process::Output| {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{stderr}"
+        );
+    };
+
+    let first = child("send");
+    wait_for_post.recv_timeout(Duration::from_secs(5)).unwrap();
+    let mut second = child("blocked");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while second.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            release.send(()).unwrap();
+            let output = second.wait_with_output().unwrap();
+            let first_output = first.wait_with_output().unwrap();
+            server.join().unwrap();
+            panic!(
+                "Concurrent submission waited for the pending POST:\n{}\n{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+                String::from_utf8_lossy(&first_output.stderr),
+            );
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let blocked = second.wait_with_output().unwrap();
+    release.send(()).unwrap();
+    assert_passed(first.wait_with_output().unwrap());
+    assert_passed(blocked);
+    let (headers, _) = server.join().unwrap();
+    assert!(headers.starts_with("POST "));
+    assert_passed(child("read").wait_with_output().unwrap());
+}
+
+fn run_submission_process(role: &str, base: &str) {
+    let root = std::env::current_dir().unwrap();
+    let client = http(base, &root.join("network"));
+    let store = SubmissionStore::at_root(root.join("submissions"));
+    let second = NonZeroU64::new(2).unwrap();
+    let stars = [VerifiedStar::Unknown; 2];
+    if role == "read" {
+        assert!(matches!(
+            client.coordinator.submission_retry_after(),
+            Ok(1100..=1200)
+        ));
+        assert_eq!(store.history(ACCOUNT, 2025).unwrap().len(), 1);
+        assert_eq!(store.cooldown_remaining(ACCOUNT, NOW).unwrap(), 1200);
+        assert_eq!(store.history(second, 2025).unwrap(), []);
+        assert_eq!(store.cooldown_remaining(second, NOW).unwrap(), 0);
+    } else if role == "send" {
+        let pending = store
+            .prepare(ACCOUNT, target(), answer(), stars, NOW)
+            .unwrap();
+        assert_eq!(
+            store
+                .submit(pending.confirm(), stars, &LocalTransport(client), || NOW)
+                .unwrap(),
+            SubmissionOutcome::Cooldown
+        );
+    } else {
+        struct OtherAccount(AocHttpClient);
+        impl SubmissionTransport for OtherAccount {
+            fn account_id(&self) -> NonZeroU64 {
+                NonZeroU64::new(2).unwrap()
+            }
+
+            fn post(
+                &self,
+                target: PuzzlePart,
+                answer: &Answer,
+            ) -> Result<TransportResponse, TransportError> {
+                self.0.post_answer(SESSION, target, answer)
+            }
+        }
+
+        assert!(matches!(
+            store.prepare(ACCOUNT, target(), answer(), stars, NOW),
+            Err(SubmissionError::InProgress)
+        ));
+        let pending = store
+            .prepare(second, target(), answer(), stars, NOW)
+            .unwrap();
+        let sent = store.submit(pending.confirm(), stars, &OtherAccount(client), || NOW);
+        assert!(
+            matches!(
+                sent,
+                Err(SubmissionError::NotSent {
+                    retry_after_seconds: None,
+                    restore_error: None
+                })
+            ),
+            "{sent:?}"
+        );
+    }
+}

@@ -110,7 +110,7 @@ enum Screen {
     Puzzles,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ResultView {
     Run(Puzzle, Option<u8>),
     Test(Puzzle, Option<u8>),
@@ -784,6 +784,7 @@ impl Picker {
     }
 
     pub fn started(&mut self, request: &Request) {
+        self.invalidate_prefill(request.target());
         if let Request::PrepareWatch(target) = *request {
             self.watch = Some(Watch::new(target));
             self.last_target = Some(target);
@@ -1176,6 +1177,7 @@ impl Picker {
             Err(error) => error,
         };
         self.refresh_days(previous);
+        self.invalidate_prefill(None);
     }
 
     fn record_cancellation(&mut self, target: Target, attempt: Option<u64>) {
@@ -1193,6 +1195,7 @@ impl Picker {
         attempt: Option<u64>,
         input_account: Option<u64>,
     ) {
+        self.invalidate_prefill(Some(target));
         let Target { puzzle, part, .. } = target;
         let outcome = match &result {
             Ok(run) => run_outcome(run),

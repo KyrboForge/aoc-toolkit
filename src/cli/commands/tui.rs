@@ -22,7 +22,10 @@ use std::io::{self, IsTerminal};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind,
+    KeyModifiers,
+};
 use ratatui::DefaultTerminal;
 
 use crate::cli::error::CliError;
@@ -66,7 +69,7 @@ pub(crate) fn execute(demo: bool) -> Result<(), CliError> {
         }
     };
 
-    mouse::release_on_panic();
+    release_reporting_on_panic();
 
     let mut picker = Picker::new(demo);
     picker.settings = settings::Settings::from_user(demo);
@@ -75,15 +78,35 @@ pub(crate) fn execute(demo: bool) -> Result<(), CliError> {
         picker.notice.clone_from(warning);
     }
     let mut task = None;
-    let result = event_loop(&mut terminal, &mut picker, project.as_ref(), &mut task);
+    let result = enable_bracketed_paste()
+        .and_then(|()| event_loop(&mut terminal, &mut picker, project.as_ref(), &mut task));
     let monitor = stop_work(&mut picker, task.as_ref());
-    // Before restoring: Windows restores the console mode saved while raw.
-    // The error means capture was never enabled there.
-    let _ = mouse::capture(false);
+    release_reporting();
     let restored = ratatui::try_restore();
     finish_work(task, monitor);
 
     result.and(restored).map_err(CliError::Tui)
+}
+
+fn enable_bracketed_paste() -> io::Result<()> {
+    match crossterm::execute!(io::stdout(), EnableBracketedPaste) {
+        Err(error) if cfg!(windows) && error.kind() == io::ErrorKind::Unsupported => Ok(()),
+        result => result,
+    }
+}
+
+fn release_reporting() {
+    // Restore reporting before leaving raw mode, which can restore Windows console flags.
+    let _ = crossterm::execute!(io::stdout(), DisableBracketedPaste);
+    let _ = mouse::capture(false);
+}
+
+fn release_reporting_on_panic() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        release_reporting();
+        previous(info);
+    }));
 }
 
 fn stop_work(picker: &mut Picker, task: Option<&Task>) -> Option<MonitorTask> {
@@ -119,9 +142,7 @@ fn event_loop(
     let mut clipboard = None;
     let mut captured = false;
     loop {
-        if let Some(watch) = &mut picker.watch {
-            watch.poll(task.as_ref());
-        }
+        poll_watch(picker, task.as_ref());
         if let Some(active) = &task {
             for update in active.drain_updates() {
                 picker.apply(Ok(update));
@@ -163,9 +184,17 @@ fn event_loop(
             }
             continue;
         };
+        // A source change that arrived while waiting wins over this input.
+        if poll_watch(picker, task.as_ref()) {
+            continue;
+        }
         let copy = |answer: &str| copy_answer(&mut clipboard, answer).is_ok();
         let flow = match event {
             Event::Key(key) => dispatch_key(picker, task.as_ref(), key, copy),
+            Event::Paste(text) => {
+                picker.paste_text(&text, task.as_ref());
+                continue;
+            }
             Event::Mouse(event) => {
                 mouse::dispatch(picker, task.as_ref(), event, Instant::now(), copy)
             }
@@ -182,6 +211,21 @@ fn event_loop(
             *task = Some(start_task(picker, project, request)?);
         }
     }
+}
+
+/// Polls the watch. True when a pending rerun has just discarded a prefilled answer.
+fn poll_watch(picker: &mut Picker, task: Option<&Task>) -> bool {
+    let Some(watch) = &mut picker.watch else {
+        return false;
+    };
+    watch.poll(task);
+    if !watch.is_pending() {
+        return false;
+    }
+    let target = watch.target;
+    let prefilled = picker.has_prefill();
+    picker.invalidate_prefill(Some(target));
+    prefilled && !picker.has_prefill()
 }
 
 /// Waits for an event worth a redraw; `None` once `timeout` has passed.
