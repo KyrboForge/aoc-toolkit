@@ -113,6 +113,34 @@ fn applies_global_progress_cooldown() {
 }
 
 #[test]
+fn caps_an_excessive_retry_after() {
+    let directory = tempdir().unwrap();
+    let coordinator = RequestCoordinator::at_root(directory.path().to_path_buf());
+
+    let result: Result<(), ClientError> = coordinator.execute_with_clock(
+        RequestKind::Input,
+        || Ok(1_000),
+        |retry_after| {
+            *retry_after = Some(u64::MAX);
+            Err(ClientError::RateLimited)
+        },
+    );
+    assert!(matches!(result, Err(ClientError::RateLimited)));
+
+    let result: Result<(), ClientError> = coordinator.execute_with_clock(
+        RequestKind::Input,
+        || Ok(1_100),
+        |_| panic!("The capped backoff must still defer"),
+    );
+    assert!(matches!(
+        result,
+        Err(ClientError::RequestDeferred {
+            retry_after_seconds: 86_300,
+        })
+    ));
+}
+
+#[test]
 fn persists_server_rate_limit() {
     let directory = tempdir().unwrap();
 

@@ -35,7 +35,7 @@ Do not put real credentials in the repository or workflow logs.
 
 1. Update Cargo.toml and Cargo.lock, and update README.md or other documentation when user-facing behavior changes. Review and merge through the normal PR flow. GitHub Releases is the source of release history; release notes are generated automatically. Use descriptive PR titles.
 2. Run CI and review package contents and dependency audit.
-   Before tagging, run `cargo test --lib release_contact -- --ignored` and confirm it passes with the approved public, monitored source contact.
+   Before tagging, run `cargo test --lib release_contact`, and confirm that `https://github.com/KyrboForge/aoc-toolkit/issues` (or the replacement contact) is publicly reachable and monitored.
 3. An authorized maintainer creates and pushes a version tag on the reviewed main commit.
 4. The workflow validates the protected tag, runs CI, builds six native binaries and verifies the archives and SHA-256 checksums.
 5. The protected release environment requires approval. The workflow creates a draft GitHub release with twelve assets (six archives and six checksums), verifies the draft, publishes the crate to crates.io, then publishes the GitHub release automatically. Prerelease versions are marked as prereleases.

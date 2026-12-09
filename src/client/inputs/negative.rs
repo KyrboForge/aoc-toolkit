@@ -4,10 +4,8 @@ use std::path::Path;
 const NEGATIVE_TTL_SECONDS: u64 = 5 * 60;
 
 pub(super) fn retry_after(path: &Path, now: u64, year: usize, day: usize) -> Option<u64> {
-    let written = fs::read_to_string(path).ok()?.parse::<u64>().ok()?;
-    if written > now {
-        return None;
-    }
+    // A marker from the future (clock skew) is treated as written now so it still defers.
+    let written = fs::read_to_string(path).ok()?.parse::<u64>().ok()?.min(now);
 
     let unlock = unlock_at(year, day)?;
     let mut expires = written.saturating_add(NEGATIVE_TTL_SECONDS);
