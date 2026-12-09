@@ -72,6 +72,7 @@ impl World {
                 account,
                 lost: self.lost,
             },
+            &ReviewedBinding::of(NonZeroU64::new(account).unwrap(), "synthetic-world-token"),
             || NOW,
         )
     }
@@ -285,7 +286,7 @@ fn reviewing_release(world: &World, picker: &mut Picker) {
 
 fn record_uncertain_post(world: &World) {
     let target = PuzzlePart::new(2025, 12, 1).unwrap();
-    let Reply::Confirm(pending) = world.reply(
+    let Reply::Confirm(pending, binding) = world.reply(
         Job::Prepare {
             target,
             answer: Answer::new(ANSWER).unwrap(),
@@ -296,7 +297,7 @@ fn record_uncertain_post(world: &World) {
         panic!("expected prepared fixture");
     };
     assert!(matches!(
-        world.reply(Job::Send(Arc::new(Mutex::new(Some(pending)))), 1),
+        world.reply(Job::Send(Arc::new(Mutex::new(Some((pending, binding))))), 1),
         Reply::Sent {
             outcome: SubmissionOutcome::NetworkError,
             ..
@@ -1002,4 +1003,215 @@ fn confirmation_shows_full_details_at_50_columns() {
     }
     type_review_code(&mut picker);
     assert!(send(&mut picker, KeyCode::Enter).is_some());
+}
+
+/// Runs `scenario` in a child process with an isolated cache, data directory and
+/// `.env` session. No real credential store, session or network is touched.
+#[cfg(unix)]
+fn isolated(name: &str, scenario: impl FnOnce(&Review)) {
+    use std::process::Command;
+
+    const CHILD: &str = "AOC_TUI_SESSION_BINDING_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("cli::commands::tui::submission::tests::{name}"),
+                "--nocapture",
+            ])
+            .current_dir(root)
+            .env_clear()
+            .env(CHILD, "1")
+            .env("HOME", root)
+            .env("XDG_DATA_HOME", root.join("data"))
+            .env("XDG_CACHE_HOME", root.join("cache"))
+            .env("AOC_TOOLKIT_CACHE_DIR", root.join("toolkit"))
+            .env("PATH", root)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    scenario(&Review::new());
+}
+
+#[cfg(unix)]
+struct Review {
+    root: std::path::PathBuf,
+    project: Project,
+    posts: Cell<u32>,
+}
+
+#[cfg(unix)]
+impl Review {
+    const A: &'static str = "synthetic-binding-token-a";
+    const B: &'static str = "synthetic-binding-token-b";
+
+    fn new() -> Self {
+        let root = std::env::current_dir().unwrap();
+        std::fs::write(
+            root.join("aoc.toml"),
+            "schema_version = 1\n[project]\nlanguage = 'rust'\nsolutions = 'src'\n\
+             [runner]\nmanifest = 'Cargo.toml'\nprofile = 'dev'\n",
+        )
+        .unwrap();
+        let project = Project::discover(&root).unwrap();
+        Self {
+            root,
+            project,
+            posts: Cell::new(0),
+        }
+    }
+
+    fn binding_file(&self, token: &str) -> std::path::PathBuf {
+        use sha2::{Digest, Sha256};
+        self.root.join("toolkit/sessions").join(format!(
+            "{}.txt",
+            hex::encode(Sha256::digest(token.as_bytes()))
+        ))
+    }
+
+    /// Makes `token` the configured session, verified for `account`.
+    fn session(&self, token: &str, account: u64) {
+        let file = self.binding_file(token);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, account.to_string()).unwrap();
+        std::fs::write(self.root.join(".env"), format!("SESSION_ID={token}\n")).unwrap();
+    }
+
+    fn run(&self, job: Job) -> Reply {
+        execute_with_transport(&self.project, job, |session| {
+            Ok(Fake {
+                posts: &self.posts,
+                account: session.account_id().get(),
+                lost: false,
+            })
+        })
+    }
+
+    /// The Send job the TUI builds after a review of the current session.
+    fn reviewed(&self) -> Job {
+        let reply = self.run(Job::Prepare {
+            target: PuzzlePart::new(2025, 12, 1).unwrap(),
+            answer: Answer::new(ANSWER).unwrap(),
+            input_account: Some(1),
+        });
+        let Reply::Confirm(pending, binding) = reply else {
+            panic!("expected a review");
+        };
+        Job::Send(Arc::new(Mutex::new(Some((pending, binding)))))
+    }
+
+    /// The session changed: nothing is posted, the user is told to review again
+    /// and the spent confirmation cannot be replayed even if the session returns.
+    fn assert_blocked(&self, send: &Job, restore: impl FnOnce()) {
+        let Reply::Failed(error) = self.run(send.clone()) else {
+            panic!("a changed session must not send");
+        };
+        assert_eq!(error, SESSION_CHANGED);
+        assert!(!error.contains(Self::A) && !error.contains(Self::B));
+        assert_eq!(self.posts.get(), 0);
+        restore();
+        let Reply::Failed(error) = self.run(send.clone()) else {
+            panic!("a spent confirmation must not send");
+        };
+        assert_eq!(error, "This confirmation was already used");
+        assert_eq!(self.posts.get(), 0);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn same_account_token_rotation_after_review_sends_nothing() {
+    isolated(
+        "same_account_token_rotation_after_review_sends_nothing",
+        |review| {
+            review.session(Review::A, 1);
+            let send = review.reviewed();
+            review.session(Review::B, 1);
+            review.assert_blocked(&send, || review.session(Review::A, 1));
+        },
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn account_switch_after_review_sends_nothing() {
+    isolated("account_switch_after_review_sends_nothing", |review| {
+        review.session(Review::A, 1);
+        let send = review.reviewed();
+        review.session(Review::B, 2);
+        review.assert_blocked(&send, || review.session(Review::A, 1));
+        // The same token re-bound to another account is rejected as well.
+        review.session(Review::A, 1);
+        let send = review.reviewed();
+        std::fs::write(review.binding_file(Review::A), "2").unwrap();
+        review.assert_blocked(&send, || review.session(Review::A, 1));
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn removed_or_unreadable_session_or_binding_after_review_sends_nothing() {
+    isolated(
+        "removed_or_unreadable_session_or_binding_after_review_sends_nothing",
+        |review| {
+            let mutations: [&dyn Fn(); 3] = [
+                // Unusable configured session.
+                &|| std::fs::write(review.root.join(".env"), "SESSION_ID=\n").unwrap(),
+                // Verified account binding removed.
+                &|| std::fs::remove_file(review.binding_file(Review::A)).unwrap(),
+                // Verified account binding unreadable.
+                &|| std::fs::write(review.binding_file(Review::A), "not-an-account").unwrap(),
+            ];
+            for mutate in mutations {
+                review.session(Review::A, 1);
+                let send = review.reviewed();
+                mutate();
+                review.assert_blocked(&send, || review.session(Review::A, 1));
+            }
+        },
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unchanged_session_sends_the_reviewed_answer_exactly_once() {
+    isolated(
+        "unchanged_session_sends_the_reviewed_answer_exactly_once",
+        |review| {
+            review.session(Review::A, 1);
+            let send = review.reviewed();
+            assert!(matches!(review.run(send.clone()), Reply::Sent { .. }));
+            assert_eq!(review.posts.get(), 1);
+            assert!(matches!(review.run(send), Reply::Failed(_)));
+            assert_eq!(review.posts.get(), 1);
+        },
+    );
+}
+
+#[test]
+fn tui_and_cli_sends_share_one_binding_check() {
+    let tui = include_str!("../submission.rs");
+    let client = include_str!("../../../../client/submission.rs");
+    // The TUI resolves a reviewed session only through the shared check, and the
+    // CLI POST rechecks through the same function; neither compares tokens itself.
+    assert_eq!(tui.matches("SubmissionSession::ensure_current(").count(), 1);
+    assert_eq!(tui.matches(".binding() ==").count(), 0);
+    let production = client.split("#[cfg(test)]").next().unwrap();
+    assert_eq!(
+        production
+            .matches("Self::ensure_current(&self.binding())")
+            .count(),
+        1
+    );
+    assert_eq!(production.matches("current.binding() ==").count(), 1);
+    assert_eq!(production.matches("Self::resolve()").count(), 1);
 }

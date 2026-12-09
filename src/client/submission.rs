@@ -1,4 +1,7 @@
+use std::fmt;
 use std::num::NonZeroU64;
+
+use sha2::{Digest, Sha256};
 
 use super::error::ClientError;
 use super::http::AocHttpClient;
@@ -8,6 +11,28 @@ use crate::application::submission::{
     Answer, LIVE_SUBMISSION_ENABLED, PuzzlePart, SubmissionTransport, TransportError,
     TransportResponse,
 };
+
+/// Non-reversible fingerprint of the reviewed token and its verified account.
+/// It is what a review carries to the send; the token itself never leaves the
+/// session that read it, and Debug output shows no part of either value.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ReviewedBinding([u8; 32]);
+
+impl ReviewedBinding {
+    pub(crate) fn of(account: NonZeroU64, token: &str) -> Self {
+        let mut digest = Sha256::new();
+        digest.update(b"aoc-toolkit submission review binding v1\0");
+        digest.update(account.get().to_le_bytes());
+        digest.update(token.as_bytes());
+        Self(digest.finalize().into())
+    }
+}
+
+impl fmt::Debug for ReviewedBinding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ReviewedBinding(<redacted>)")
+    }
+}
 
 pub(crate) struct SubmissionSession {
     account: NonZeroU64,
@@ -24,15 +49,28 @@ impl SubmissionSession {
         Ok(Self { account, token })
     }
 
+    pub(crate) fn binding(&self) -> ReviewedBinding {
+        ReviewedBinding::of(self.account, &self.token)
+    }
+
+    /// The one check of a reviewed binding, shared by the CLI POST and the TUI
+    /// Send. Resolves the session again and fails closed if the token, its
+    /// locally verified account or its readability changed since the review.
+    pub(crate) fn ensure_current(reviewed: &ReviewedBinding) -> Result<Self, ClientError> {
+        let current = Self::resolve()?;
+        if current.binding() == *reviewed {
+            Ok(current)
+        } else {
+            Err(ClientError::SubmissionSessionChanged)
+        }
+    }
+
     fn post_if_current(
         &self,
         post: impl FnOnce(&str) -> Result<TransportResponse, TransportError>,
     ) -> Result<TransportResponse, TransportError> {
-        // Resolve again after review and fail closed if either the token or its
-        // locally verified account changed. Never send using the replacement.
-        if !Self::resolve()
-            .is_ok_and(|current| current.account == self.account && current.token == self.token)
-        {
+        // Never send using a replacement session.
+        if Self::ensure_current(&self.binding()).is_err() {
             return Err(TransportError::NotSent {
                 retry_after_seconds: None,
             });
@@ -136,7 +174,9 @@ mod tests {
             "{}.txt",
             hex::encode(sha2::Sha256::digest(original.as_bytes()))
         ));
+        assert!(SubmissionSession::ensure_current(&reviewed.binding()).is_ok());
         let assert_blocked = || {
+            assert!(SubmissionSession::ensure_current(&reviewed.binding()).is_err());
             sends.set(0);
             assert!(matches!(
                 reviewed.post_if_current(post),
@@ -153,5 +193,19 @@ mod tests {
         assert_blocked();
         fs::remove_file(original_binding).unwrap();
         assert_blocked();
+    }
+
+    #[test]
+    fn reviewed_binding_debug_reveals_no_token_or_account() {
+        let token = "synthetic-debug-token";
+        let binding = ReviewedBinding::of(NonZeroU64::new(424_242).unwrap(), token);
+        let shown = format!("{binding:?} {:#?}", Some(&binding));
+        assert!(!shown.contains(token) && !shown.contains("424242"));
+        assert!(!shown.contains(&hex::encode(binding.0)));
+        assert_ne!(binding, ReviewedBinding::of(NonZeroU64::MIN, token));
+        assert_ne!(
+            binding,
+            ReviewedBinding::of(NonZeroU64::new(424_242).unwrap(), "synthetic-other-token")
+        );
     }
 }

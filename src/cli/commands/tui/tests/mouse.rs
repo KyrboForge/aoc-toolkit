@@ -292,7 +292,7 @@ fn palette_rows_run_like_enter_and_cover_what_is_below() {
                 .any(|line| line.contains("Search actions:") && line.contains("Esc Close")),
             "{frame}"
         );
-        assert!(frame.contains("nothing to cancel"), "{frame}");
+        assert!(frame.contains("Open day details"), "{frame}");
         assert!(
             hits(&picker)
                 .iter()
@@ -420,9 +420,6 @@ fn palette_action_hit_regions_follow_resized_rows() {
     let compact = screen(&mut picker, 50, 20);
     let current = find(&compact, "Open day details");
     assert_ne!(old, current);
-    let cancelled = find(&compact, "Cancel running task");
-    assert!(click(&mut picker, None, cancelled).is_none());
-    assert!(matches!(picker.overlay, Some(Overlay::Palette(_))));
     assert!(click(&mut picker, None, current).is_none());
     assert!(picker.overlay.is_none());
     assert!(picker.panel == Panel::Parts);

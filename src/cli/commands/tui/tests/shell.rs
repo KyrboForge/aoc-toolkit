@@ -99,7 +99,8 @@ fn palette_selection_wraps_and_stays_visible_on_small_terminals() {
     send(&mut picker, None, KeyCode::BackTab);
     send(&mut picker, None, KeyCode::BackTab);
     let frame = screen(&mut picker, 28, 10);
-    assert!(frame.contains("Support Advent"), "{frame}");
+    // Backwards from the first row wraps into the unavailable tail, which sorts last.
+    assert!(frame.contains("> ! Rerun last run"), "{frame}");
     assert!(frame.is_ascii(), "{frame}");
 }
 
@@ -110,8 +111,8 @@ fn palette_uses_single_rows_at_all_sizes() {
         send(&mut picker, None, control('k'));
         let frame = screen(&mut picker, width, height);
         let row = |label: &str| frame.lines().position(|line| line.contains(label));
-        let first = row("Cancel running task").expect("first action");
-        assert_eq!(row("Open day details"), Some(first + 1), "{frame}");
+        let first = row("Open day details").expect("first action");
+        assert_eq!(row("Switch to dashboard"), Some(first + 1), "{frame}");
     }
 }
 
@@ -302,11 +303,9 @@ fn palette_selects_first_available_on_open_and_after_query_changes() {
     picker.theme = ascii_theme();
     send(&mut picker, None, control('k'));
     let opened = screen(&mut picker, 120, 38);
-    assert!(
-        opened.contains("Cancel running task  ! nothing to cancel"),
-        "{opened}"
-    );
     assert!(opened.contains("> Open day details"), "{opened}");
+    // Unavailable rows sit below every available one, so they fall past this frame.
+    assert!(!opened.contains("nothing to cancel"), "{opened}");
 
     type_text(&mut picker, None, "running");
     let disabled = screen(&mut picker, 50, 20);

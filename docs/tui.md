@@ -96,8 +96,8 @@ answers while the TUI remains open.
 ## Command palette
 
 `Ctrl+K` or `:` opens the current screen's actions. Type to filter. Opening the
-palette or changing the query selects the first available match. Unavailable
-actions stay listed with their reasons. Use Up, Down, Tab or Shift+Tab to select,
+palette or changing the query selects the first available match. Available
+actions are listed first, in their usual order; unavailable actions stay listed below them with their reasons and do nothing when selected. Use Up, Down, Tab or Shift+Tab to select,
 Enter to run, and Esc or `Ctrl+K` to close. Each action uses its usual shortcut.
 The palette stays closed over help, create confirmation, and while editing a
 benchmark field.

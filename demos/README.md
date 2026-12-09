@@ -59,7 +59,7 @@ python3 demos/capture.py --list
 python3 demos/capture.py --binary target/debug/aoc --all --out-dir docs/assets/review/after
 ```
 
-`--all` covers every scenario at 50x20, 100x30, 120x38 and 200x50. Use `--scenario` and
+`--all` covers every scenario at 50x20, 100x30, 120x38 and 200x50 (about 190 PNGs per run, several MB). Only a representative set of 16 before and 16 after PNGs (eight views at 50x20 and 100x30) is committed; regenerate the full matrix locally and do not commit it. Use `--scenario` and
 `--size` to narrow it, and `--dump-text` to print the screen text.
 
 ## Isolation boundary

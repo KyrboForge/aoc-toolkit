@@ -86,6 +86,9 @@ pub enum ClientError {
         "The current session has no locally verified account. Run `aoc auth status --verify` and try again."
     )]
     SubmissionAccountUnknown,
+    #[cfg(feature = "cli")]
+    #[error("The session or its verified account changed since the answer was reviewed")]
+    SubmissionSessionChanged,
 
     #[error("AOC_TOOLKIT_CACHE_DIR must be an absolute path")]
     InvalidCacheDirectory,

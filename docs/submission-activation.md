@@ -14,7 +14,7 @@ evidence listed here, reviewed by the maintainer, and it can be reversed.
 | Condition | State |
 | --- | --- |
 | Approved, monitored public maintainer contact in the User-Agent of every request ([#107]) | **Missing.** No approved contact exists, and none is invented or substituted. The build-time check validates the contact's *format* only (a plausible public address or URL, not a private-looking or placeholder one). Format validation is not evidence that anyone reads the contact; only the maintainer can establish that. The `release_contact` test stays ignored and failing by design. |
-| TUI binds the reviewed session to the send ([#89]) | **Blocker, open.** The CLI send rechecks the reviewed token and account binding before the POST. The TUI Prepare and Send steps each resolve their own session (`src/cli/commands/tui/submission.rs`), so it rejects a different account ID but not a same-account token rotation between review and Send. Harmless while the gate is closed; activation must not proceed until it is fixed and tested (see below). |
+| TUI binds the reviewed session to the send ([#89]) | **Fixed and tested; live submission stays disabled.** Prepare carries a redacted SHA-256 fingerprint of the reviewed account and token into Send, and Send rechecks it through `SubmissionSession::ensure_current`, the same check the CLI POST uses (`post_if_current`). A rotated token, a different account, or a removed or unreadable session or binding sends zero requests and asks the user to review again. Tests: `src/cli/commands/tui/submission/tests.rs` and `src/client/submission.rs`. |
 | Current Advent of Code rules support programmatic submission | **Not established.** The About page contains no automation rules. The community automation FAQ could not be read from the official site in this review, only through third-party excerpts, and no official text on programmatic submission was found. A maintainer must read the official FAQ and decide. |
 | One real, deliberate, maintainer-run validation ([live validation](live-validation.md)) | **Not performed.** It is manual and maintainer-only. Agents and CI never run it. |
 | Independent review of the submission code path | **Not performed.** |
@@ -70,17 +70,19 @@ A single later PR, reviewed by the maintainer, changes only the following.
    [responsible automation](responsible-automation.md), the
    [release qualification](release-qualification.md) blockers and the README
    only after the gate changes, so docs never claim more than the build does.
-6. **Interface.** TUI changes are coordinated with #89. This PR does not edit
-   the TUI submission code, to avoid overlapping #89's worktree. The TUI
-   session-binding fix is an **activation blocker** owned by #89 (or a
-   follow-up agreed with it), with these tests required before activation:
-   - Prepare with token A, rotate to token B for the same account, then Send:
-     no POST, and the user must review again.
-   - Prepare for account X, switch to account Y, then Send: no POST (the
-     existing account-ID rejection, kept as a regression).
-   - An unreadable or removed session or binding between review and Send: no
-     POST.
-   - The TUI and CLI paths share one binding check, not two copies.
+6. **Interface.** The TUI session-binding blocker is fixed. Prepare returns a
+   `ReviewedBinding`, a SHA-256 fingerprint of the account ID and session
+   token whose `Debug` is redacted, so no raw token is kept in TUI state. Send
+   rechecks it with `SubmissionSession::ensure_current`, the same function the
+   CLI POST path uses, and fails closed with "Session changed since review"
+   before any request. The confirmation is spent on a mismatch. Tests
+   (synthetic data, mocked transport, isolated cache; the POST counter stays 0):
+   - `same_account_token_rotation_after_review_sends_nothing`
+   - `account_switch_after_review_sends_nothing`
+   - `removed_or_unreadable_session_or_binding_after_review_sends_nothing`
+   - `unchanged_session_sends_the_reviewed_answer_exactly_once`
+   - `tui_and_cli_sends_share_one_binding_check`
+   - `reviewed_binding_debug_reveals_no_token_or_account`
 
 ## Preconditions (all required, in order)
 

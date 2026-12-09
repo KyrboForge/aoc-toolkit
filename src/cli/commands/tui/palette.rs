@@ -42,12 +42,15 @@ impl Palette {
 
 fn matching(picker: &Picker, task: Option<&Task>, query: &str) -> Vec<Action> {
     let query = query.to_lowercase();
-    actions::context(picker, task)
+    let mut rows: Vec<_> = actions::context(picker, task)
         .into_iter()
         .chain(actions::global(picker, task))
         .filter(|action| action.key != KeyCode::Char(':'))
         .filter(|action| action.label.to_lowercase().contains(&query))
-        .collect()
+        .collect();
+    // Stable: available actions lead, each group keeps its table order.
+    rows.sort_by_key(|action| action.unavailable.is_some());
+    rows
 }
 
 impl Picker {

@@ -641,3 +641,42 @@ fn dashboard_footer_adapts_by_width_and_help_lists_every_shortcut() {
         assert!(help.contains(shortcut), "{shortcut}");
     }
 }
+
+/// A synthetic 25-day edition: days 1-10 registered, 1-5 fully starred.
+fn full_edition() -> Picker {
+    let mut picker = Picker::new(false);
+    picker.year = 2024;
+    let stars = (1..=25).map(|day| if day <= 5 { 2 } else { 0 }).collect();
+    picker.apply(Ok(Update::Loaded(ProjectData {
+        registered: (1..=10).map(|day| (2024, day)).collect(),
+        local: LocalProgress::default(),
+        account: Account::Known {
+            inputs: BTreeMap::new(),
+            stars: BTreeMap::from([(2024, StarSnapshot::new(2024, 1, stars).unwrap())]),
+        },
+        warning: None,
+    })));
+    press(&mut picker, KeyCode::Enter);
+    press(&mut picker, KeyCode::Tab);
+    picker
+}
+
+#[test]
+fn compact_dashboard_shows_counts_and_the_selected_day_at_the_edges() {
+    for (key, day) in [(KeyCode::Right, 25), (KeyCode::Left, 1)] {
+        let mut picker = full_edition();
+        for _ in 0..30 {
+            press(&mut picker, key);
+        }
+        assert_eq!(picker.puzzle(), Some((2024, day)));
+        let frame = screen(&mut picker, 50, 20);
+        assert!(
+            frame.contains("5 unfinished · 15 unregistered"),
+            "day {day}\n{frame}"
+        );
+        assert!(
+            frame.contains(&format!("› {day:02}")) || frame.contains(&format!("›{day:02}")),
+            "day {day} is marked and in view\n{frame}"
+        );
+    }
+}

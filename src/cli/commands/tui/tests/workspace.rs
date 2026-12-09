@@ -91,7 +91,7 @@ fn run(picker: &mut Picker, part: Option<u8>, parts: [Part<'_>; 2], diagnostics:
 
 const SIZES: [(u16, u16); 4] = [(50, 20), (100, 30), (120, 38), (200, 50)];
 
-fn success(picker: &mut Picker) {
+pub(super) fn success(picker: &mut Picker) {
     run(
         picker,
         None,
@@ -104,7 +104,7 @@ fn success(picker: &mut Picker) {
     press(picker, KeyCode::Esc);
 }
 
-fn fail(picker: &mut Picker, kind: &str) {
+pub(super) fn fail(picker: &mut Picker, kind: &str) {
     let target = Request::Run(PUZZLE, None).target().unwrap();
     match kind {
         "panic" => run(
