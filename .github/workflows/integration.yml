@@ -22,8 +22,9 @@ jobs:
       - uses: KyrboForge/actions/setup-rust@d655039dfeeb8329adefefe7138fbc9fb5a45554 # main
         with:
           cache-policy: trusted
-          shared-cache-key: aoc-platform
-          cache-key: ubuntu-24.04-${{ fromJSON(needs.routes.outputs.ci)['ubuntu-24.04'] || 'ubuntu-24.04' }}-rustc
+          # Match the native PR job on the same runner, including legacy key.
+          shared-cache-key: platform-ubuntu-24.04
+          cache-key: ${{ (fromJSON(needs.routes.outputs.ci)['ubuntu-24.04'] || 'ubuntu-24.04') == 'ubuntu-24.04' && 'platforms' || format('platforms-{0}', fromJSON(needs.routes.outputs.ci)['ubuntu-24.04']) }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: cc9fcb7b41610ab581e810fcc2dc6d4d831f9732

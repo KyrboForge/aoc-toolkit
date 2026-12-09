@@ -5,10 +5,15 @@ on:
   workflow_dispatch:
     inputs:
       benchmark-platform:
-        description: Optional single native platform for a cold benchmark; all warms normal CI caches
+        description: Optional single native platform for a benchmark; all warms normal CI caches
         type: choice
         options: [all, ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025, windows-11-arm]
         default: all
+      benchmark-cache:
+        description: Cold Cargo target or restore existing dependency cache (read only); compiler cache has its own scope
+        type: choice
+        options: [cold, warm]
+        default: warm
       benchmark-mode:
         description: Test engine for single-platform benchmark only; normal CI always uses Cargo
         type: choice
@@ -119,11 +124,13 @@ jobs:
           persist-credentials: false
       - uses: KyrboForge/actions/setup-rust@d655039dfeeb8329adefefe7138fbc9fb5a45554 # main
         with:
-          # PRs and tags restore only; default-branch maintenance warms caches.
-          # Cold benchmark disables Cargo cache to compare the same workload.
-          cache-policy: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && 'disabled' || 'trusted' }}
-          shared-cache-key: aoc-platform
-          cache-key: ${{ matrix.os }}-${{ fromJSON(needs.routes.outputs.ci)[matrix.os] || matrix.os }}-rustc
+          # Match the historical platform-<os>-platforms namespace on native
+          # default runners. Only alternate runners and experimental compiler
+          # wrappers get a new scope. Preserve warm caches across migration.
+          # PRs and tags restore only; default-branch maintenance can write.
+          cache-policy: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && (inputs.benchmark-cache == 'cold' && 'disabled' || 'restore-only') || 'trusted' }}
+          shared-cache-key: platform-${{ matrix.os }}
+          cache-key: ${{ format('platforms{0}{1}', (fromJSON(needs.routes.outputs.ci)[matrix.os] || matrix.os) != matrix.os && format('-{0}', fromJSON(needs.routes.outputs.ci)[matrix.os]) || '', github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && endsWith(inputs.benchmark-mode, '-sccache') && '-sccache' || '') }}
       - if: github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && endsWith(inputs.benchmark-mode, '-sccache') && runner.os == 'Windows'
         name: Reject unsupported Windows compiler-cache benchmark
         shell: bash
@@ -161,7 +168,7 @@ jobs:
           esac
           actual=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
           [[ "$actual" == "$expected" ]] || { echo "::error::Expected $expected, got $actual"; exit 1; }
-      - if: github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all'
+      - if: github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && inputs.benchmark-cache == 'cold'
         name: Isolate cold benchmark target
         shell: bash
         run: |
