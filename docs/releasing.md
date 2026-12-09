@@ -37,13 +37,26 @@ Do not put real credentials in the repository or workflow logs.
 2. Run CI and review package contents and dependency audit.
    Before tagging, run `cargo test --lib release_contact`, and confirm that `https://github.com/KyrboForge/aoc-toolkit/issues` (or the replacement contact) is publicly reachable and monitored.
 3. An authorized maintainer creates and pushes a version tag on the reviewed main commit.
-4. The workflow validates the protected tag, runs CI, builds six native binaries and verifies the archives and SHA-256 checksums.
+4. The workflow validates the protected tag, runs CI, builds six native binaries with required third-party notices, and verifies the archives and SHA-256 checksums (`verify-notices` job; publication waits for it).
 5. The protected release environment requires approval. The workflow creates a draft GitHub release with twelve assets (six archives and six checksums), verifies the draft, publishes the crate to crates.io, then publishes the GitHub release automatically. Prerelease versions are marked as prereleases.
 6. Verify both registries and the workflow outcome.
 
 GitHub and crates.io are independent services; publication is not atomic. If draft creation or crate publication fails, the release must remain unpublished. If crates.io succeeds but the final GitHub publication fails, the crate version is permanent: inspect the registry and draft and finish publishing the verified draft deliberately. The workflow fails closed when a release already exists; it never overwrites existing assets or attempts to republish a crate automatically. Do not delete a published release to retry a build.
 
 Release builds use native hosted runners: Linux GNU x86_64/ARM64, macOS x86_64/ARM64 and Windows MSVC x86_64/ARM64. The GNU builds are not static or musl builds. macOS signing/notarization and Windows signing are not implemented. Document any minimum OS/glibc requirements before claiming stable binary compatibility.
+
+## Third-party notices
+
+Each archive contains `aoc` (`aoc.exe` on Windows), `README.md`, `LICENSE` and `THIRD_PARTY_NOTICES.md`. The checksum is computed over the final archive, so the release still has twelve assets.
+
+- `build` calls the shared `rust-release.yml` with `third-party-notices: required`. For each target it runs pinned cargo-about 0.8.4 over the locked graph (default features, build and dev dependencies excluded) before packaging. Any failure, such as an unaccepted or missing license or an MPL-2.0 crate without a source link, fails the job and no archive is produced. The notice differs per target (for example Windows-only crates).
+- The notice lists every crate with its license, authors and source link, the full license texts and any Apache-2.0 `NOTICE` file in a crate root. MPL-2.0 crates (`cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, `selectors`) carry a `MPL Source Code Form` link (crates.io download URL of the exact version) as MPL-2.0 section 3.2(a) asks.
+- The license policy is `.github/about.toml`, passed as `third-party-notices-config`. It repeats the shared accepted list and adds `CC0-1.0` (`notify`) and `BSL-1.0` (`xxhash-rust`, plus `clipboard-win` and `error-code` on Windows). Any other license still fails. A new dependency with another license needs a reviewed addition there.
+- `.github/scripts/verify-release-notices.sh <assets-dir> <repo-root>` is verify-only. It checks the six archive names and targets, checksums, the four-file inventory, `LICENSE` byte-identical to the repository, and the notice (LF only, target, license texts, no unresolved license title, no absolute path, MPL-2.0 text and a source link for each crate in `EXPECTED_MPL_CRATES`). It is checked against `Cargo.lock`; update the default list in the script if the MPL-2.0 crates change. The `verify-notices` job runs it, and `.github/scripts/test-verify-release-notices.sh` is its offline self-test.
+- To re-verify a release, download the archives and checksums into one directory and run the script from a checkout of the tagged commit.
+- `release-dry-run.yml` rehearses the build and verification without a tag, release, publication, environment or secret. It runs on pull requests that touch release files and on manual dispatch.
+
+Residual review for maintainers, not covered by the tooling (see the shared `docs/third-party-notices.md` in KyrboForge/actions): bundled C code in `-sys` crates, Rust standard library and toolchain notices, the `OR` choice for dual-licensed crates, NOTICE files outside crate roots, custom or low-confidence license texts, and whether MPL source links stay available for the support period. This is not legal advice.
 
 Never publish a private session, puzzle input or answer. The released tool must be usable without repository source files; embedded templates must be included in the Cargo package.
 
