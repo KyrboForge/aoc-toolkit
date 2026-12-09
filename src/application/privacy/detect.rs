@@ -124,17 +124,23 @@ impl Detector {
         rules
     }
 
-    pub fn public_path(&self, path: &[u8]) -> Vec<u8> {
-        // Paths are normally rendered exactly. Redact a path that itself includes recognizable data.
-        if self.matches_session(path)
-            || path
-                .split(|byte| *byte == b'/')
-                .any(|part| self.matches_input(part))
-        {
-            b"[redacted path]".to_vec()
-        } else {
-            path.to_vec()
+    pub fn inspect_path<'a>(&self, path: &'a [u8]) -> (Vec<Rule>, &'a [u8]) {
+        let mut rules = Vec::new();
+        if self.matches_session(path) {
+            rules.push(Rule::SessionCredential);
         }
+        if path
+            .split(|byte| *byte == b'/')
+            .any(|part| self.matches_input(part))
+        {
+            rules.push(Rule::CachedInput);
+        }
+        let display_path = if rules.is_empty() {
+            path
+        } else {
+            b"[redacted path]"
+        };
+        (rules, display_path)
     }
 
     fn matches_input(&self, blob: &[u8]) -> bool {
