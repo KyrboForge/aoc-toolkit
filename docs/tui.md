@@ -21,30 +21,36 @@ open on top and close with Esc. The command palette, Settings, Support Advent
 of Code and the submission dialogs are overlays. Navigating never changes a
 running execution's target or the watched puzzle.
 
-The header shows the session state from local data (missing, configured,
-recognized from the local cache or unavailable) and any active watch. A status
-line reports the running task and notices. Drawing the screen uses only data in
-memory. Opening the TUI loads the project registry through the local runner and
-makes no Advent of Code request.
+The header shows the current screen and session state from local data. The
+dashboard shows missing or unavailable sessions alongside its warnings.
+The status line reports active tasks and notices. Opening the TUI loads the
+project registry through the local runner. Drawing a screen uses only data
+in memory.
 
 ### Dashboard
 
-The dashboard shows the year selected in Puzzles, which starts at the current
-edition, and `s` syncs that year. The heading counts unlocked days. Below it are
-totals (verified stars, days with both parts verified, days run, solvers), a
-verified season progress bar and the season calendar. A wide terminal adds
-panels for the selected puzzle (availability, solver, input cache and verified
-stars), up to three recent executions from this session and a Support Advent of
-Code note. Smaller terminals show a shorter form and drop what does not fit.
-Warnings have their own space above the dashboard details. Use `PgUp` / `PgDn`
-to scroll long warnings in a compact terminal.
+The selected day appears first, with one suggested action. For example,
+`n` reviews solver creation, `f` fetches missing input when a session is
+configured, and `r` runs both parts when the solver and cached input are
+available. A day without an available project action can still be opened
+in Puzzles. The suggestion never submits an answer.
 
-Verified stars read `?` while no part is known (for example without a cached
-snapshot) and `N+` when only some parts are known.
+Below the day, the season summary shows verified stars, days with both
+stars verified, days run, registered solvers, and unlocked, unfinished
+and unregistered counts. Stars and completed days come from the cached
+Advent of Code snapshot. `?` indicates unknown progress and `N+?` shows a
+known lower bound. Days run and outcomes such as **Ran OK** describe local
+execution. The calendar shows both kinds of progress, and recent executions
+and any active watch appear beside or below it.
 
-Arrows select a calendar day and Enter opens it in Puzzles. Run, create, fetch,
-open, test results, benchmark and submit actions are in the footer and command
-palette. `t` jumps to the latest puzzle.
+Use the arrows or click a calendar tile to select a day. Enter opens it in
+Puzzles. `t` jumps to the latest puzzle and `s` syncs the year on screen.
+Use `PgUp` / `PgDn` to scroll warnings without moving the selection.
+
+The footer keeps the suggested action, `? Help` and `: Actions` visible at
+50 columns. Wider layouts add navigation hints. The palette and Help list
+more shortcuts, and the Benchmark tab and `,` Settings control stay in
+the header. Open Support Advent of Code with `a` or from the palette.
 
 ### Puzzles and result cards
 
@@ -331,8 +337,8 @@ refresh.
 ## Terminal compatibility
 
 The TUI needs interactive input and output and at least 28 columns by 10
-rows. At short sizes the dashboard prioritizes totals, the latest puzzle and
-the last run. Use the puzzle picker to see each day's markers when the grid
+rows. At short sizes the dashboard prioritizes the selected puzzle, verified
+progress and the last run. Use the puzzle picker to see each day's markers when the grid
 cannot fit.
 
 RGB colors require a truecolor-capable terminal. Unicode mode relies on the

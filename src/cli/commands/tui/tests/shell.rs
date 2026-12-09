@@ -234,10 +234,9 @@ fn dashboard_points_to_support() {
     let mut picker = loaded_picker();
     press(&mut picker, KeyCode::Tab);
     let frame = screen(&mut picker, 120, 40);
-    assert!(
-        frame.contains("a Support AoC") && frame.contains("Eric makes the magic happen."),
-        "{frame}"
-    );
+    assert!(frame.contains("a Support AoC"), "{frame}");
+    press(&mut picker, KeyCode::Char('a'));
+    assert!(screen(&mut picker, 120, 40).contains("Eric makes the magic happen."));
 }
 
 #[test]
@@ -330,4 +329,50 @@ fn palette_selects_first_available_on_open_and_after_query_changes() {
         request(send(&mut picker, None, KeyCode::Enter)),
         Some(Request::Test((2025, 12), _))
     ));
+}
+
+#[test]
+fn dashboard_advanced_keys_still_dispatch_outside_the_footer() {
+    let mut picker = loaded_picker();
+    press(&mut picker, KeyCode::Tab);
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('u')),
+        Some(Request::Load)
+    ));
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('s')),
+        Some(Request::Sync(2025))
+    ));
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('F')),
+        Some(Request::Fetch {
+            puzzle: (2025, 12),
+            force: true
+        })
+    ));
+
+    for key in ['b', 'l', ',', 'a', '?', 'S', 'H'] {
+        let request = request(send(&mut picker, None, KeyCode::Char(key)));
+        if key == 'H' {
+            assert!(matches!(request, Some(Request::Submission(_))));
+        } else {
+            assert!(request.is_none(), "shortcut {key}");
+        }
+        let present = match key {
+            'b' => picker.benchmark.open,
+            'l' => picker.console.is_some(),
+            ',' => matches!(picker.overlay, Some(Overlay::Settings(_))),
+            'a' => matches!(picker.overlay, Some(Overlay::Support(_))),
+            '?' => picker.show_help,
+            'S' | 'H' => matches!(picker.overlay, Some(Overlay::Submission(_))),
+            _ => unreachable!(),
+        };
+        assert!(present, "shortcut {key}");
+        send(&mut picker, None, KeyCode::Esc);
+        assert!(picker.is_dashboard() && picker.overlay.is_none());
+    }
+    let latest = picker.latest_current_puzzle();
+    assert!(press(&mut picker, KeyCode::Char('t')).is_none());
+    assert_eq!(picker.puzzle(), latest);
+    assert!(!picker.is_dashboard());
 }

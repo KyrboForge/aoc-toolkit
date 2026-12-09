@@ -460,3 +460,40 @@ fn benchmark_config_hit_regions_follow_wide_results_and_compact_form() {
             .any(|hit| matches!(hit, Hit::BenchmarkFocus(_)))
     );
 }
+
+#[test]
+fn dashboard_primary_and_footer_chips_dispatch_at_compact_size() {
+    let mut picker = loaded_picker();
+    press(&mut picker, KeyCode::Tab);
+    let frame = screen(&mut picker, 50, 20);
+    assert!(matches!(
+        click(&mut picker, None, find(&frame, "r Run day 12")),
+        Some(Request::Run((2025, 12), None))
+    ));
+    let footer = frame.lines().last().unwrap();
+    let at = |label| (find(footer, label).0, 19);
+    assert!(click(&mut picker, None, at("r Run day 12")).is_some());
+    click(&mut picker, None, at("? Help"));
+    assert!(picker.show_help);
+    press(&mut picker, KeyCode::Esc);
+    screen(&mut picker, 50, 20);
+    click(&mut picker, None, at(": Actions"));
+    assert!(matches!(picker.overlay, Some(Overlay::Palette(_))));
+}
+
+#[test]
+fn dashboard_create_chip_opens_a_keyboard_only_confirmation() {
+    let mut picker = loaded_picker();
+    press(&mut picker, KeyCode::Tab);
+    press(&mut picker, KeyCode::Left);
+    let frame = screen(&mut picker, 50, 20);
+    assert!(click(&mut picker, None, find(&frame, "n Create day 11")).is_none());
+    let confirmation = screen(&mut picker, 50, 20);
+    assert!(confirmation.contains("Create solver for 2025 / Day 11?"));
+    assert!(click(&mut picker, None, find(&confirmation, "y Create")).is_none());
+    assert!(picker.confirm_create);
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('y')),
+        Some(Request::Create((2025, 11)))
+    ));
+}
