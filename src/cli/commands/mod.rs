@@ -18,6 +18,12 @@ pub mod tui;
 
 use std::io::{self, BufRead, Write};
 
+fn confirmation_code() -> io::Result<u32> {
+    getrandom::u32()
+        .map(|value| value % 9000 + 1000)
+        .map_err(|error| io::Error::other(error.to_string()))
+}
+
 fn confirm_yes(mut input: impl BufRead, mut output: impl Write, action: &str) -> io::Result<bool> {
     write!(output, "{action}? Type yes to confirm: ")?;
     output.flush()?;

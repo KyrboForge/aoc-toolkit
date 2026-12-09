@@ -14,11 +14,14 @@ and reconciliation remain available.
 | `aoc submit history --year Y` | Read Unix timestamps, puzzle parts, outcomes, and the remaining account cooldown. |
 | `aoc submit reconcile --year Y --day D --part P` | Enter the exact answer with terminal echo disabled to release its uncertainty hold after checking the puzzle in your browser. |
 
-Submission and reconciliation require interactive stdin and stdout. The
-confirmation displays the account ID, edition, day, part and exact answer.
-Only typing the four-digit code shown with that review confirms it, so input
-typed or pasted earlier cannot. Terminal scrollback can retain the displayed
-answer. A submission requires one day and one part and has no force option.
+Submission and reconciliation require interactive stdin and stdout. The CLI
+and TUI show the account ID, edition, day, part, exact answer and a fresh
+four-digit code for each review. Enter the displayed code to confirm; pressing
+Enter with anything else cancels the review. Input prepared before a review can
+match its code by chance, roughly 1 in 9,000 per guess. The TUI rejects paste events reported by the terminal. In the CLI and
+in the TUI without bracketed paste, a code pasted after it is shown arrives as
+ordinary input. Terminal scrollback can retain the displayed answer.
+A submission requires one day and one part and has no force option.
 The current session must have a locally verified account binding. Run
 `aoc auth status --verify` to establish a missing binding. History and
 reconciliation make no Advent of Code requests. Runner-based submission

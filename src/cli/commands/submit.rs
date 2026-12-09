@@ -291,11 +291,7 @@ fn confirm(
     answer: &Answer,
     action: &str,
 ) -> Result<bool, CliError> {
-    // A fresh code: input typed or pasted before the review appeared cannot match it.
-    let code = getrandom::u32()
-        .map_err(|error| CliError::SubmissionPrompt(io::Error::other(error.to_string())))?
-        % 9000
-        + 1000;
+    let code = super::confirmation_code().map_err(CliError::SubmissionPrompt)?;
     confirm_with(
         io::stdin().lock(),
         io::stdout().lock(),

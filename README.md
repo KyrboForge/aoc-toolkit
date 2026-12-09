@@ -217,9 +217,11 @@ without displaying answers. The stored data can still reveal them: numeric
 bounds give rejected integer guesses exactly. After checking an uncertain attempt on the puzzle
 page, use `aoc submit reconcile --year Y --day D --part P` to release its
 hold. It uses hidden answer entry and shows the exact answer, account and
-puzzle part for confirmation by typing `yes`. The same confirmation applies
-to live submission when enabled. Use `--prompt` for hidden entry because
-`--answer` can expose the answer in shell history or process listings.
+puzzle part. Enter the four-digit code shown with each review to confirm.
+The CLI and TUI use the same code prompt for reconciliation and for live
+submission when enabled. The TUI rejects paste events reported by the
+terminal. Use `--prompt` for hidden entry because `--answer` can expose the
+answer in shell history or process listings.
 See the [submission guide](docs/submission.md) for limits and storage details.
 
 ## Terminal UI

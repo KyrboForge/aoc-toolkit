@@ -178,46 +178,57 @@ fn confirming(world: &World, picker: &mut Picker) {
     assert!(picker.is_typing(), "{}", picker.notice);
 }
 
+fn shown_code(display: &str) -> &str {
+    display
+        .lines()
+        .find_map(|line| {
+            let (prompt, _) = line.split_once(" + Enter:")?;
+            prompt.split_whitespace().last()
+        })
+        .expect("confirmation code is visible")
+}
+
+fn type_review_code(picker: &mut Picker) -> String {
+    let code = shown_code(&screen(picker, 80, 24)).to_owned();
+    text(picker, &code);
+    code
+}
+
 #[test]
-fn one_post_only_after_a_typed_and_pressed_yes() {
+fn send_requires_the_shown_code_and_creates_one_job() {
     let world = World::new();
     let mut picker = solved();
     confirming(&world, &mut picker);
     assert!(picker.submission.flush_input);
     for (width, height) in [(80, 24), (40, 12)] {
         let frame = screen(&mut picker, width, height);
-        for expected in ["Account 1", "2025", "Day 12", "Part 1", ANSWER, "Type yes"] {
+        let code = shown_code(&frame);
+        assert!(matches!(code.parse::<u32>(), Ok(1000..=9999)), "{frame}");
+        for expected in ["Account 1", "2025", "Day 12", "Part 1", ANSWER] {
             assert!(frame.contains(expected), "{expected}: {frame}");
         }
     }
-    assert!(send(&mut picker, KeyCode::Enter).is_none());
-    assert!(picker.overlay.is_none());
 
-    for wrong in ["y", "no", "yess"] {
-        confirming(&world, &mut picker);
-        text(&mut picker, wrong);
-        assert!(send(&mut picker, KeyCode::Enter).is_none());
-    }
-
-    confirming(&world, &mut picker);
-    for ch in ['y', 'e', 's'] {
+    let code = shown_code(&screen(&mut picker, 80, 24)).to_owned();
+    for ch in code.chars() {
         assert!(send(&mut picker, repeat(KeyCode::Char(ch))).is_none());
     }
     assert!(send(&mut picker, repeat(KeyCode::Enter)).is_none());
-    // Shortcuts are plain text here: no quit, rerun, palette or second submission.
+    // Modal input must never trigger quit, rerun, palette or a second submission.
     text(&mut picker, "qRS:W");
     assert!(picker.watch.is_none() && picker.is_typing());
-    assert!(send(&mut picker, KeyCode::Esc).is_none());
+    assert!(send(&mut picker, KeyCode::Enter).is_none());
+    assert!(picker.overlay.is_none());
     assert_eq!(world.posts.get(), 0);
 
     confirming(&world, &mut picker);
-    text(&mut picker, "yes");
+    let code = type_review_code(&mut picker);
     assert!(send(&mut picker, repeat(KeyCode::Enter)).is_none());
     let Some(Request::Submission(job)) = send(&mut picker, KeyCode::Enter) else {
-        panic!("typed yes sends");
+        panic!("typed code sends");
     };
     assert!(!Request::Submission(job.clone()).can_cancel());
-    // A second Enter while the job runs creates nothing.
+    text(&mut picker, &code);
     assert!(send(&mut picker, KeyCode::Enter).is_none());
     let reply = world.reply(job.clone(), 1);
     picker.apply(Ok(Update::Submission(reply)));
@@ -225,6 +236,7 @@ fn one_post_only_after_a_typed_and_pressed_yes() {
     assert!(screen(&mut picker, 80, 24).contains("Correct"));
     assert!(!picker.notice.contains(ANSWER));
     assert!(matches!(world.reply(job, 1), Reply::Failed(_)));
+    text(&mut picker, &code);
     assert!(send(&mut picker, KeyCode::Enter).is_none());
     assert_eq!(world.posts.get(), 1);
 }
@@ -251,7 +263,7 @@ fn palette_and_watch_rerun_cannot_confirm_a_superseded_result() {
     assert!(picker.overlay.is_none());
 
     confirming(&world, &mut picker);
-    text(&mut picker, "yes");
+    type_review_code(&mut picker);
     let target = Request::Run((2025, 12), Some(1)).target().unwrap();
     picker.watch = Some(super::super::watch::Watch::new(target));
     assert!(super::super::poll_watch(&mut picker, None));
@@ -262,28 +274,149 @@ fn palette_and_watch_rerun_cannot_confirm_a_superseded_result() {
     assert_eq!(world.posts.get(), 0);
 }
 
-#[test]
-fn bracketed_paste_and_unbracketed_confirmation_bursts_send_nothing() {
-    use super::super::dispatch_terminal_key;
+fn reviewing_release(world: &World, picker: &mut Picker) {
+    let request = send(picker, KeyCode::Char('H'));
+    world.work(picker, request);
+    assert!(send(picker, KeyCode::Char('r')).is_none());
+    text(picker, ANSWER);
+    assert!(send(picker, KeyCode::Enter).is_none());
+    assert!(screen(picker, 80, 24).contains("Release submission hold"));
+}
 
+fn record_uncertain_post(world: &World) {
+    let target = PuzzlePart::new(2025, 12, 1).unwrap();
+    let Reply::Confirm(pending) = world.reply(
+        Job::Prepare {
+            target,
+            answer: Answer::new(ANSWER).unwrap(),
+            input_account: Some(1),
+        },
+        1,
+    ) else {
+        panic!("expected prepared fixture");
+    };
+    assert!(matches!(
+        world.reply(Job::Send(Arc::new(Mutex::new(Some(pending)))), 1),
+        Reply::Sent {
+            outcome: SubmissionOutcome::NetworkError,
+            ..
+        }
+    ));
+}
+
+fn with_each_review(mut check: impl FnMut(&mut Picker, &dyn Fn(&mut Picker))) {
     let world = World::new();
+    check(&mut solved(), &|picker| confirming(&world, picker));
+    assert_eq!(world.posts.get(), 0);
+
+    let mut world = World::new();
+    world.lost = true;
+    record_uncertain_post(&world);
+    let mut picker = solved();
+    picker.submission.live = false;
+    check(&mut picker, &|picker| reviewing_release(&world, picker));
+    assert_eq!(world.posts.get(), 1);
+}
+
+#[test]
+fn cancelled_and_wrong_codes_cannot_confirm_send_or_release() {
+    with_each_review(|picker, review| {
+        review(picker);
+        let cancelled = type_review_code(picker);
+        assert!(send(picker, KeyCode::Esc).is_none());
+        assert!(picker.overlay.is_none());
+
+        review(picker);
+        let current = shown_code(&screen(picker, 80, 24)).to_owned();
+        assert_ne!(cancelled, current);
+        text(picker, &cancelled);
+        assert!(send(picker, KeyCode::Enter).is_none());
+        assert_eq!(picker.notice, NOT_SENT);
+
+        for wrong in ["", "0000"] {
+            review(picker);
+            text(picker, wrong);
+            assert!(send(picker, KeyCode::Enter).is_none());
+            assert!(picker.overlay.is_none());
+            assert_eq!(picker.notice, NOT_SENT);
+        }
+    });
+}
+
+#[test]
+fn bracketed_paste_leaves_typed_code_unchanged() {
+    with_each_review(|picker, review| {
+        review(picker);
+        let code = shown_code(&screen(picker, 80, 24)).to_owned();
+        text(picker, &code[..1]);
+        let before = screen(picker, 80, 24);
+        picker.paste_text(&format!("{code}\r"), None);
+        assert!(picker.notice.contains("type the code"), "{}", picker.notice);
+        let after = screen(picker, 80, 24);
+        let input = |display: &str| {
+            display
+                .lines()
+                .find(|line| line.contains(" + Enter:"))
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(input(&before), input(&after));
+        assert!(send(picker, KeyCode::Enter).is_none());
+        assert!(picker.overlay.is_none());
+    });
+}
+
+#[test]
+fn unbracketed_yes_and_enter_cannot_confirm() {
+    with_each_review(|picker, review| {
+        review(picker);
+        text(picker, "yes");
+        assert!(send(picker, KeyCode::Enter).is_none());
+        assert!(picker.overlay.is_none());
+        assert_eq!(picker.notice, NOT_SENT);
+    });
+}
+
+#[test]
+fn a_code_from_one_target_cannot_confirm_another() {
+    let mut world = World::new();
     let mut picker = solved();
     confirming(&world, &mut picker);
-    picker.paste_text("yes\r", None);
-    assert!(picker.is_typing());
-    assert!(send(&mut picker, KeyCode::Enter).is_none());
+    let old = type_review_code(&mut picker);
 
-    confirming(&world, &mut picker);
-    text(&mut picker, "y");
-    for ch in ['e', 's'] {
-        let key = KeyEvent::from(KeyCode::Char(ch));
-        assert!(matches!(
-            dispatch_terminal_key(&mut picker, None, key, true, |_| false),
-            Flow::Continue(None)
-        ));
-    }
+    picker
+        .day
+        .select(picker.days.iter().position(|day| day.day == 11));
+    picker.invalidate_prefill(None);
     assert!(send(&mut picker, KeyCode::Enter).is_none());
+    assert!(!picker.is_typing());
+    assert!(send(&mut picker, KeyCode::Esc).is_none());
+
+    assert!(picker.openable(), "{:?}", picker.puzzle());
+    assert!(send(&mut picker, KeyCode::Char('S')).is_none());
+    assert!(picker.is_typing());
+    text(&mut picker, ANSWER);
+    let request = send(&mut picker, KeyCode::Enter);
+    world.work(&mut picker, request);
+    let display = screen(&mut picker, 80, 24);
+    assert!(display.contains("Day 11"), "{display}");
+    let other = shown_code(&display);
+    assert_ne!(old, other);
+    text(&mut picker, &old);
+    assert!(send(&mut picker, KeyCode::Enter).is_none());
+    assert_eq!(picker.notice, NOT_SENT);
     assert_eq!(world.posts.get(), 0);
+
+    world.lost = true;
+    record_uncertain_post(&world);
+    reviewing_release(&world, &mut picker);
+    let release = screen(&mut picker, 80, 24);
+    assert!(release.contains("Day 12"), "{release}");
+    assert_ne!(other, shown_code(&release));
+    text(&mut picker, other);
+    assert!(send(&mut picker, KeyCode::Enter).is_none());
+    assert_eq!(picker.notice, NOT_SENT);
+    assert_eq!(world.posts.get(), 1);
 }
 
 #[test]
@@ -293,6 +426,7 @@ fn prefilled_review_can_switch_to_masked_manual_entry() {
     confirming(&world, &mut picker);
     let frame = screen(&mut picker, 50, 20);
     assert!(frame.contains("Manual entry"), "{frame}");
+    let prefilled_code = shown_code(&frame);
     send(&mut picker, KeyCode::Char('m'));
     picker.paste_text("manual-synthetic\r", None);
     let frame = screen(&mut picker, 50, 20);
@@ -306,6 +440,9 @@ fn prefilled_review_can_switch_to_masked_manual_entry() {
     world.work(&mut picker, request);
     ran(&mut picker, &[1], 1);
     assert!(picker.is_typing());
+    assert_ne!(prefilled_code, shown_code(&screen(&mut picker, 80, 24)));
+    text(&mut picker, prefilled_code);
+    assert!(send(&mut picker, KeyCode::Enter).is_none());
     assert_eq!(world.posts.get(), 0);
 }
 
@@ -409,7 +546,7 @@ fn history_shows_an_uncertain_post_and_reconcile_releases_it() {
     world.lost = true;
     let mut picker = solved();
     confirming(&world, &mut picker);
-    text(&mut picker, "yes");
+    type_review_code(&mut picker);
     let request = send(&mut picker, KeyCode::Enter);
     world.work(&mut picker, request);
     let frame = screen(&mut picker, 50, 20);
@@ -450,16 +587,20 @@ fn history_shows_an_uncertain_post_and_reconcile_releases_it() {
     text(&mut picker, ANSWER);
     assert!(send(&mut picker, KeyCode::Enter).is_none());
     assert!(screen(&mut picker, 80, 24).contains("Release submission hold"));
-    text(&mut picker, "yes");
+    let code = type_review_code(&mut picker);
     let Some(Request::Submission(job)) = send(&mut picker, KeyCode::Enter) else {
-        panic!("typed yes releases");
+        panic!("typed code releases");
     };
+    text(&mut picker, &code);
+    assert!(send(&mut picker, KeyCode::Enter).is_none());
     assert!(matches!(world.reply(job.clone(), 2), Reply::Failed(_)));
     let reply = world.reply(job.clone(), 1);
     assert!(matches!(reply, Reply::Released(true)));
     picker.apply(Ok(Update::Submission(reply)));
     assert!(screen(&mut picker, 80, 24).contains("hold released"));
     assert!(matches!(world.reply(job, 1), Reply::Released(false)));
+    text(&mut picker, &code);
+    assert!(send(&mut picker, KeyCode::Enter).is_none());
     assert_eq!(world.posts.get(), 1);
 }
 
@@ -484,7 +625,7 @@ fn the_mouse_never_submits_or_confirms() {
     send(&mut picker, KeyCode::Esc);
 
     confirming(&world, &mut picker);
-    text(&mut picker, "yes");
+    type_review_code(&mut picker);
     assert_eq!(hits(&mut picker), [Hit::Key(KeyCode::Esc)]);
     let wheel = MouseEvent {
         kind: MouseEventKind::ScrollDown,
@@ -501,18 +642,37 @@ fn the_mouse_never_submits_or_confirms() {
 }
 
 #[test]
-fn a_confirmation_that_was_not_shown_whole_cannot_be_sent() {
+fn a_confirmation_that_was_not_shown_whole_cannot_be_accepted() {
+    with_each_review(|picker, review| {
+        review(picker);
+        type_review_code(picker);
+        for (width, height) in [(20, 8), (28, 10)] {
+            screen(picker, width, height);
+            assert!(send(picker, KeyCode::Enter).is_none());
+            assert!(picker.is_typing() && picker.notice == TOO_SMALL);
+        }
+        screen(picker, 80, 24);
+        assert!(send(picker, KeyCode::Enter).is_some());
+    });
+}
+
+#[test]
+fn confirmation_stays_closed_to_input_when_the_answer_cannot_wrap() {
     let world = World::new();
-    let mut picker = solved();
-    confirming(&world, &mut picker);
-    text(&mut picker, "yes");
-    for (width, height) in [(20, 8), (28, 10)] {
-        screen(&mut picker, width, height);
-        assert!(send(&mut picker, KeyCode::Enter).is_none());
-        assert!(picker.is_typing() && picker.notice == TOO_SMALL);
-    }
-    screen(&mut picker, 80, 24);
-    assert!(send(&mut picker, KeyCode::Enter).is_some());
+    let mut picker = loaded_picker();
+    picker.submission.live = true;
+    // Consecutive Hangul leading jamo form one grapheme.
+    let answer = "ᄀ".repeat(20);
+    assert!(send(&mut picker, KeyCode::Char('S')).is_none());
+    text(&mut picker, &answer);
+    let request = send(&mut picker, KeyCode::Enter);
+    world.work(&mut picker, request);
+    let wide = screen(&mut picker, 80, 24);
+    assert!(wide.contains(&answer), "{wide}");
+    text(&mut picker, shown_code(&wide));
+    screen(&mut picker, 40, 12);
+    assert!(send(&mut picker, KeyCode::Enter).is_none());
+    assert_eq!(picker.notice, TOO_SMALL);
 }
 
 #[test]
@@ -770,7 +930,7 @@ fn submission_worker_reloads_verified_star_and_updates_configured_readme() {
         Some(Overlay::Submission(Dialog::Confirm { .. }))
     ));
     assert!(screen(&mut picker, 80, 24).contains(ANSWER));
-    text(&mut picker, "yes");
+    type_review_code(&mut picker);
     let confirmed = send(&mut picker, KeyCode::Enter).unwrap();
     run_worker(&mut picker, confirmed);
     assert!(screen(&mut picker, 80, 24).contains("Correct"));
@@ -837,9 +997,9 @@ fn confirmation_shows_full_details_at_50_columns() {
     let mut picker = solved();
     confirming(&world, &mut picker);
     let display = screen(&mut picker, 50, 20);
-    for expected in ["Account ", "Day 12", "Part 1", "Answer:", "Type yes"] {
+    for expected in ["Account ", "Day 12", "Part 1", "Answer:"] {
         assert!(display.contains(expected), "{expected}: {display}");
     }
-    text(&mut picker, "yes");
+    type_review_code(&mut picker);
     assert!(send(&mut picker, KeyCode::Enter).is_some());
 }

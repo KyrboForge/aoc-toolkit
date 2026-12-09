@@ -1,15 +1,15 @@
-//! Answer submission and local submission history. Only a typed `yes` in the
-//! confirmation dialog creates a send job; the session never leaves the worker.
+//! Answer submission and local submission history. Send and release jobs require
+//! the code shown in their review. The session never leaves the worker.
 
 use std::cell::Cell;
 use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
-    text::Line,
+    text::{Line, Span},
     widgets::{List, ListState, Paragraph, Wrap},
 };
 
@@ -56,6 +56,7 @@ pub(super) struct SubmissionState {
     pub details_hidden: Cell<bool>,
     scroll: Cell<u16>,
     prefill: Option<Prefill>,
+    previous_code: Option<u32>,
 }
 
 impl Default for SubmissionState {
@@ -66,6 +67,7 @@ impl Default for SubmissionState {
             details_hidden: Cell::new(false),
             scroll: Cell::new(0),
             prefill: None,
+            previous_code: None,
         }
     }
 }
@@ -282,6 +284,7 @@ pub(super) enum Dialog {
     Waiting(&'static str, Option<PuzzlePart>),
     Confirm {
         what: Confirmation,
+        code: u32,
         typed: String,
     },
     History(History),
@@ -307,9 +310,9 @@ impl Dialog {
             Self::Entry { .. } => "Enter Continue · Esc Cancel",
             Self::Waiting(..) => "Esc Close · q Quit",
             Self::Confirm { .. } if prefilled => {
-                "Type yes · Enter Confirm · m Manual entry · Esc Cancel"
+                "Type code · Enter Confirm · m Manual entry · Esc Cancel"
             }
-            Self::Confirm { .. } => "Type yes · Enter Confirm · Esc Cancel",
+            Self::Confirm { .. } => "Type code · Enter Confirm · Esc Cancel",
             Self::History(_) => "↑/↓ Select · r Reconcile · Esc Back · q Quit",
             Self::Message(_) => "↑/↓ Scroll · Esc Back · q Quit",
         }
@@ -345,24 +348,6 @@ impl Picker {
         }
     }
 
-    pub(super) fn is_confirmation_character(&self, key: KeyEvent) -> bool {
-        key.kind == KeyEventKind::Press
-            && matches!(key.code, KeyCode::Char(_))
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-            && matches!(
-                self.overlay,
-                Some(Overlay::Submission(Dialog::Confirm { .. }))
-            )
-    }
-
-    pub(super) fn clear_confirmation_text(&mut self) {
-        if let Some(Overlay::Submission(Dialog::Confirm { typed, .. })) = &mut self.overlay {
-            typed.clear();
-        }
-    }
-
     pub(super) fn is_typing(&self) -> bool {
         matches!(
             self.overlay,
@@ -370,6 +355,29 @@ impl Picker {
                 Dialog::Entry { .. } | Dialog::Confirm { .. }
             ))
         )
+    }
+
+    fn show_confirmation(&mut self, what: Confirmation) -> String {
+        let code = loop {
+            match super::super::confirmation_code() {
+                Ok(code) if self.submission.previous_code != Some(code) => break code,
+                Ok(_) => {}
+                Err(_) => {
+                    let notice = "Could not generate a confirmation code. Nothing confirmed.";
+                    self.show(Dialog::Message(notice.into()));
+                    return notice.into();
+                }
+            }
+        };
+        self.submission.previous_code = Some(code);
+        self.submission.details_hidden.set(true);
+        self.submission.flush_input = true;
+        self.show(Dialog::Confirm {
+            what,
+            code,
+            typed: String::new(),
+        });
+        "Type the code shown to confirm".into()
     }
 
     fn show(&mut self, dialog: Dialog) {
@@ -480,8 +488,8 @@ impl Picker {
                     release: None,
                 });
             }
-            Dialog::Confirm { what, typed } => {
-                return self.handle_confirm_key(key.code, busy, what, typed);
+            Dialog::Confirm { what, code, typed } => {
+                return self.handle_confirm_key(key.code, busy, what, code, typed);
             }
             Dialog::History(mut history) => {
                 match key.code {
@@ -538,14 +546,10 @@ impl Picker {
                 ) {
                     (Ok(target), Ok(answer)) => {
                         if let Some(account) = release {
-                            self.submission.flush_input = true;
-                            self.show(Dialog::Confirm {
-                                what: Confirmation::Release {
-                                    account,
-                                    target,
-                                    answer,
-                                },
-                                typed: String::new(),
+                            self.notice = self.show_confirmation(Confirmation::Release {
+                                account,
+                                target,
+                                answer,
                             });
                             return None;
                         }
@@ -576,17 +580,18 @@ impl Picker {
 
     fn handle_confirm_key(
         &mut self,
-        code: KeyCode,
+        key: KeyCode,
         busy: bool,
         what: Confirmation,
+        code: u32,
         mut typed: String,
     ) -> Option<Request> {
-        match code {
+        match key {
             KeyCode::Backspace => {
                 typed.pop();
             }
             KeyCode::Char(ch) if typed.len() < 8 => typed.push(ch),
-            KeyCode::Enter if typed != "yes" => {
+            KeyCode::Enter if typed != code.to_string() => {
                 self.submission.prefill = None;
                 self.notice = NOT_SENT.into();
                 return None;
@@ -620,7 +625,7 @@ impl Picker {
             }
             _ => {}
         }
-        self.show(Dialog::Confirm { what, typed });
+        self.show(Dialog::Confirm { what, code, typed });
         None
     }
 
@@ -637,12 +642,7 @@ impl Picker {
         };
         let (dialog, notice) = match reply {
             Reply::Confirm(pending) if waiting => {
-                self.submission.flush_input = true;
-                let dialog = Dialog::Confirm {
-                    what: Confirmation::Send(pending),
-                    typed: String::new(),
-                };
-                (Some(dialog), "Nothing is sent until you type yes".into())
+                return self.show_confirmation(Confirmation::Send(pending));
             }
             Reply::Confirm(_) => (None, NOT_SENT.into()),
             Reply::History(history) => (Some(Dialog::History(history)), String::new()),
@@ -711,8 +711,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &Picker, dialog: &Dialog, area
         } => " Release submission hold ",
         _ => " Submit answer ",
     };
-    if let Dialog::Confirm { what, typed } = dialog {
-        return draw_confirmation(frame, theme, title, what, typed, area);
+    if let Dialog::Confirm { what, code, typed } = dialog {
+        return draw_confirmation(frame, theme, title, what, *code, typed, area);
     }
     let block = if area.width >= 36 {
         super::components::filled_panel(theme, title, true)
@@ -822,6 +822,7 @@ fn draw_confirmation(
     theme: Theme,
     title: &str,
     what: &Confirmation,
+    code: u32,
     typed: &str,
     area: Rect,
 ) -> bool {
@@ -843,8 +844,6 @@ fn draw_confirmation(
             target.part()
         )),
     ];
-    // The user's answer is shown as is, also in ASCII themes.
-    let answer = Paragraph::new(format!("Answer: {}", answer.as_str())).wrap(Wrap { trim: false });
     let block = if area.width >= 36 {
         super::components::filled_panel(theme, title, true)
     } else {
@@ -852,6 +851,13 @@ fn draw_confirmation(
     };
     let width = area.width.min(86);
     let content_width = block.inner(Rect { width, ..area }).width;
+    // The paragraph wrapper drops graphemes wider than its viewport.
+    let answer = Span::raw(answer.as_str());
+    let answer_fits = answer
+        .styled_graphemes(theme.accent)
+        .all(|grapheme| Span::raw(grapheme.symbol).width() <= usize::from(content_width));
+    let answer =
+        Paragraph::new(Line::from(vec![Span::raw("Answer: "), answer])).wrap(Wrap { trim: false });
     let height = answer.line_count(content_width).saturating_add(5);
     let area =
         super::components::dialog_area(area, width, u16::try_from(height).unwrap_or(u16::MAX));
@@ -860,9 +866,12 @@ fn draw_confirmation(
         frame.render_widget(block, area);
         inner
     };
-    let fits = head
-        .iter()
-        .all(|line| line.width() <= usize::from(area.width))
+    let prompt = Line::styled(format!("Type {code} + Enter: {typed}_"), theme.accent);
+    let fits = answer_fits
+        && head
+            .iter()
+            .chain(std::iter::once(&prompt))
+            .all(|line| line.width() <= usize::from(area.width))
         && answer.line_count(area.width) + 3 <= usize::from(area.height);
     if !fits {
         frame.render_widget(super::components::warning_panel(theme, TOO_SMALL), area);
@@ -876,10 +885,7 @@ fn draw_confirmation(
     .areas(area);
     frame.render_widget(Paragraph::new(head.to_vec()), top);
     frame.render_widget(answer, body);
-    frame.render_widget(
-        Line::styled(format!("Type yes + Enter: {typed}_"), theme.accent),
-        input,
-    );
+    frame.render_widget(prompt, input);
     false
 }
 

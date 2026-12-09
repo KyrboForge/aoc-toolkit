@@ -63,6 +63,9 @@ impl Picker {
                     }
                 }
             }
+            Some(Overlay::Submission(super::submission::Dialog::Confirm { .. })) => {
+                self.notice = "Paste ignored. Please type the code.".into();
+            }
             None if !self.show_help => self.benchmark.paste_text(text),
             _ => {}
         }

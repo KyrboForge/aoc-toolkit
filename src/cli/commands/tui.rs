@@ -190,12 +190,7 @@ fn event_loop(
         }
         let copy = |answer: &str| copy_answer(&mut clipboard, answer).is_ok();
         let flow = match event {
-            Event::Key(key) => {
-                // Without bracketed paste, pasted characters can arrive in separate reads.
-                let pending = picker.is_confirmation_character(key)
-                    && event::poll(Duration::from_millis(15))?;
-                dispatch_terminal_key(picker, task.as_ref(), key, pending, copy)
-            }
+            Event::Key(key) => dispatch_key(picker, task.as_ref(), key, copy),
             Event::Paste(text) => {
                 picker.paste_text(&text, task.as_ref());
                 continue;
@@ -256,20 +251,6 @@ fn next_event(timeout: Option<Duration>) -> io::Result<Option<Event>> {
 enum Flow {
     Quit,
     Continue(Option<Request>),
-}
-
-fn dispatch_terminal_key(
-    picker: &mut Picker,
-    task: Option<&Task>,
-    key: KeyEvent,
-    pending: bool,
-    copy: impl FnOnce(&str) -> bool,
-) -> Flow {
-    if pending && picker.is_confirmation_character(key) {
-        picker.clear_confirmation_text();
-        return Flow::Continue(None);
-    }
-    dispatch_key(picker, task, key, copy)
 }
 
 /// The single path for keyboard input, including palette and clicked actions.

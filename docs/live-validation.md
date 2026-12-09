@@ -26,7 +26,10 @@ changing the build. Forcing debug assertions on in a release profile,
 past it, as would editing the code.
 
 The HTTP policy and every submission safeguard are the same as in any other
-build. Each submission still needs an interactive terminal and the typed confirmation code.
+build. The CLI and TUI both require an interactive terminal and the four-digit
+code shown with each submission or reconciliation review. The TUI rejects
+paste events reported by the terminal. A code pasted after it is shown arrives
+as ordinary input in the CLI and in the TUI on terminals without bracketed paste.
 
 ## Before building
 
@@ -76,7 +79,8 @@ Below, `aoc` means that binary, and `Y`, `D`, `P` are the chosen part.
 4. - [ ] Wait at least a minute. Then run
      `aoc submit --year Y --day D --part P --prompt` and type your answer.
      Check the account, edition, day, part and answer in the confirmation
-     before typing the shown code. If anything is wrong, type anything else.
+     before typing the four-digit code shown. If anything is wrong, press
+     Enter with a blank response to cancel.
 5. - [ ] The result is `Correct`. For any other result, go to
      [If the result is not Correct](#if-the-result-is-not-correct).
 6. - [ ] The command reports the README update, and the managed section shows
