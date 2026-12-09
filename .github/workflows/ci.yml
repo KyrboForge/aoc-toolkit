@@ -15,10 +15,10 @@ on:
         options: [cold, warm]
         default: warm
       benchmark-mode:
-        description: Test engine for single-platform benchmark only; normal CI always uses Cargo
+        description: Test engine for single-platform benchmark only; normal CI uses nextest
         type: choice
         options: [cargo, nextest, cargo-sccache, nextest-sccache]
-        default: cargo
+        default: nextest
       benchmark-runner:
         description: Provisioned runner label for selected benchmark platform (empty uses the default)
         type: string
@@ -100,6 +100,9 @@ jobs:
         with:
           cache-policy: trusted
           cache-key: features-${{ matrix.features }}
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-nextest@0.9.152
       - name: Test feature configuration and doctests
         shell: bash
         env:
@@ -107,7 +110,8 @@ jobs:
         run: |
           set -euo pipefail
           read -r -a feature_args <<< "$FEATURE_ARGS"
-          cargo +stable test --locked "${feature_args[@]}"
+          cargo +stable nextest run --locked --no-fail-fast --ignore-default-filter --no-tests=fail "${feature_args[@]}"
+          cargo +stable test --locked --doc "${feature_args[@]}"
 
   platforms:
     needs: [platform-matrix, routes]
@@ -186,7 +190,7 @@ jobs:
           persist-credentials: false
       # The upgrade test builds this fixture offline against its own lockfile.
       - run: cargo +stable fetch --locked --manifest-path .test-fixtures/runner-v1/Cargo.toml
-      - if: github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && startsWith(inputs.benchmark-mode, 'nextest')
+      - if: github.event_name != 'workflow_dispatch' || inputs.benchmark-platform == 'all' || startsWith(inputs.benchmark-mode, 'nextest')
         uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-nextest@0.9.152
@@ -194,7 +198,7 @@ jobs:
         shell: bash
         env:
           AOC_TOOLKIT_LEGACY_RUNNER_PATH: ${{ github.workspace }}/.test-fixtures/runner-v1
-          TEST_ENGINE: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && inputs.benchmark-mode || 'cargo' }}
+          TEST_ENGINE: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && inputs.benchmark-mode || 'nextest' }}
         run: |
           set -euo pipefail
           case "$TEST_ENGINE" in

@@ -31,7 +31,14 @@ jobs:
           path: .test-fixtures/runner-v1
           persist-credentials: false
       - run: cargo +stable fetch --locked --manifest-path .test-fixtures/runner-v1/Cargo.toml
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-nextest@0.9.152
       - name: Run all-feature tests and doctests
-        run: cargo +stable test-all
+        shell: bash
         env:
           AOC_TOOLKIT_LEGACY_RUNNER_PATH: ${{ github.workspace }}/.test-fixtures/runner-v1
+        run: |
+          set -euo pipefail
+          cargo +stable nextest run --locked --all-features --no-fail-fast --ignore-default-filter --no-tests=fail
+          cargo +stable test --locked --all-features --doc
