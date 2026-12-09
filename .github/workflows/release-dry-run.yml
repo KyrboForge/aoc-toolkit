@@ -1,0 +1,66 @@
+name: Release dry run
+
+# Non-publishing rehearsal of the release build: six native archives with required third-party notices,
+# verified by the same script as release.yml. No tags, releases, publication, environment or secrets.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/workflows/release-dry-run.yml
+      - .github/about.toml
+      - .github/scripts/verify-release-notices.sh
+      - .github/scripts/test-verify-release-notices.sh
+      - Cargo.toml
+      - Cargo.lock
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-dry-run-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  self-test:
+    name: Verification script self-test
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: .github/scripts/test-verify-release-notices.sh
+
+  build:
+    uses: KyrboForge/actions/.github/workflows/rust-release.yml@69d4f74d0eceaa6c27711b123765ecb08b29bbaa # main
+    with:
+      binary: aoc
+      asset-prefix: aoc-toolkit-dry-run
+      runner-overrides: ${{ vars.RELEASE_RUNNERS || '{}' }}
+      # The dry run checks packaging and notices, not tests: ci.yml tests every PR on the supported platforms.
+      tests-already-validated: true
+      third-party-notices: required
+      third-party-notices-config: .github/about.toml
+      extra-files: |
+        README.md
+        LICENSE
+
+  verify:
+    name: Verify dry-run archives
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/release-dist
+          merge-multiple: true
+      - uses: KyrboForge/actions/verify-release-assets@69d4f74d0eceaa6c27711b123765ecb08b29bbaa # main
+        with:
+          directory: ${{ runner.temp }}/release-dist
+          count: '6'
+      - run: .github/scripts/verify-release-notices.sh "$RUNNER_TEMP/release-dist" "$GITHUB_WORKSPACE"

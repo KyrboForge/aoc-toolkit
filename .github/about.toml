@@ -1,0 +1,22 @@
+# cargo-about policy for release THIRD_PARTY_NOTICES.md (issue #105).
+# Used via `third-party-notices-config`; it replaces the shared policy, so it repeats the shared list
+# from KyrboForge/actions generate-third-party-notices/about.toml. Order matters for SPDX OR expressions.
+# Any license not listed still fails generation (cargo-about --fail).
+accepted = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Zlib",
+    "0BSD",
+    "MPL-2.0",
+    # notify 9 (file watching, `aoc watch`): public-domain dedication.
+    "CC0-1.0",
+    # xxhash-rust (via notify) and, on Windows, clipboard-win and error-code (via arboard): Boost, permissive.
+    "BSL-1.0",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
