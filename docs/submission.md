@@ -14,8 +14,9 @@ and reconciliation remain available.
 | `aoc submit history --year Y` | Read Unix timestamps, puzzle parts, outcomes, and the remaining account cooldown. |
 | `aoc submit reconcile --year Y --day D --part P` | Enter the exact answer with terminal echo disabled to release its uncertainty hold after checking the puzzle in your browser. |
 
-Submission and reconciliation require interactive stdin and stdout. The CLI
-and TUI show the account ID, edition, day, part, exact answer and a fresh
+Submission and reconciliation require interactive stdin and stdout. The
+four-digit confirmation described here is on main and is absent from
+0.1.0-beta.1. The CLI and TUI show the account ID, edition, day, part, exact answer and a fresh
 four-digit code for each review. Enter the displayed code to confirm; pressing
 Enter with anything else cancels the review. Input prepared before a review can
 match its code by chance, roughly 1 in 9,000 per guess. The TUI rejects paste events reported by the terminal. In the CLI and
@@ -134,7 +135,7 @@ refused to start it, or the HTTP client reports that the request could not be
 built or the connection was never established. Any other failure after that
 point, including a timeout or a dropped connection, is ambiguous: the
 reservation and hold stay until you check the puzzle page and reconcile. See
-[request recovery](../README.md#request-recovery) if the shared coordinator
+[request recovery](responsible-automation.md#request-recovery) if the shared coordinator
 reports an unfinished request.
 
 Submission resolves the bound session after the solver exits. The toolkit

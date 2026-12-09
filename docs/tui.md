@@ -1,10 +1,16 @@
 # Terminal interface
 
-Start the TUI with `aoc` in a toolkit project, or run `aoc tui --demo` for
-offline sample data. Press `?` for keyboard shortcuts. Outside a project the
+Start the TUI with `aoc` in a toolkit project. Use `aoc tui` to request it
+explicitly, or `aoc tui --demo` to explore offline sample data without a
+project. Bare `aoc` opens the TUI when both stdin and stdout are terminals
+and the build includes the TUI. Otherwise it prints help and exits
+successfully. Explicit help and version commands print their output directly. Press `?` for keyboard shortcuts. Outside a project the
 welcome screen offers initialization: `i`, then `y` to confirm, `h` to toggle
 the optional privacy Git hooks (off by default), `n` / Esc to go back, `q` to
-quit.
+quit. The welcome flow uses the default Rust scaffold and infers the package
+name. See [Rust project setup](rust-projects.md#create-a-project-and-add-a-day)
+for custom initialization. Invalid existing project configuration produces an
+error.
 
 ## Navigation and screens
 
@@ -58,7 +64,17 @@ one part fails in a both-parts run, the other part shows its fresh result. This
 works across single-part and both-parts runs. The result view scrolls through
 the latest attempt's outcome and diagnostics and any retained answers. `R` and
 `l` use the displayed attempt's target. "Ran OK" and "Tests passed" describe
-local execution only; stars come from Advent of Code.
+local execution. Verified stars come from Advent of Code.
+
+Registry loading and solver runs use the configured local Cargo runner on a
+background worker. Cancellation stops the active Cargo process tree during
+planning or execution. An input request already in flight can take until it
+times out. An older runner may need an [upgrade](installation.md#upgrading-an-existing-project)
+to send answers in an [execution report](structured-execution.md). Those
+answers stay in the temporary report and the TUI session. The TUI saves
+[progress](progress.md) through the same store as CLI runs, including an
+opted-in README refresh. On Linux without a clipboard manager, paste copied
+answers while the TUI remains open.
 
 ## Command palette
 
@@ -187,7 +203,8 @@ static marker. An idle TUI does not redraw on a timer.
 
 ## Submission
 
-Live answer submission is disabled in this build. `S` on an unlocked puzzle or
+Live answer submission is disabled. The four-digit confirmation and review
+invalidation described here are on main and are absent from 0.1.0-beta.1. `S` on an unlocked puzzle or
 a run result opens a dialog that says so and shows the official puzzle URL;
 Enter opens it in your browser so you can submit there. Use Up / Down or
 `PgUp` / `PgDn` to read wrapped text on small screens.
@@ -239,11 +256,8 @@ change it. The header shows the target, its state and the last outcome.
 A file change cancels a stale watched execution and starts a fresh one. It never
 cancels an action you started yourself; the watched execution waits for it to
 finish. Only starting a watch may download a missing input. Watch mode is not
-available in demo mode or from the benchmark screen.
-Restart `aoc` to apply changes to settings in `aoc.toml`. Watch mode
-compares files larger than 64 MiB by size and modification time.
-
-[README](../README.md#watch-mode) lists ignored paths and platform limits.
+available in demo mode or from the benchmark screen. See [watch mode](watch.md)
+for ignored paths and platform limits.
 
 ## Live console
 

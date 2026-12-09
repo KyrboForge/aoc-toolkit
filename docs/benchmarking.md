@@ -16,6 +16,7 @@ aoc bench --year 2024 --day 7     # Both parts of 2024 day 7
 aoc bench -y 2024 -d 7 -p 2       # Part 2 of 2024 day 7
 aoc bench --year 2024 --all       # All registered days in 2024
 aoc bench --all                   # All registered solutions
+aoc bench --iterations 200 --warmup 20
 ```
 
 Selector rules:
@@ -38,18 +39,11 @@ are rejected before project discovery, session resolution, or cache access.
 For missing puzzle inputs, `aoc bench` uses the same account-specific global
 cache and on-demand fetch path as `aoc run`.
 
-## History and comparison (`aoc bench history`, `aoc bench compare`)
+## History and comparison
 
-Unless `--no-history` is passed, `aoc bench` saves an answer-free summary record under `.aoc-toolkit/benchmarks/<language>/runs/<run-id>.json` and prints a concise per-part comparison against the most recent earlier comparable run of each part. Verdicts are shown only when input identity, runtime and hardware identity are known and equal; otherwise deltas are descriptive with no verdict. You can also inspect and compare saved runs completely offline (or via the TUI Benchmark Workspace):
-
-```sh
-aoc bench history                         # Latest 20 runs for the project language
-aoc bench history -y 2024 -d 7 --limit 5  # Filter saved runs
-aoc bench compare                         # Newest matching run vs previous comparable run
-aoc bench compare --baseline <ID> --target <ID> --allow-incomparable
-```
-
-See [benchmark history, comparison, and TUI workspace](benchmark-history.md) for all subcommand flags, comparability rules, ±5% heuristic noise band, privacy guarantees, storage limits, TUI shortcuts, and `.gitignore`/cleanup instructions.
+By default, the toolkit records validated full and partial benchmark results.
+Use the [benchmark history guide](benchmark-history.md) to inspect or compare
+saved runs offline, find measurements in the TUI, and manage history files.
 
 ## Output, units, and statistics
 
@@ -108,5 +102,5 @@ selected part, the runner executes `--warmup` unrecorded iterations followed by
 
 ## Privacy and history scope
 
-- The runner process does not receive `SESSION_ID` or any other credential variables, and the benchmark report schema carries only language-neutral typed failure fields—no free-text messages, puzzle inputs, puzzle answers, or panic payloads.
+- The runner process does not receive `SESSION_ID`, and the benchmark report schema carries only language-neutral typed failure fields—no free-text messages, puzzle inputs, puzzle answers, or panic payloads.
 - The result model separates day-level input failures from part results so every requested part is accounted for exactly once. Validated executions (including mixed and typed-failure runs) are persisted to local history using the same privacy guarantees; see [the benchmark history guide](benchmark-history.md).

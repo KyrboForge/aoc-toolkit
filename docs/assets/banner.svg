@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="240" viewBox="0 0 960 240" role="img" aria-labelledby="title">
+  <title id="title">AoC Toolkit, a KyrboForge project</title>
+  <rect width="960" height="240" fill="#101820"/>
+  <rect x="1" y="1" width="958" height="238" rx="23" fill="#18252F" stroke="#46606D" stroke-width="2"/>
+
+  <path d="M647 237c47-22 98-54 157-50 47 4 87 30 152 9v20c0 12-9 21-21 21H647Z" fill="#1D2C37"/>
+  <path d="M754 237c64-30 131-25 202-45v24c0 12-9 21-21 21H754Z" fill="#293C48"/>
+  <path d="M850 59c3 16 8 21 24 24-16 3-21 8-24 24-3-16-8-21-24-24 16-3 21-8 24-24Z" fill="#F4CD79"/>
+  <path d="M910 43v18m-9-9h18m-133 72v14m-7-7h14" fill="none" stroke="#89C7F5" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="901" cy="145" r="4" fill="#C8B3F5"/>
+  <circle cx="780" cy="66" r="3" fill="#A3B5BF"/>
+
+  <g transform="translate(46 32) scale(1.1)">
+    <rect x="12" y="23" width="136" height="114" rx="19" fill="#101820" stroke="#46606D" stroke-width="2"/>
+    <path d="M13 51h134" stroke="#46606D" stroke-width="2"/>
+    <circle cx="29" cy="37" r="3" fill="#8FE0A8"/>
+    <circle cx="41" cy="37" r="3" fill="#89C7F5"/>
+    <circle cx="53" cy="37" r="3" fill="#C8B3F5"/>
+    <path d="m14 122 26-11 20 9 23-13 22 12 16-8 25 10a17 17 0 0 1-17 14H31a17 17 0 0 1-17-13Z" fill="#293C48"/>
+    <path d="m35 70 14 12-14 12m26 0h14" fill="none" stroke="#8FE0A8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M109 59c3 15 8 20 23 23-15 3-20 8-23 23-3-15-8-20-23-23 15-3 20-8 23-23Z" fill="#F4CD79"/>
+  </g>
+
+  <g font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <text x="244" y="119" font-size="74" font-weight="700" fill="#E3EDF0">AoC Toolkit</text>
+    <text x="247" y="174" font-size="39" font-weight="500" fill="#A3B5BF">A KyrboForge project</text>
+  </g>
+</svg>

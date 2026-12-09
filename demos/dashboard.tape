@@ -10,7 +10,7 @@ Show
 # Built-in sample data: the project dashboard only shows the current edition.
 Type "aoc tui --demo"
 Enter
-Wait+Screen /Demo/
+Wait+Screen /DEMO/
 Sleep 3s
 Tab
 Sleep 5s

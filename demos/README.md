@@ -102,6 +102,9 @@ screen) overwrite the user's clipboard. `c` in the benchmark workspace opens com
 
 ## Publishing media
 
+All output remains provisional until the UX work in issue #89 is complete and the
+maintainer has visually approved it. Do not treat it as release media before then.
+
 Review every recording and screenshot by eye before publishing:
 
 - watch every GIF and open every screenshot, checking for names, home paths and anything

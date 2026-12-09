@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160" role="img" aria-labelledby="title">
+  <title id="title">AoC Toolkit logo</title>
+  <rect width="160" height="160" fill="#101820"/>
+  <rect x="12" y="23" width="136" height="114" rx="19" fill="#18252F" stroke="#46606D" stroke-width="2"/>
+  <path d="M13 51h134" stroke="#46606D" stroke-width="2"/>
+  <circle cx="29" cy="37" r="3" fill="#8FE0A8"/>
+  <circle cx="41" cy="37" r="3" fill="#89C7F5"/>
+  <circle cx="53" cy="37" r="3" fill="#C8B3F5"/>
+  <path d="m14 122 26-11 20 9 23-13 22 12 16-8 25 10a17 17 0 0 1-17 14H31a17 17 0 0 1-17-13Z" fill="#293C48"/>
+  <path d="m35 70 14 12-14 12m26 0h14" fill="none" stroke="#8FE0A8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M109 59c3 15 8 20 23 23-15 3-20 8-23 23-3-15-8-20-23-23 15-3 20-8 23-23Z" fill="#F4CD79"/>
+</svg>
