@@ -9,6 +9,11 @@ on:
         type: choice
         options: [all, ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025, windows-11-arm]
         default: all
+      benchmark-mode:
+        description: Test engine for single-platform benchmark only; normal CI always uses Cargo
+        type: choice
+        options: [cargo, nextest, cargo-sccache, nextest-sccache]
+        default: cargo
       benchmark-runner:
         description: Provisioned runner label for selected benchmark platform (empty uses the default)
         type: string
@@ -59,6 +64,7 @@ jobs:
         with:
           components: rustfmt,clippy
           cache: ${{ matrix.check != 'fmt-check' }}
+          cache-policy: trusted
           cache-key: ${{ matrix.check }}
       - run: cargo +stable ${{ matrix.check }}
 
@@ -87,20 +93,16 @@ jobs:
           persist-credentials: false
       - uses: KyrboForge/actions/setup-rust@d655039dfeeb8329adefefe7138fbc9fb5a45554 # main
         with:
+          cache-policy: trusted
           cache-key: features-${{ matrix.features }}
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
-        with:
-          tool: cargo-nextest@0.9.152
       - name: Test feature configuration and doctests
         shell: bash
         env:
           FEATURE_ARGS: ${{ matrix.args }}
         run: |
           set -euo pipefail
-          # Arguments are the fixed feature matrix above, not user input.
           read -r -a feature_args <<< "$FEATURE_ARGS"
-          cargo +stable nextest run --locked --no-fail-fast --ignore-default-filter --no-tests=fail "${feature_args[@]}"
-          cargo +stable test --locked --doc "${feature_args[@]}"
+          cargo +stable test --locked "${feature_args[@]}"
 
   platforms:
     needs: [platform-matrix, routes]
@@ -117,17 +119,31 @@ jobs:
           persist-credentials: false
       - uses: KyrboForge/actions/setup-rust@d655039dfeeb8329adefefe7138fbc9fb5a45554 # main
         with:
-          cache-policy: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && 'disabled' || github.event_name == 'workflow_dispatch' && 'trusted' || 'auto' }}
+          # PRs and tags restore only; default-branch maintenance warms caches.
+          # Cold benchmark disables Cargo cache to compare the same workload.
+          cache-policy: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && 'disabled' || 'trusted' }}
           shared-cache-key: aoc-platform
-          cache-key: ${{ matrix.os }}-${{ fromJSON(needs.routes.outputs.ci)[matrix.os] || matrix.os }}-${{ runner.os == 'Windows' && 'rustc' || 'sccache' }}
-      # Windows integration fixtures deliberately isolate user directories;
-      # inherited sccache panics when its configuration directory is missing.
-      - if: runner.os != 'Windows' && (github.event_name != 'workflow_dispatch' || inputs.benchmark-platform == 'all')
+          cache-key: ${{ matrix.os }}-${{ fromJSON(needs.routes.outputs.ci)[matrix.os] || matrix.os }}-rustc
+      - if: github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && endsWith(inputs.benchmark-mode, '-sccache') && runner.os == 'Windows'
+        name: Reject unsupported Windows compiler-cache benchmark
+        shell: bash
+        run: |
+          echo "::error::AoC Windows fixtures isolate the user configuration directory; sccache is not supported in these tests."
+          exit 1
+      # Compiler cache is experimental here, not part of required CI.
+      - if: github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && endsWith(inputs.benchmark-mode, '-sccache') && runner.os != 'Windows'
         id: compiler-cache
         uses: KyrboForge/actions/setup-sccache@d655039dfeeb8329adefefe7138fbc9fb5a45554 # main
         with:
-          cache-policy: ${{ github.event_name == 'workflow_dispatch' && 'trusted' || 'auto' }}
+          cache-policy: restore-only
           scope: aoc-platform-${{ matrix.os }}-${{ fromJSON(needs.routes.outputs.ci)[matrix.os] || matrix.os }}
+      - if: github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && endsWith(inputs.benchmark-mode, '-sccache')
+        name: Verify experimental compiler cache is enabled
+        shell: bash
+        env:
+          ENABLED: ${{ steps.compiler-cache.outputs.enabled }}
+        run: |
+          [[ "$ENABLED" == true ]] || { echo "::error::Benchmark compiler cache was not enabled"; exit 1; }
       - name: Verify native Rust host
         shell: bash
         env:
@@ -163,17 +179,24 @@ jobs:
           persist-credentials: false
       # The upgrade test builds this fixture offline against its own lockfile.
       - run: cargo +stable fetch --locked --manifest-path .test-fixtures/runner-v1/Cargo.toml
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+      - if: github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && startsWith(inputs.benchmark-mode, 'nextest')
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-nextest@0.9.152
       - name: Run all-feature tests and doctests
         shell: bash
         env:
           AOC_TOOLKIT_LEGACY_RUNNER_PATH: ${{ github.workspace }}/.test-fixtures/runner-v1
+          TEST_ENGINE: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && inputs.benchmark-mode || 'cargo' }}
         run: |
           set -euo pipefail
-          cargo +stable nextest run --locked --all-features --no-fail-fast --ignore-default-filter --no-tests=fail
-          cargo +stable test --locked --all-features --doc
+          case "$TEST_ENGINE" in
+            cargo|cargo-sccache) cargo +stable test-all ;;
+            nextest|nextest-sccache)
+              cargo +stable nextest run --locked --all-features --no-fail-fast --ignore-default-filter --no-tests=fail
+              cargo +stable test --locked --all-features --doc ;;
+            *) echo "::error::Invalid test engine"; exit 1 ;;
+          esac
       # PRs exercise the CLI with the already built test-profile binary.
       # Main and manual runs additionally verify the release profile; tag runs skip it because release.yml builds and smoke-tests release binaries.
       - if: github.event_name == 'pull_request'
@@ -203,6 +226,7 @@ jobs:
           persist-credentials: false
       - uses: KyrboForge/actions/setup-rust@d655039dfeeb8329adefefe7138fbc9fb5a45554 # main
         with:
+          cache-policy: trusted
           cache-key: package
       - run: cargo +stable package --locked
       - name: Verify templates are packaged
