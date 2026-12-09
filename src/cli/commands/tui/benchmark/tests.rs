@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitStatus;
 use std::sync::atomic::AtomicBool;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend, style::Color};
 use tempfile::tempdir;
 
@@ -540,38 +540,34 @@ fn result_renders_medians_details_partial_failures_and_recording_variants() {
         None,
     ));
 
-    let out = screen(&mut picker, 80, 24);
-    assert!(out.contains("Summary: 1/2 completed, 1 failed"));
-    assert!(out.contains(&format!("Recording: Saved {run_id}")));
-    assert!(out.contains("Parse   median: 12.345 us"));
-    assert!(out.contains("Execute median: 456.789 us"));
-    assert!(out.contains("Part 2  [FAILED]  execute panic in measured iteration 7"));
-    assert!(out.contains("No baseline"));
-    assert!(!out.contains("min="));
-
-    let wide = screen(&mut picker, 120, 38);
-    for expected in [
-        "BENCHMARK LAB",
-        "P1 PARSE MEDIAN",
-        "12.345 us",
-        "P1 EXEC MEDIAN",
-        "P2 PARSE MEDIAN",
-        "P2 EXEC MEDIAN",
-        "Part failed",
-        "456.789 us",
-        "Part 2  [FAILED]",
-        "No baseline",
-    ] {
-        assert!(wide.contains(expected), "{expected}: {wide}");
+    for (width, height) in [(50, 20), (80, 24), (120, 38)] {
+        let overview = screen(&mut picker, width, height);
+        for expected in [
+            "Median times",
+            "Part 1 · 100 samples",
+            "Parse 12.345 us",
+            "Execution 456.789 us",
+            "Part 2  [FAILED]  execute panic in measured",
+            "No verdict",
+        ] {
+            assert!(overview.contains(expected), "{expected}: {overview}");
+        }
+        assert!(overview.contains("iteration 7"), "{overview}");
+        assert!(!overview.contains("min="), "{overview}");
+        assert!(!overview.contains(run_id.as_str()), "{overview}");
     }
 
     // Toggle details with `d`
     press(&mut picker, KeyCode::Char('d'));
     let detailed = screen(&mut picker, 80, 24);
+    assert!(detailed.contains("Summary: 1/2 completed, 1 failed"));
+    assert!(detailed.contains(&format!("Recording: Saved {run_id}")));
+    assert!(detailed.contains("100 iterations, 10 warmup, profile release"));
     assert!(detailed.contains("n=100 min="));
     assert!(detailed.contains("mean="));
     assert!(detailed.contains("max="));
     assert!(detailed.contains("Runner diagnostics:"));
+    assert!(detailed.contains("No baseline: Benchmark history comparison unavailable"));
     assert!(!detailed.contains('\x1b'));
 
     // Check remaining recording variants + no absolute paths leaked
@@ -1270,7 +1266,9 @@ fn demo_mode_is_deterministic_offline_and_never_creates_benchmark_storage() {
     assert!(press(&mut picker_a, KeyCode::Char('h')).is_none());
     assert!(screen(&mut picker_a, 80, 24).contains("No benchmarks recorded for this puzzle yet."));
     assert!(press(&mut picker_a, KeyCode::Enter).is_none());
-    assert!(screen(&mut picker_a, 80, 24).contains("no earlier run recorded this part"));
+    assert!(screen(&mut picker_a, 80, 24).contains("no earlier run for this part"));
+    press(&mut picker_a, KeyCode::Char('d'));
+    assert!(screen(&mut picker_a, 120, 38).contains("no earlier run recorded this part"));
 
     // Demo mode must never create `.aoc-toolkit/benchmarks` or touch store
     assert!(!temp.path().join(".aoc-toolkit").exists());
@@ -1362,6 +1360,23 @@ fn dump_benchmark_screens_for_review() {
         dump.push_str("\n\n");
     };
 
+    let mut overview = Picker::new(true);
+    for _ in 0..4 {
+        press(&mut overview, KeyCode::Down);
+    }
+    assert_eq!(overview.puzzle(), Some((2026, 12)));
+    press(&mut overview, KeyCode::Char('b'));
+    press(&mut overview, KeyCode::BackTab);
+    let baseline = overview
+        .benchmark
+        .records
+        .iter_mut()
+        .find(|record| record.run_id.as_str().ends_with("d12a0006"))
+        .unwrap();
+    baseline.environment.hardware = Metadata::Available("8 logical CPUs".into());
+    press(&mut overview, KeyCode::Enter);
+    push_screen("Results overview", &mut overview, 100, 30);
+    press(&mut picker, KeyCode::Char('d'));
     push_screen("Results (details ON)", &mut picker, 80, 24);
     push_screen("Results (details ON)", &mut picker, 40, 12);
 
@@ -1588,6 +1603,7 @@ fn skipped_run_result_shows_disabled_status_and_loads_no_history() {
         RecordingStatusView::Skipped(SkipReason::NoHistory),
         None,
     ));
+    press(&mut picker, KeyCode::Char('d'));
     let out = screen(&mut picker, 80, 24);
     assert!(out.contains("Recording: Not recorded (disabled for this run)"));
     // A skipped run carries no saved record, so the history window is untouched.
@@ -1613,6 +1629,7 @@ fn demo_record_row_is_fixed_and_not_toggleable() {
         picker.benchmark.last_result.as_ref().unwrap().recording,
         RecordingStatusView::DemoNotPersisted
     );
+    press(&mut picker, KeyCode::Char('d'));
     assert!(screen(&mut picker, 80, 24).contains("Recording: Not recorded (demo mode)"));
 }
 
@@ -1644,63 +1661,155 @@ fn trend_plot_heights_are_proportional_to_actual_medians() {
 }
 
 #[test]
-fn results_panels_show_single_part_and_both_part_measurements_at_120x38() {
+fn result_overview_shows_medians_and_no_verdict_at_each_review_size() {
     let mut picker = Picker::new(true);
     picker.benchmark.open_for((2026, 12), Some(2));
-    let record = picker
+    let previous = picker
         .benchmark
         .records
         .iter_mut()
         .find(|record| record.run_id.as_str().ends_with("d12a0006"))
         .unwrap();
-    record.environment.hardware = Metadata::Available("8 logical CPUs".into());
+    previous.environment.hardware = Metadata::Available("8 CPUs".into());
     press(&mut picker, KeyCode::Enter);
 
-    let wide = screen(&mut picker, 120, 38);
-    for text in [
-        "100 iterations · release",
-        "Iterations [100]",
-        "PARSE MEDIAN",
-        "EXEC MEDIAN",
-        "EXEC Δ",
-        "BASELINE",
-        "EXECUTION TREND · HISTORY",
-        "Part 2 · Median",
-        "Latest",
-        "COMPARISON",
-        "! different hardware metadata",
-        "No performance verdict",
-        "RECENT RECORDS",
-        "COMPARABILITY",
-        "2026/12 P2",
-        "Summary: 1/1 completed",
-        "Recording: Not recorded (demo mode)",
-    ] {
-        assert!(wide.contains(text), "{text}:\n{wide}");
-    }
-    assert!(!wide.contains("RUN OPTIONS"), "{wide}");
-    assert!(
-        !wide.contains("▲ slower") && !wide.contains("▼ faster"),
-        "{wide}"
-    );
-
-    press(&mut picker, KeyCode::Tab);
-    press(&mut picker, KeyCode::Enter);
-    let both = screen(&mut picker, 120, 38);
-    for text in [
-        "P1 PARSE MEDIAN",
-        "P1 EXEC MEDIAN",
-        "P2 PARSE MEDIAN",
-        "P2 EXEC MEDIAN",
-        "Part 1 · Median",
-        "RECENT RECORDS",
-    ] {
-        assert!(both.contains(text), "{text}:\n{both}");
+    for (width, height) in [(50, 20), (100, 30), (120, 38), (200, 50)] {
+        let overview = screen(&mut picker, width, height);
+        for text in [
+            "Median times",
+            "Part 2",
+            "100 samples",
+            "Parse ",
+            "Execution ",
+            "vs baseline",
+            "No verdict",
+            "different hardware metadata",
+            "d Details",
+        ] {
+            assert!(
+                overview.contains(text),
+                "{width}x{height} missing {text}: {overview}"
+            );
+        }
+        for hidden in ["min=", "RECENT RECORDS", "EXECUTION TREND HISTORY"] {
+            assert!(
+                !overview.contains(hidden),
+                "{width}x{height} shows {hidden}: {overview}"
+            );
+        }
     }
 }
 
 #[test]
-fn results_fallback_keeps_warnings_and_wrapped_comparison_reachable_at_50x20() {
+fn result_details_and_tabs_are_reachable_with_keyboard_and_mouse() {
+    use super::super::mouse::{self, Hit};
+
+    let mut picker = Picker::new(true);
+    picker.benchmark.open_for((2026, 12), Some(2));
+    press(&mut picker, KeyCode::Enter);
+
+    for (width, height) in [(50, 20), (100, 30)] {
+        let overview = screen(&mut picker, width, height);
+        assert!(overview.contains("d Details"), "{overview}");
+        let click_key = |picker: &mut Picker, key, elapsed| {
+            let area = picker
+                .mouse
+                .hits
+                .borrow()
+                .iter()
+                .find(|(_, hit)| *hit == Hit::Key(key))
+                .expect("visible clickable target")
+                .0;
+            let event = MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: area.x,
+                row: area.y,
+                modifiers: KeyModifiers::NONE,
+            };
+            let _ = mouse::dispatch(picker, None, event, elapsed, |_| false);
+        };
+        let now = std::time::Instant::now();
+        click_key(&mut picker, KeyCode::Char('d'), now);
+        let details = screen(&mut picker, width, height);
+        for text in ["d Overview", "n=100 min=", "mean=", "max=", "Recording:"] {
+            assert!(
+                details.contains(text),
+                "{width}x{height} missing {text}: {details}"
+            );
+        }
+        press(&mut picker, KeyCode::Char('d'));
+        assert!(screen(&mut picker, width, height).contains("d Details"));
+        for (index, (key, tab)) in [
+            ('h', BenchmarkTab::History),
+            ('c', BenchmarkTab::Compare),
+            ('t', BenchmarkTab::Trend),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            click_key(
+                &mut picker,
+                KeyCode::Char(key),
+                now + std::time::Duration::from_secs(index as u64 + 1),
+            );
+            assert_eq!(picker.benchmark.tab, tab);
+            let selection = |picker: &Picker| {
+                let workspace = &picker.benchmark;
+                (
+                    workspace.history.part_filter,
+                    workspace.compare.part_filter,
+                    workspace.trend.selector,
+                )
+            };
+            let before = selection(&picker);
+            press(&mut picker, KeyCode::Tab);
+            assert_ne!(before, selection(&picker));
+            press(&mut picker, KeyCode::BackTab);
+            assert_eq!(before, selection(&picker));
+            let _ = screen(&mut picker, width, height);
+            press(&mut picker, KeyCode::Esc);
+            assert_eq!(picker.benchmark.tab, BenchmarkTab::Run);
+            let _ = screen(&mut picker, width, height);
+        }
+        press(&mut picker, KeyCode::Char('d'));
+        assert!(screen(&mut picker, width, height).contains("n=100 min="));
+        press(&mut picker, KeyCode::Char('d'));
+    }
+}
+
+#[test]
+fn result_overview_keeps_both_parts_visible_and_tab_cycles_parts() {
+    let mut picker = Picker::new(true);
+    picker.benchmark.open_for((2026, 12), Some(2));
+    press(&mut picker, KeyCode::Enter);
+    let single = screen(&mut picker, 120, 38);
+    assert!(single.contains("Part 2 · 100 samples"), "{single}");
+    assert!(!single.contains("Part 1 · 100 samples"), "{single}");
+    assert!(single.contains("Execution vs baseline"), "{single}");
+    assert!(single.contains("faster"), "{single}");
+    assert!(!single.contains("RUN OPTIONS"), "{single}");
+
+    press(&mut picker, KeyCode::Tab);
+    press(&mut picker, KeyCode::Enter);
+    for (width, height) in [(50, 20), (100, 30), (120, 38), (200, 50)] {
+        let both = screen(&mut picker, width, height);
+        assert!(both.contains("Part 1 · 100 samples"), "{both}");
+        assert!(both.contains("Part 2 · 100 samples"), "{both}");
+        let timings = both
+            .lines()
+            .filter(|line| line.contains("Parse ") && line.contains("Execution "));
+        assert_eq!(timings.count(), 2, "{both}");
+    }
+    let _ = picker.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT), false);
+    assert_eq!(picker.benchmark.config.part.as_option_u8(), Some(2));
+    press(&mut picker, KeyCode::Right);
+    assert_eq!(picker.benchmark.config.part.as_option_u8(), None);
+    press(&mut picker, KeyCode::Esc);
+    assert!(!picker.benchmark.open);
+}
+
+#[test]
+fn result_details_keep_history_warnings_and_full_comparison_reachable_at_50x20() {
     let mut picker = Picker::new(true);
     picker.benchmark.open_for((2026, 12), Some(2));
     let record = picker
@@ -1716,9 +1825,21 @@ fn results_fallback_keeps_warnings_and_wrapped_comparison_reachable_at_50x20() {
     });
     press(&mut picker, KeyCode::Enter);
     let compact = screen(&mut picker, 50, 20);
-    assert!(compact.contains("Summary: 1/1 completed"), "{compact}");
+    assert!(
+        compact.contains("Caveat: different hardware metadata"),
+        "{compact}"
+    );
+    assert!(compact.contains("No verdict"), "{compact}");
     assert!(compact.contains("corrupt/unsupported record"), "{compact}");
     assert!(!compact.contains("RECENT RECORDS"), "{compact}");
+    assert!(
+        !compact.contains("▲ slower") && !compact.contains("▼ faster"),
+        "{compact}"
+    );
+
+    press(&mut picker, KeyCode::Char('d'));
+    let expanded = screen(&mut picker, 50, 20);
+    assert!(expanded.contains("Summary: 1/1 completed"), "{expanded}");
     press(&mut picker, KeyCode::PageDown);
     let scrolled = screen(&mut picker, 50, 20);
     assert!(
@@ -1732,27 +1853,76 @@ fn results_fallback_keeps_warnings_and_wrapped_comparison_reachable_at_50x20() {
 }
 
 #[test]
-fn results_wrap_the_full_no_baseline_reason_in_both_layouts() {
+fn result_details_wrap_the_full_no_baseline_reason_in_both_layouts() {
     use crate::benchmark::history::{NoBaselineReason, PartBaselineOutcome};
-
     let mut picker = Picker::new(true);
     picker.benchmark.open_for((2026, 12), Some(2));
     press(&mut picker, KeyCode::Enter);
     let result = picker.benchmark.last_result.as_mut().unwrap();
     result.comparison.as_mut().unwrap()[0].outcome =
         PartBaselineOutcome::NoBaseline(NoBaselineReason::NoComparableEarlierResult);
+    for (width, height) in [(50, 20), (120, 38)] {
+        let overview = screen(&mut picker, width, height);
+        assert!(
+            overview.contains("No verdict") && overview.contains("no comparable earlier run"),
+            "{overview}"
+        );
+        press(&mut picker, KeyCode::Char('d'));
+        // Wrap and scrolling retain every axis of the detailed reason.
+        let mut detail = screen(&mut picker, width, height);
+        if width == 50 {
+            press(&mut picker, KeyCode::PageDown);
+            detail.push_str(&screen(&mut picker, width, height));
+        }
+        assert!(detail.contains("no baseline:"), "{detail}");
+        let clean = detail.replace('│', " ");
+        let words = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(words.contains("input identity differ)"), "{detail}");
+        press(&mut picker, KeyCode::Char('d'));
+    }
+}
 
-    let wide = screen(&mut picker, 120, 38);
-    assert!(
-        wide.contains("COMPARISON") && wide.contains("no baseline:"),
-        "{wide}"
-    );
-    assert!(wide.contains("input identity differ)"), "{wide}");
-    let compact = screen(&mut picker, 50, 20);
-    assert!(compact.contains("no baseline:"), "{compact}");
-    press(&mut picker, KeyCode::PageDown);
-    let scrolled = screen(&mut picker, 50, 20);
-    assert!(scrolled.contains("differ)"), "{scrolled}");
+#[test]
+fn benchmark_result_keeps_unicode_metadata_in_ascii_mono() {
+    let theme = Theme::resolve(|key| match key {
+        "AOC_ICONS" => Some("ascii".into()),
+        "AOC_THEME" => Some("mono".into()),
+        _ => None,
+    });
+    let mut picker = Picker::new(true);
+    picker.theme = theme;
+    picker.benchmark.open_for((2026, 12), Some(2));
+    press(&mut picker, KeyCode::Enter);
+    let profile = "最適化-test".repeat(7);
+    picker
+        .benchmark
+        .last_result
+        .as_mut()
+        .unwrap()
+        .profile
+        .clone_from(&profile);
+    let overview = screen(&mut picker, 50, 20);
+    assert!(overview.is_ascii(), "{overview}");
+    assert!(overview.contains("Part 2 . 100 samples"), "{overview}");
+    press(&mut picker, KeyCode::Char('d'));
+
+    let mut terminal = Terminal::new(TestBackend::new(50, 20)).unwrap();
+    terminal
+        .draw(|frame| view::draw(frame, &mut picker, None))
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    for cell in &buffer.content {
+        assert_eq!(cell.fg, Color::Reset, "{cell:?}");
+        assert_eq!(cell.bg, Color::Reset, "{cell:?}");
+    }
+    let text = buffer
+        .content
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect::<String>();
+    assert_eq!(text.matches('最').count(), 7, "{text}");
+    assert_eq!(text.matches('化').count(), 7, "{text}");
+    assert!(text.contains("profile"));
 }
 
 #[test]

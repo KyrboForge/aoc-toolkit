@@ -14,13 +14,13 @@ use crate::application::benchmark_history::{NotRecordedReason, RecordMode, SkipR
 use crate::benchmark::{
     DEFAULT_ITERATIONS, DEFAULT_WARMUP, MAX_ITERATIONS, MAX_WARMUP, Statistics,
 };
-use crate::cli::commands::tui::view::{append_right, panel};
+use crate::cli::commands::tui::view::panel;
 
 use super::super::mouse::{Hit, Mouse};
 use super::config::{ConfigField, RunFocus};
 use super::{
-    BenchmarkResultView, BenchmarkTab, BenchmarkWorkspace, RecordingStatusView, RunOutcomeBanner,
-    compare, format, history, results, trend,
+    BenchmarkPartOutcomeView, BenchmarkResultView, BenchmarkTab, BenchmarkWorkspace,
+    RecordingStatusView, RunOutcomeBanner, compare, format, history, results, trend,
 };
 
 pub(crate) fn draw(
@@ -55,9 +55,6 @@ pub(crate) fn draw(
     }
 
     if workspace.tab == BenchmarkTab::Run {
-        if results::draw(theme, frame, workspace, can_start, inner, mouse) {
-            return;
-        }
         draw_run_tab(
             theme,
             frame,
@@ -117,27 +114,11 @@ fn draw_workspace_header(
     if rich {
         inner = components::shell_content(area);
         components::take_top(&mut inner, 1);
-        let mut title = Line::from(Span::styled(
-            format!("BENCHMARK LAB / {} / Day {:02}", puzzle.0, puzzle.1),
+        let title = Line::styled(
+            format!("Benchmark / {} / Day {:02}", puzzle.0, puzzle.1),
             theme.text().bold(),
-        ));
+        );
         let heading = components::take_top(&mut inner, 1);
-        if workspace.tab == BenchmarkTab::Run
-            && let Some(result) = &workspace.last_result
-        {
-            let metadata = Line::from(Span::styled(
-                format!(
-                    "{} iterations{}{}",
-                    result.iterations,
-                    theme.icons.separator,
-                    format::sanitize_single_line(&result.profile)
-                ),
-                theme.muted,
-            ));
-            if title.width() + metadata.width() + 2 <= usize::from(heading.width) {
-                append_right(&mut title, metadata, usize::from(heading.width));
-            }
-        }
         frame.render_widget(title, heading);
         let chips = tab_labels(width).map(|(tab, name, key)| {
             let selected = workspace.tab == tab;
@@ -223,7 +204,7 @@ fn draw_history_window_note(
 }
 
 fn tab_labels(width: usize) -> [(BenchmarkTab, &'static str, char); 4] {
-    let labels = if width < 64 {
+    let labels = if width < 46 {
         ["Run", "Hist", "Cmp", "Trnd"]
     } else {
         ["Run", "History", "Compare", "Trend"]
@@ -254,8 +235,8 @@ fn workspace_title(
         })
         .join(" ");
     let sep = theme.icons.separator;
-    let raw = if width < 52 {
-        format!(" D{day:02}{sep}{tabs} ")
+    let raw = if width < 46 {
+        format!(" {year} D{day:02}{sep}{tabs} ")
     } else {
         format!(" {year} / Day {day:02}{sep}{tabs} ")
     };
@@ -326,54 +307,31 @@ fn draw_run_tab(
     area: Rect,
     mouse: &Mouse,
 ) {
-    let width = usize::from(area.width);
-    let failed = matches!(
-        workspace.last_outcome_banner,
-        Some(RunOutcomeBanner::Failed(_))
-    );
-    let has_output = workspace.last_result.is_some() || failed;
-    let hide_config_for_compact_result = area.height < 6
-        && workspace.in_flight.is_none()
-        && has_output
-        && workspace.config.editing.is_none()
-        && (failed || matches!(workspace.run_focus, RunFocus::Part | RunFocus::Result));
-
-    if hide_config_for_compact_result {
-        let body_lines = build_run_body_lines(theme, workspace, task_cancelling, width, false);
-        let paragraph = Paragraph::new(body_lines).wrap(Wrap { trim: false });
-        let max_scroll = paragraph
-            .line_count(area.width)
-            .saturating_sub(usize::from(area.height));
-        workspace.result_scroll = workspace
-            .result_scroll
-            .min(u16::try_from(max_scroll).unwrap_or(u16::MAX));
-        frame.render_widget(paragraph.scroll((workspace.result_scroll, 0)), area);
-        return;
-    }
-
-    let compact_config = area.height < 9
-        && workspace.in_flight.is_none()
-        && has_output
-        && workspace.config.editing.is_none()
-        && (failed || matches!(workspace.run_focus, RunFocus::Part | RunFocus::Result));
-
-    let mut result_area = draw_run_form(
-        theme,
-        frame,
-        workspace,
-        area,
-        mouse,
-        compact_config,
-        has_output,
-    );
-    if result_area.height >= 2
-        && can_start
-        && (!has_output || result_area.height >= 17)
+    let has_output = workspace.last_result.is_some()
+        || matches!(
+            workspace.last_outcome_banner,
+            Some(RunOutcomeBanner::Failed(_))
+        );
+    let mut result_area = area;
+    let can_show_compact_form = has_output
         && workspace.in_flight.is_none()
         && !workspace.is_editing()
-    {
-        let action = components::action_chip(theme, "Enter", "Run benchmark", true);
+        && workspace.config.iterations_error.is_none()
+        && workspace.config.warmup_error.is_none();
+    if can_show_compact_form {
+        if area.height >= 8 || !matches!(workspace.run_focus, RunFocus::Part | RunFocus::Result) {
+            draw_result_config(theme, frame, workspace, &mut result_area, mouse);
+            if result_area.height >= 12 {
+                components::take_top(&mut result_area, 1);
+            }
+        }
+    } else {
+        result_area = draw_run_form(theme, frame, workspace, area, mouse);
+    }
+
+    if !has_output && can_start && workspace.in_flight.is_none() && !workspace.is_editing() {
         let row = components::take_top(&mut result_area, 1);
+        let action = components::action_chip(theme, "Enter", "Run benchmark", true);
         frame.render_widget(
             mouse.chips(
                 row,
@@ -382,19 +340,6 @@ fn draw_run_tab(
             row,
         );
     }
-    let metrics_in_cards = result_area.width >= 84
-        && result_area.height >= 12
-        && workspace.in_flight.is_none()
-        && workspace.config.editing.is_none()
-        && matches!(
-            workspace.last_outcome_banner,
-            None | Some(RunOutcomeBanner::Completed)
-        )
-        && !workspace.result_details
-        && workspace
-            .last_result
-            .as_ref()
-            .is_some_and(|result| draw_result_cards(theme, frame, result, &mut result_area, false));
     if workspace.last_result.is_none()
         && workspace.last_outcome_banner.is_none()
         && workspace.in_flight.is_none()
@@ -407,7 +352,6 @@ fn draw_run_tab(
         workspace,
         task_cancelling,
         usize::from(result_area.width),
-        metrics_in_cards,
     );
     let paragraph = Paragraph::new(body_lines).wrap(Wrap { trim: false });
     let max_scroll = paragraph
@@ -423,99 +367,54 @@ fn draw_run_form(
     theme: Theme,
     frame: &mut Frame<'_>,
     workspace: &BenchmarkWorkspace,
-    area: Rect,
+    mut area: Rect,
     mouse: &Mouse,
-    compact_config: bool,
-    has_output: bool,
 ) -> Rect {
-    let width = usize::from(area.width);
-    let mut result_area = area;
-    if compact_config {
-        let row = components::take_top(&mut result_area, 1);
-        frame.render_widget(compact_config_line(theme, workspace, width), row);
-        if !workspace.is_editing() && workspace.in_flight.is_none() {
-            mouse.region(row, Hit::BenchmarkFocus(RunFocus::Part));
-        }
-    } else {
-        let roomy = area.width >= 64 && area.height >= 15 && (!has_output || area.height >= 23);
-        let config_height = 4
-            + u16::from(workspace.config.iterations_error.is_some())
-            + u16::from(workspace.config.warmup_error.is_some());
-        let form_width = area.width.min(64);
-        let form = Rect::new(area.x, area.y, form_width, area.height);
-        let form = if roomy {
-            let outer = Rect {
-                height: config_height + 2,
-                ..form
-            };
-            let block = components::filled_panel(theme, " RUN OPTIONS ", true);
-            let inner = block.inner(outer);
-            frame.render_widget(block, outer);
-            components::take_top(&mut result_area, outer.height + 1);
-            inner
-        } else {
-            components::take_top(&mut result_area, config_height);
-            Rect {
-                height: config_height.min(form.height),
-                ..form
-            }
+    let roomy = area.width >= 64 && area.height >= 15 && workspace.last_result.is_none();
+    let config_height = 4
+        + u16::from(workspace.config.iterations_error.is_some())
+        + u16::from(workspace.config.warmup_error.is_some());
+    let form_width = area.width.min(64);
+    let form = if roomy {
+        let form = components::take_top(&mut area, config_height + 2);
+        components::take_top(&mut area, 1);
+        let form = Rect {
+            width: form_width,
+            ..form
         };
-        draw_run_options(theme, frame, workspace, form, mouse);
-    }
-    result_area
+        let block = components::filled_panel(theme, " RUN OPTIONS ", true);
+        let inner = block.inner(form);
+        frame.render_widget(block, form);
+        inner
+    } else {
+        let form = components::take_top(&mut area, config_height);
+        Rect {
+            width: form_width,
+            ..form
+        }
+    };
+    draw_run_options(theme, frame, workspace, form, mouse);
+    area
 }
 
-fn compact_config_line(
-    theme: Theme,
-    workspace: &BenchmarkWorkspace,
-    width: usize,
-) -> Line<'static> {
-    let iters = workspace.config.iterations_text.trim();
-    let iters = if iters.is_empty() { "100" } else { iters };
-    let warm = workspace.config.warmup_text.trim();
-    let warm = if warm.is_empty() { "10" } else { warm };
-    let text = format!(
-        "Config: {}{sep}{iters} iters{sep}{warm} warmup{}  {}",
-        workspace.config.part.label(),
-        if workspace.config.record == RecordMode::Skip && !workspace.demo {
-            theme.chrome(" · no record")
-        } else {
-            "".into()
-        },
-        theme.chrome("(↓ edit)"),
-        sep = theme.icons.separator,
-    );
-    Line::from(format::truncate_ellipsis(theme, &text, width))
-}
-
-pub(super) fn draw_compact_result_config(
+fn draw_result_config(
     theme: Theme,
     frame: &mut Frame<'_>,
     workspace: &BenchmarkWorkspace,
-    can_start: bool,
-    area: Rect,
+    area: &mut Rect,
     mouse: &Mouse,
 ) {
     let config = &workspace.config;
-    let numeric = |text: &str, default: u32, field| {
-        let value = if text.is_empty() {
-            default.to_string()
+    let numeric = |text: &str, default: u32| {
+        if text.is_empty() {
+            format!("[{default}]")
         } else {
-            text.to_owned()
-        };
-        if config.editing == Some(field) {
-            format!("[{value}_]")
-        } else {
-            format!("[{value}]")
+            format!("[{text}]")
         }
     };
     let part = theme.chrome(config.part.label());
-    let iterations = numeric(
-        &config.iterations_text,
-        DEFAULT_ITERATIONS,
-        ConfigField::Iterations,
-    );
-    let warmup = numeric(&config.warmup_text, DEFAULT_WARMUP, ConfigField::Warmup);
+    let iterations = numeric(&config.iterations_text, DEFAULT_ITERATIONS);
+    let warmup = numeric(&config.warmup_text, DEFAULT_WARMUP);
     let record = if workspace.demo {
         "Demo"
     } else if config.record == RecordMode::Skip {
@@ -529,28 +428,28 @@ pub(super) fn draw_compact_result_config(
         (RunFocus::Warmup, format!("Warmup {warmup}")),
         (RunFocus::Record, format!("Record {record}")),
     ];
-    let editable = !workspace.is_editing();
-    let mut chips: Vec<_> = fields
-        .into_iter()
-        .map(|(field, text)| {
-            let (marker, tone) = if workspace.run_focus == field {
-                (theme.icons.highlight, theme.selection)
-            } else {
-                ("", theme.surfaces.elevated)
-            };
-            (
-                Span::styled(format!(" {marker}{text} "), tone.bold()),
-                editable.then_some(Hit::BenchmarkFocus(field)),
-            )
-        })
-        .collect();
-    if can_start && editable {
-        chips.push((
-            components::action_chip(theme, "Enter", "Run benchmark", true),
-            Some(Hit::Key(crossterm::event::KeyCode::Enter)),
-        ));
+    let chips = fields.map(|(field, text)| {
+        let (marker, tone) = if workspace.run_focus == field {
+            (theme.icons.highlight, theme.selection)
+        } else {
+            ("", theme.surfaces.elevated)
+        };
+        (
+            Span::styled(format!(" {marker}{text} "), tone.bold()),
+            Some(Hit::BenchmarkFocus(field)),
+        )
+    });
+    let total_width = chips.iter().map(|(chip, _)| chip.width()).sum::<usize>() + 3;
+    if total_width <= usize::from(area.width) {
+        let row = components::take_top(area, 1);
+        frame.render_widget(mouse.chips(row, chips), row);
+    } else {
+        let [part, iterations, warmup, record] = chips;
+        for fields in [[part, iterations], [warmup, record]] {
+            let row = components::take_top(area, 1);
+            frame.render_widget(mouse.chips(row, fields), row);
+        }
     }
-    frame.render_widget(mouse.chips(area, chips), area);
 }
 
 fn draw_run_options(
@@ -680,60 +579,6 @@ fn run_option_line<'a>(
     ])
 }
 
-pub(super) fn draw_result_cards(
-    theme: Theme,
-    frame: &mut Frame<'_>,
-    result: &BenchmarkResultView,
-    area: &mut Rect,
-    rich: bool,
-) -> bool {
-    let [day] = result.days.as_slice() else {
-        return false;
-    };
-    let single = rich && day.parts.len() == 1;
-    let mut metrics = Vec::new();
-    for part in &day.parts {
-        if let super::BenchmarkPartOutcomeView::Completed { parse, execute } = part.outcome {
-            let prefix = if single {
-                String::new()
-            } else {
-                format!("P{} ", part.part)
-            };
-            metrics.push(stat_card(
-                format!("{prefix}PARSE MEDIAN"),
-                parse,
-                theme.info,
-            ));
-            metrics.push(stat_card(
-                format!("{prefix}EXEC MEDIAN"),
-                execute,
-                theme.success,
-            ));
-            if single {
-                metrics.extend(
-                    results::baseline_cards(result, part.part, theme)
-                        .map(|(label, value, detail, tone)| (label.into(), value, detail, tone)),
-                );
-            }
-        } else if rich && !single {
-            for phase in ["PARSE", "EXEC"] {
-                metrics.push((
-                    format!("P{} {phase} MEDIAN", part.part),
-                    "n/a".into(),
-                    "Part failed".into(),
-                    theme.muted,
-                ));
-            }
-        }
-    }
-    if metrics.is_empty() {
-        return false;
-    }
-    components::take_top(area, 1);
-    draw_metric_cards(theme, frame, area, metrics);
-    true
-}
-
 fn draw_latest_record(
     theme: Theme,
     frame: &mut Frame<'_>,
@@ -849,7 +694,6 @@ fn build_run_body_lines(
     workspace: &BenchmarkWorkspace,
     task_cancelling: bool,
     width: usize,
-    metrics_in_cards: bool,
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
 
@@ -894,20 +738,26 @@ fn build_run_body_lines(
         Some(RunOutcomeBanner::Completed) | None => {}
     }
 
+    if let Some(result) = &workspace.last_result {
+        if matches!(
+            workspace.last_outcome_banner,
+            Some(RunOutcomeBanner::Cancelled | RunOutcomeBanner::Failed(_))
+        ) {
+            lines.push(Line::styled(
+                format!(
+                    "Previous result / {} / Day {:02}",
+                    result.puzzle.0, result.puzzle.1
+                ),
+                theme.muted,
+            ));
+        }
+        lines.extend(result_lines(theme, result, workspace.result_details, width));
+    }
     lines.extend(history::history_notices(
         theme,
         &workspace.warnings,
         workspace.history_error.as_deref(),
     ));
-    if let Some(result) = &workspace.last_result {
-        lines.extend(result_lines(
-            theme,
-            result,
-            workspace.result_details,
-            width,
-            metrics_in_cards,
-        ));
-    }
     lines
 }
 
@@ -916,126 +766,115 @@ fn result_lines(
     result: &BenchmarkResultView,
     show_details: bool,
     width: usize,
-    metrics_in_cards: bool,
 ) -> Vec<Line<'static>> {
-    let mut lines = vec![
-        Line::raw(summary_line(result.summary)).bold(),
-        Line::raw(recording_line(&result.recording)),
-    ];
-    append_result_days(
-        theme,
-        &mut lines,
-        result,
-        show_details,
-        width,
-        metrics_in_cards,
-    );
-    if show_details && !result.diagnostics.trim().is_empty() {
-        lines.push(Line::raw("Runner diagnostics:").bold());
-        for line in result.diagnostics.lines() {
-            lines.push(Line::raw(format::truncate_ellipsis(theme, line, width)));
-        }
+    let mut lines = Vec::new();
+    if show_details {
+        lines.extend([
+            Line::styled(summary_line(result.summary), theme.text().bold()),
+            Line::raw(recording_line(&result.recording)),
+            Line::styled(
+                format!(
+                    "{} iterations, {} warmup, profile {}",
+                    result.iterations,
+                    result.warmup,
+                    format::sanitize_single_line(&result.profile)
+                ),
+                theme.muted,
+            ),
+        ]);
+    } else if result.summary.completed_parts > 0 {
+        lines.push(Line::styled("Median times", theme.text().bold()));
     }
-    lines.extend(results::comparison_lines(theme, result));
-    lines
-}
-
-pub(super) fn wide_result_status(
-    theme: Theme,
-    workspace: &BenchmarkWorkspace,
-    result: &BenchmarkResultView,
-) -> Vec<Line<'static>> {
-    let mut lines = vec![Line::from_iter([
-        Span::styled(summary_line(result.summary), theme.text().bold()),
-        Span::styled(theme.icons.separator, theme.muted),
-        Span::styled(recording_line(&result.recording), theme.muted),
-    ])];
-    for error in [
-        &workspace.config.iterations_error,
-        &workspace.config.warmup_error,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        lines.push(Line::styled(format!("! {error}"), theme.warning));
-    }
-    if result.summary.failed_parts > 0 || result.summary.failed_days > 0 {
-        append_result_days(theme, &mut lines, result, false, 0, true);
-    }
-    lines.extend(history::history_notices(
-        theme,
-        &workspace.warnings,
-        workspace.history_error.as_deref(),
-    ));
-    lines
-}
-
-fn append_result_days(
-    theme: Theme,
-    lines: &mut Vec<Line<'static>>,
-    result: &BenchmarkResultView,
-    show_details: bool,
-    width: usize,
-    metrics_in_cards: bool,
-) {
     for day in &result.days {
         if let Some(failure) = day.input_failure {
-            let msg = format!(
-                "Day {:02} [INPUT FAILED]: {}",
-                day.day,
-                format::format_benchmark_failure(failure)
-            );
-            lines.push(Line::from(format::truncate_ellipsis(theme, &msg, width)));
+            lines.push(Line::styled(
+                format!(
+                    "{} / Day {:02} [INPUT FAILED]: {}",
+                    day.year,
+                    day.day,
+                    format::format_benchmark_failure(failure)
+                ),
+                theme.error,
+            ));
             continue;
         }
+        if result.days.len() > 1 {
+            lines.push(Line::styled(
+                format!("{} / Day {:02}", day.year, day.day),
+                theme.text().bold(),
+            ));
+        }
         for part in &day.parts {
-            match &part.outcome {
-                super::BenchmarkPartOutcomeView::Completed { parse, execute } => {
-                    lines.push(Line::from(format!("Part {}  [OK]", part.part)).bold());
-                    if !metrics_in_cards {
-                        append_phase_stats(theme, lines, "Parse  ", *parse, show_details, width);
-                        append_phase_stats(theme, lines, "Execute", *execute, show_details, width);
+            match part.outcome {
+                BenchmarkPartOutcomeView::Completed { parse, execute } => {
+                    lines.push(Line::from(vec![
+                        Span::styled(format!("Part {}", part.part), theme.text().bold()),
+                        Span::styled(
+                            format!("{}{} samples", theme.icons.separator, execute.samples),
+                            theme.muted,
+                        ),
+                    ]));
+                    lines.push(Line::from(vec![
+                        Span::styled(
+                            format!("Parse {}", format::duration(parse.median_ns)),
+                            theme.info.bold(),
+                        ),
+                        Span::styled(theme.icons.separator, theme.muted),
+                        Span::styled(
+                            format!("Execution {}", format::duration(execute.median_ns)),
+                            theme.success.bold(),
+                        ),
+                    ]));
+                    if show_details {
+                        lines.extend([
+                            phase_details("Parse", parse),
+                            phase_details("Execution", execute),
+                        ]);
+                    } else {
+                        lines.extend(results::overview_comparison(
+                            theme, result, day.year, day.day, part.part, width,
+                        ));
                     }
                 }
-                super::BenchmarkPartOutcomeView::Failed(failure) => {
-                    let msg = format!(
-                        "Part {}  [FAILED]  {}",
-                        part.part,
-                        format::format_benchmark_failure(*failure)
-                    );
-                    lines.push(Line::raw(msg).bold());
+                BenchmarkPartOutcomeView::Failed(failure) => {
+                    lines.push(Line::styled(
+                        format!(
+                            "Part {}  [FAILED]  {}",
+                            part.part,
+                            format::format_benchmark_failure(failure)
+                        ),
+                        theme.error.bold(),
+                    ));
                 }
             }
         }
     }
+    if show_details {
+        if !result.diagnostics.trim().is_empty() {
+            lines.push(Line::styled("Runner diagnostics:", theme.text().bold()));
+            lines.extend(
+                result
+                    .diagnostics
+                    .lines()
+                    .map(|line| Line::raw(line.to_owned())),
+            );
+        }
+        lines.push(Line::default());
+        lines.extend(results::comparison_lines(theme, result));
+    } else if matches!(result.recording, RecordingStatusView::Failed(_)) {
+        lines.push(Line::styled("Recording failed", theme.warning));
+    }
+    lines
 }
 
-fn append_phase_stats(
-    theme: Theme,
-    lines: &mut Vec<Line<'static>>,
-    label: &str,
-    stats: crate::benchmark::Statistics,
-    show_details: bool,
-    width: usize,
-) {
-    lines.push(Line::from(format::truncate_ellipsis(
-        theme,
-        &format!("  {label} median: {}", format::duration(stats.median_ns)),
-        width,
-    )));
-    if show_details {
-        lines.push(Line::from(format::truncate_ellipsis(
-            theme,
-            &format!(
-                "    n={} min={} mean={} max={}",
-                stats.samples,
-                format::duration(stats.min_ns),
-                format::duration(stats.mean_ns),
-                format::duration(stats.max_ns),
-            ),
-            width,
-        )));
-    }
+fn phase_details(label: &str, stats: Statistics) -> Line<'static> {
+    Line::raw(format!(
+        "{label}: n={} min={} mean={} max={}",
+        stats.samples,
+        format::duration(stats.min_ns),
+        format::duration(stats.mean_ns),
+        format::duration(stats.max_ns),
+    ))
 }
 
 fn summary_line(summary: BenchmarkSummary) -> String {
@@ -1084,11 +923,14 @@ pub(crate) fn shortcuts(
     }
 
     let narrow = width < 56;
+    let run_result = workspace.tab == BenchmarkTab::Run && workspace.last_result.is_some();
     let mut parts: Vec<&str> = Vec::new();
     match workspace.tab {
         BenchmarkTab::Run => {
             if !busy && runnable {
-                parts.push(if narrow {
+                parts.push(if run_result {
+                    "Enter Run"
+                } else if narrow {
                     "Enter Start"
                 } else {
                     "s/Enter Start"
@@ -1101,13 +943,19 @@ pub(crate) fn shortcuts(
                     "Space Toggle record"
                 });
             }
-            if workspace.last_result.is_some() {
-                parts.push(if narrow { "d Detail" } else { "d Details" });
+            if run_result {
+                parts.push(if workspace.result_details {
+                    "d Overview"
+                } else {
+                    "d Details"
+                });
             }
             if !busy && workspace.last_config.is_some() {
                 parts.push("r Rerun");
             }
-            parts.extend(["h Hist", "c Cmp", "t Trend"]);
+            if !run_result {
+                parts.extend(["h Hist", "c Cmp", "t Trend"]);
+            }
         }
         BenchmarkTab::History => {
             parts.push("Tab Part");
@@ -1146,6 +994,5 @@ pub(crate) fn shortcuts(
         parts.push("w Warn");
     }
     parts.extend(["Esc Back", "? Help", "q Quit"]);
-    let sep = if narrow { " · " } else { "  ·  " };
-    parts.join(sep)
+    parts.join(" · ")
 }
