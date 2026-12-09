@@ -292,7 +292,7 @@ fn palette_rows_run_like_enter_and_cover_what_is_below() {
                 .any(|line| line.contains("Search actions:") && line.contains("Esc Close")),
             "{frame}"
         );
-        assert!(frame.contains("nothing to cancel"), "{frame}");
+        assert!(frame.contains("Open day details"), "{frame}");
         assert!(
             hits(&picker)
                 .iter()
@@ -420,9 +420,6 @@ fn palette_action_hit_regions_follow_resized_rows() {
     let compact = screen(&mut picker, 50, 20);
     let current = find(&compact, "Open day details");
     assert_ne!(old, current);
-    let cancelled = find(&compact, "Cancel running task");
-    assert!(click(&mut picker, None, cancelled).is_none());
-    assert!(matches!(picker.overlay, Some(Overlay::Palette(_))));
     assert!(click(&mut picker, None, current).is_none());
     assert!(picker.overlay.is_none());
     assert!(picker.panel == Panel::Parts);
@@ -444,7 +441,7 @@ fn benchmark_config_hit_regions_follow_wide_results_and_compact_form() {
     assert_eq!(picker.benchmark.run_focus, RunFocus::Warmup);
 
     let compact = screen(&mut picker, 50, 20);
-    let compact_iterations = find(&compact, "Iterations:");
+    let compact_iterations = find(&compact, "Iterations [100]");
     assert_ne!(large_iterations, compact_iterations);
     assert!(click(&mut picker, None, compact_iterations).is_none());
     assert_eq!(picker.benchmark.run_focus, RunFocus::Iterations);
@@ -453,10 +450,50 @@ fn benchmark_config_hit_regions_follow_wide_results_and_compact_form() {
     assert!(wide.contains("› Iterations [100]"), "{wide}");
     press(&mut picker, KeyCode::Char('e'));
     let editing = screen(&mut picker, 120, 38);
-    assert!(editing.contains("› Iterations [100_]"), "{editing}");
+    assert!(
+        editing.contains("› Iterations: [100] [editing]"),
+        "{editing}"
+    );
     assert!(
         !hits(&picker)
             .iter()
             .any(|hit| matches!(hit, Hit::BenchmarkFocus(_)))
     );
+}
+
+#[test]
+fn dashboard_primary_and_footer_chips_dispatch_at_compact_size() {
+    let mut picker = loaded_picker();
+    press(&mut picker, KeyCode::Tab);
+    let frame = screen(&mut picker, 50, 20);
+    assert!(matches!(
+        click(&mut picker, None, find(&frame, "r Run day 12")),
+        Some(Request::Run((2025, 12), None))
+    ));
+    let footer = frame.lines().last().unwrap();
+    let at = |label| (find(footer, label).0, 19);
+    assert!(click(&mut picker, None, at("r Run day 12")).is_some());
+    click(&mut picker, None, at("? Help"));
+    assert!(picker.show_help);
+    press(&mut picker, KeyCode::Esc);
+    screen(&mut picker, 50, 20);
+    click(&mut picker, None, at(": Actions"));
+    assert!(matches!(picker.overlay, Some(Overlay::Palette(_))));
+}
+
+#[test]
+fn dashboard_create_chip_opens_a_keyboard_only_confirmation() {
+    let mut picker = loaded_picker();
+    press(&mut picker, KeyCode::Tab);
+    press(&mut picker, KeyCode::Left);
+    let frame = screen(&mut picker, 50, 20);
+    assert!(click(&mut picker, None, find(&frame, "n Create day 11")).is_none());
+    let confirmation = screen(&mut picker, 50, 20);
+    assert!(confirmation.contains("Create solver for 2025 / Day 11?"));
+    assert!(click(&mut picker, None, find(&confirmation, "y Create")).is_none());
+    assert!(picker.confirm_create);
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('y')),
+        Some(Request::Create((2025, 11)))
+    ));
 }

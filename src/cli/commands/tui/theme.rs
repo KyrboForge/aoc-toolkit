@@ -265,7 +265,7 @@ impl Theme {
         }
     }
 
-    pub fn chrome(self, text: &'static str) -> Cow<'static, str> {
+    pub fn chrome(self, text: &str) -> Cow<'_, str> {
         if !self.ascii || text.is_ascii() {
             return Cow::Borrowed(text);
         }

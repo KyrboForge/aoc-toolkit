@@ -21,30 +21,36 @@ open on top and close with Esc. The command palette, Settings, Support Advent
 of Code and the submission dialogs are overlays. Navigating never changes a
 running execution's target or the watched puzzle.
 
-The header shows the session state from local data (missing, configured,
-recognized from the local cache or unavailable) and any active watch. A status
-line reports the running task and notices. Drawing the screen uses only data in
-memory. Opening the TUI loads the project registry through the local runner and
-makes no Advent of Code request.
+The header shows the current screen and session state from local data. The
+dashboard shows missing or unavailable sessions alongside its warnings.
+The status line reports active tasks and notices. Opening the TUI loads the
+project registry through the local runner. Drawing a screen uses only data
+in memory.
 
 ### Dashboard
 
-The dashboard shows the year selected in Puzzles, which starts at the current
-edition, and `s` syncs that year. The heading counts unlocked days. Below it are
-totals (verified stars, days with both parts verified, days run, solvers), a
-verified season progress bar and the season calendar. A wide terminal adds
-panels for the selected puzzle (availability, solver, input cache and verified
-stars), up to three recent executions from this session and a Support Advent of
-Code note. Smaller terminals show a shorter form and drop what does not fit.
-Warnings have their own space above the dashboard details. Use `PgUp` / `PgDn`
-to scroll long warnings in a compact terminal.
+The selected day appears first, with one suggested action. For example,
+`n` reviews solver creation, `f` fetches missing input when a session is
+configured, and `r` runs both parts when the solver and cached input are
+available. A day without an available project action can still be opened
+in Puzzles. The suggestion never submits an answer.
 
-Verified stars read `?` while no part is known (for example without a cached
-snapshot) and `N+` when only some parts are known.
+Below the day, the season summary shows verified stars, days with both
+stars verified, days run, registered solvers, and unlocked, unfinished
+and unregistered counts. Stars and completed days come from the cached
+Advent of Code snapshot. `?` indicates unknown progress and `N+?` shows a
+known lower bound. Days run and outcomes such as **Ran OK** describe local
+execution. The calendar shows both kinds of progress, and recent executions
+and any active watch appear beside or below it.
 
-Arrows select a calendar day and Enter opens it in Puzzles. Run, create, fetch,
-open, test results, benchmark and submit actions are in the footer and command
-palette. `t` jumps to the latest puzzle.
+Use the arrows or click a calendar tile to select a day. Enter opens it in
+Puzzles. `t` jumps to the latest puzzle and `s` syncs the year on screen.
+Use `PgUp` / `PgDn` to scroll warnings without moving the selection.
+
+The footer keeps the suggested action, `? Help` and `: Actions` visible at
+50 columns. Wider layouts add navigation hints. The palette and Help list
+more shortcuts, and the Benchmark tab and `,` Settings control stay in
+the header. Open Support Advent of Code with `a` or from the palette.
 
 ### Puzzles and result cards
 
@@ -52,19 +58,30 @@ Left / Right changes the year and Up / Down the day. Enter opens the day's
 parts, where Enter runs the selected part. A narrow terminal shows one of the
 two panels at a time.
 
-The parts panel shows one card per part: execution status
-(for example Running, Ran OK, Panicked, Run failed or Cancelled), the measured
-duration, the verified star (earned, not earned or unknown) and the answer as
-the solver returned it. Cards sit side by side when wide, stack when there is
-height, and otherwise show the selected part only. `1` / `2` copy a part's
-answer and `c` copies the selected or only available one. `d` reopens the
-result or diagnostics. A failed or cancelled attempt leaves the last successful
-answer and time for each affected part visible, marked `STALE`. If only
-one part fails in a both-parts run, the other part shows its fresh result. This
-works across single-part and both-parts runs. The result view scrolls through
-the latest attempt's outcome and diagnostics and any retained answers. `R` and
-`l` use the displayed attempt's target. "Ran OK" and "Tests passed" describe
-local execution. Verified stars come from Advent of Code.
+The parts panel shows one card per part, titled with the exact puzzle and part
+(for example `2025 / Day 02 · Part 1`). The answer is the main content, shown as
+the solver returned it and wrapped rather than truncated. Above it sit the
+execution status (for example Running, Ran OK, Panicked, Run failed or
+Cancelled); below it the measured duration, the verified star (earned, not
+earned or unknown) and, when tests ran, "Tests passed" or "Tests failed".
+Cards sit side by side when wide, stack when there is height, and otherwise
+show the selected part only. `1` / `2` copy a part's answer and `c` copies the
+selected or only available one. `d` reopens the result or diagnostics.
+
+A failed, cancelled, panicked or compile-failed attempt leaves the last
+successful answer and time for each affected part visible, marked `STALE` and
+named by the run it came from ("From run #3"). A stale answer is never current:
+it is not prefilled for submission and the card shows "No prefill". If only one
+part fails in a both-parts run, the other part shows its fresh result. A
+compact strip under the cards shows the latest attempt with its first few
+diagnostic lines and `d` for the full text; in the result view `R` reruns, and
+`R` and `l` use the displayed attempt's target. The status bar carries the single
+status chip: `READY` appears only when the latest attempt did not fail, and a
+failed, cancelled or panicked attempt shows its own red or yellow chip instead.
+The result view scrolls through the latest attempt's outcome, diagnostics and
+any retained answers. "Ran OK" and "Tests passed" describe local execution.
+Verified stars come from Advent of Code. The data model records one duration per
+part; no separate parse or setup timing is shown.
 
 Registry loading and solver runs use the configured local Cargo runner on a
 background worker. Cancellation stops the active Cargo process tree during
@@ -79,8 +96,8 @@ answers while the TUI remains open.
 ## Command palette
 
 `Ctrl+K` or `:` opens the current screen's actions. Type to filter. Opening the
-palette or changing the query selects the first available match. Unavailable
-actions stay listed with their reasons. Use Up, Down, Tab or Shift+Tab to select,
+palette or changing the query selects the first available match. Available
+actions are listed first, in their usual order; unavailable actions stay listed below them with their reasons and do nothing when selected. Use Up, Down, Tab or Shift+Tab to select,
 Enter to run, and Esc or `Ctrl+K` to close. Each action uses its usual shortcut.
 The palette stays closed over help, create confirmation, and while editing a
 benchmark field.
@@ -136,6 +153,20 @@ benchmark field.
 
 Demo mode and a running task make some actions unavailable; the palette says
 which and why.
+
+## Benchmark results
+
+After a benchmark, the Run tab shows the median parse and execution times and
+sample count for each measured part. The comparison line summarizes execution
+against the automatic per-part baseline. When no verdict is available, the
+line identifies the missing baseline or shows the comparability caveat.
+
+Press `d` or click **Details** for min, mean and max timings, exact deltas,
+all comparability caveats, recording status, run settings and diagnostics.
+Press `d` again to return to the overview. Open **History** (`h`), **Compare**
+(`c`) or **Trend** (`t`) for saved runs, baseline selection and timing trends.
+`Tab` cycles the part or trend series and `Shift+Tab` cycles it in reverse.
+See [benchmark workspace shortcuts](benchmark-history.md#workspace-keyboard-shortcuts).
 
 ## Mouse
 
@@ -245,7 +276,9 @@ it in a browser. Support goes to Advent of Code.
 Press `W` to watch a target and rerun it when project files change. The target
 is the selected day and part in the puzzle picker, the run or test shown in a
 result view, or the last run on the dashboard. Navigating elsewhere does not
-change it. The header shows the target, its state and the last outcome.
+change it. The header shows the target, its state and the last outcome; its
+tone follows that outcome, so a failed or cancelled watched run is red or yellow
+rather than green.
 
 | Key | Action |
 | --- | --- |
@@ -331,8 +364,8 @@ refresh.
 ## Terminal compatibility
 
 The TUI needs interactive input and output and at least 28 columns by 10
-rows. At short sizes the dashboard prioritizes totals, the latest puzzle and
-the last run. Use the puzzle picker to see each day's markers when the grid
+rows. At short sizes the dashboard prioritizes the selected puzzle, verified
+progress and the last run. Use the puzzle picker to see each day's markers when the grid
 cannot fit.
 
 RGB colors require a truecolor-capable terminal. Unicode mode relies on the

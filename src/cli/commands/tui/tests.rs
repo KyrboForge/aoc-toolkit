@@ -735,4 +735,7 @@ mod dashboard;
 mod lifecycle;
 mod matrix;
 mod mouse;
+mod palette;
 mod shell;
+mod themes;
+mod workspace;

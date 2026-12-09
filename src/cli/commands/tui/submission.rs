@@ -20,7 +20,7 @@ use crate::application::submission::{
 };
 use crate::cli::commands::progress::update_readme_after_submission;
 use crate::cli::commands::submit::{outcome_message, submission_request_status, unix_seconds};
-use crate::client::submission::SubmissionSession;
+use crate::client::submission::{ReviewedBinding, SubmissionSession};
 use crate::project::Project;
 
 use super::{
@@ -35,6 +35,8 @@ const TOO_SMALL: &str = "Enlarge the terminal to review the submission";
 // shortcut: only the newest attempts are kept for display; page if anyone needs older ones.
 const MAX_ROWS: usize = 100;
 const NOT_SENT: &str = "Cancelled. No submission was sent.";
+const SESSION_CHANGED: &str =
+    "Session changed since review. No submission sent. Close and press S to review again.";
 const SUPERSEDED: &str =
     "Solver result superseded. No submission sent. Close and press S to review again.";
 
@@ -79,8 +81,9 @@ pub(super) enum Job {
         answer: Answer,
         input_account: Option<u64>,
     },
-    /// The confirmed selection; taken by the first worker, so it is sent at most once.
-    Send(Arc<Mutex<Option<PendingSubmission>>>),
+    /// The confirmed selection and the session binding it was reviewed under; taken
+    /// by the first worker, so it is sent at most once.
+    Send(Arc<Mutex<Option<(PendingSubmission, ReviewedBinding)>>>),
     History(usize),
     Release {
         account: NonZeroU64,
@@ -101,7 +104,7 @@ impl Job {
 }
 
 pub(super) enum Reply {
-    Confirm(PendingSubmission),
+    Confirm(PendingSubmission, ReviewedBinding),
     Sent {
         outcome: SubmissionOutcome,
         /// Reloaded after a correct answer so verified stars refresh.
@@ -153,21 +156,44 @@ fn execute_with_transport<T: SubmissionTransport>(
     connect: impl FnOnce(SubmissionSession) -> Result<T, crate::ClientError>,
 ) -> Reply {
     let open = || -> Result<_, String> {
-        let transport = SubmissionSession::resolve()
-            .and_then(connect)
+        // A confirmed Send must still find exactly the session that was reviewed; any
+        // difference, or an unreadable session, sends nothing and needs a new review.
+        let reviewed_for_send = match &job {
+            Job::Send(slot) => slot
+                .lock()
+                .ok()
+                .and_then(|slot| slot.as_ref().map(|(_, binding)| binding.clone())),
+            _ => None,
+        };
+        let session = match &reviewed_for_send {
+            Some(reviewed) => SubmissionSession::ensure_current(reviewed).map_err(|_| {
+                // Spend the confirmation: this review can no longer be sent.
+                if let Job::Send(slot) = &job
+                    && let Ok(mut slot) = slot.lock()
+                {
+                    slot.take();
+                }
+                SESSION_CHANGED.to_owned()
+            })?,
+            None => SubmissionSession::resolve().map_err(|error| {
+                format!("Cannot resolve submission session: {}", message(error))
+            })?,
+        };
+        let reviewed = session.binding();
+        let transport = connect(session)
             .map_err(|error| format!("Cannot resolve submission session: {}", message(error)))?;
         let submissions = SubmissionStore::global().map_err(message)?;
         let stars = StarStore::global().map_err(message)?;
         let now = unix_seconds().ok_or_else(|| message(SubmissionError::InvalidClock))?;
-        Ok((transport, submissions, stars, now))
+        Ok((transport, reviewed, submissions, stars, now))
     };
-    let (transport, submissions, stars, started) = match open() {
+    let (transport, reviewed, submissions, stars, started) = match open() {
         Ok(opened) => opened,
         Err(error) => return Reply::Failed(error),
     };
     let account = transport.account_id();
     let clock = || unix_seconds().unwrap_or(started);
-    let mut reply = perform(job, submissions, stars, transport, clock);
+    let mut reply = perform(job, submissions, stars, transport, &reviewed, clock);
     if let Reply::History(history) = &mut reply {
         history.request_status = submission_request_status();
     }
@@ -194,9 +220,10 @@ pub(super) fn perform<T: SubmissionTransport>(
     store: SubmissionStore,
     stars: StarStore,
     transport: T,
+    reviewed: &ReviewedBinding,
     clock: impl Fn() -> u64,
 ) -> Reply {
-    run_job(job, store, stars, transport, clock)
+    run_job(job, store, stars, transport, reviewed, clock)
         .unwrap_or_else(|error| Reply::Failed(message(error)))
 }
 
@@ -205,6 +232,7 @@ fn run_job<T: SubmissionTransport>(
     store: SubmissionStore,
     stars: StarStore,
     transport: T,
+    reviewed: &ReviewedBinding,
     clock: impl Fn() -> u64,
 ) -> Result<Reply, SubmissionError> {
     let account = transport.account_id();
@@ -219,10 +247,11 @@ fn run_job<T: SubmissionTransport>(
                 target,
                 answer,
             )?,
+            reviewed.clone(),
         ),
         Job::Send(confirmed) => {
             let pending = confirmed.lock().ok().and_then(|mut slot| slot.take());
-            let Some(pending) = pending else {
+            let Some((pending, _)) = pending else {
                 return Ok(Reply::Failed("This confirmation was already used".into()));
             };
             let service = SubmissionService::new(store, stars, transport, clock);
@@ -264,7 +293,7 @@ fn run_job<T: SubmissionTransport>(
 }
 
 pub(super) enum Confirmation {
-    Send(PendingSubmission),
+    Send(PendingSubmission, ReviewedBinding),
     Release {
         account: NonZeroU64,
         target: PuzzlePart,
@@ -602,9 +631,10 @@ impl Picker {
             KeyCode::Enter if busy => self.notice = "Wait for the running task".into(),
             KeyCode::Enter => {
                 let (job, target) = match what {
-                    Confirmation::Send(pending) => {
+                    Confirmation::Send(pending, binding) => {
                         let target = pending.target();
-                        (Job::Send(Arc::new(Mutex::new(Some(pending)))), target)
+                        let slot = Arc::new(Mutex::new(Some((pending, binding))));
+                        (Job::Send(slot), target)
                     }
                     Confirmation::Release {
                         account,
@@ -641,10 +671,10 @@ impl Picker {
             None => Dialog::Message(text.into()),
         };
         let (dialog, notice) = match reply {
-            Reply::Confirm(pending) if waiting => {
-                return self.show_confirmation(Confirmation::Send(pending));
+            Reply::Confirm(pending, binding) if waiting => {
+                return self.show_confirmation(Confirmation::Send(pending, binding));
             }
-            Reply::Confirm(_) => (None, NOT_SENT.into()),
+            Reply::Confirm(..) => (None, NOT_SENT.into()),
             Reply::History(history) => (Some(Dialog::History(history)), String::new()),
             Reply::Sent {
                 outcome,
@@ -828,7 +858,9 @@ fn draw_confirmation(
 ) -> bool {
     let sep = theme.icons.separator;
     let (account, target, answer) = match what {
-        Confirmation::Send(pending) => (pending.account_id(), pending.target(), pending.answer()),
+        Confirmation::Send(pending, _) => {
+            (pending.account_id(), pending.target(), pending.answer())
+        }
         Confirmation::Release {
             account,
             target,

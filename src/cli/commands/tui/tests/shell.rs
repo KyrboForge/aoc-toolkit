@@ -99,7 +99,8 @@ fn palette_selection_wraps_and_stays_visible_on_small_terminals() {
     send(&mut picker, None, KeyCode::BackTab);
     send(&mut picker, None, KeyCode::BackTab);
     let frame = screen(&mut picker, 28, 10);
-    assert!(frame.contains("Support Advent"), "{frame}");
+    // Backwards from the first row wraps into the unavailable tail, which sorts last.
+    assert!(frame.contains("> ! Rerun last run"), "{frame}");
     assert!(frame.is_ascii(), "{frame}");
 }
 
@@ -110,8 +111,8 @@ fn palette_uses_single_rows_at_all_sizes() {
         send(&mut picker, None, control('k'));
         let frame = screen(&mut picker, width, height);
         let row = |label: &str| frame.lines().position(|line| line.contains(label));
-        let first = row("Cancel running task").expect("first action");
-        assert_eq!(row("Open day details"), Some(first + 1), "{frame}");
+        let first = row("Open day details").expect("first action");
+        assert_eq!(row("Switch to dashboard"), Some(first + 1), "{frame}");
     }
 }
 
@@ -234,10 +235,9 @@ fn dashboard_points_to_support() {
     let mut picker = loaded_picker();
     press(&mut picker, KeyCode::Tab);
     let frame = screen(&mut picker, 120, 40);
-    assert!(
-        frame.contains("a Support AoC") && frame.contains("Eric makes the magic happen."),
-        "{frame}"
-    );
+    assert!(frame.contains("a Support AoC"), "{frame}");
+    press(&mut picker, KeyCode::Char('a'));
+    assert!(screen(&mut picker, 120, 40).contains("Eric makes the magic happen."));
 }
 
 #[test]
@@ -303,11 +303,9 @@ fn palette_selects_first_available_on_open_and_after_query_changes() {
     picker.theme = ascii_theme();
     send(&mut picker, None, control('k'));
     let opened = screen(&mut picker, 120, 38);
-    assert!(
-        opened.contains("Cancel running task  ! nothing to cancel"),
-        "{opened}"
-    );
     assert!(opened.contains("> Open day details"), "{opened}");
+    // Unavailable rows sit below every available one, so they fall past this frame.
+    assert!(!opened.contains("nothing to cancel"), "{opened}");
 
     type_text(&mut picker, None, "running");
     let disabled = screen(&mut picker, 50, 20);
@@ -330,4 +328,50 @@ fn palette_selects_first_available_on_open_and_after_query_changes() {
         request(send(&mut picker, None, KeyCode::Enter)),
         Some(Request::Test((2025, 12), _))
     ));
+}
+
+#[test]
+fn dashboard_advanced_keys_still_dispatch_outside_the_footer() {
+    let mut picker = loaded_picker();
+    press(&mut picker, KeyCode::Tab);
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('u')),
+        Some(Request::Load)
+    ));
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('s')),
+        Some(Request::Sync(2025))
+    ));
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('F')),
+        Some(Request::Fetch {
+            puzzle: (2025, 12),
+            force: true
+        })
+    ));
+
+    for key in ['b', 'l', ',', 'a', '?', 'S', 'H'] {
+        let request = request(send(&mut picker, None, KeyCode::Char(key)));
+        if key == 'H' {
+            assert!(matches!(request, Some(Request::Submission(_))));
+        } else {
+            assert!(request.is_none(), "shortcut {key}");
+        }
+        let present = match key {
+            'b' => picker.benchmark.open,
+            'l' => picker.console.is_some(),
+            ',' => matches!(picker.overlay, Some(Overlay::Settings(_))),
+            'a' => matches!(picker.overlay, Some(Overlay::Support(_))),
+            '?' => picker.show_help,
+            'S' | 'H' => matches!(picker.overlay, Some(Overlay::Submission(_))),
+            _ => unreachable!(),
+        };
+        assert!(present, "shortcut {key}");
+        send(&mut picker, None, KeyCode::Esc);
+        assert!(picker.is_dashboard() && picker.overlay.is_none());
+    }
+    let latest = picker.latest_current_puzzle();
+    assert!(press(&mut picker, KeyCode::Char('t')).is_none());
+    assert_eq!(picker.puzzle(), latest);
+    assert!(!picker.is_dashboard());
 }

@@ -381,3 +381,40 @@ fn shows_watch_status_in_compact_and_split_layouts() {
     assert!(wide.contains("Last: Run failed"), "{wide}");
     assert!(wide.contains("synthetic monitor warning"), "{wide}");
 }
+
+#[test]
+fn watch_banner_tone_follows_the_last_outcome() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let banner_fill = |picker: &mut Picker| {
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        terminal
+            .draw(|frame| super::super::view::draw(frame, picker, None))
+            .unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        let (x, y) = (0..24)
+            .flat_map(|y| (0..100).map(move |x| (x, y)))
+            .find(|&(x, y)| buffer[(x, y)].symbol() == "W" && buffer[(x + 1, y)].symbol() == "a")
+            .expect("banner text");
+        buffer[(x, y)].bg
+    };
+    let theme = picker_theme();
+    let mut picker = watching();
+    let active = task(next(&mut picker, None).unwrap(), |_| {
+        Err("synthetic error".into())
+    });
+    picker.finish_task(active);
+    picker.watch.as_mut().unwrap().last = Some("Ran OK");
+    assert_eq!(
+        banner_fill(&mut picker),
+        theme.surfaces.success_fill.bg.unwrap()
+    );
+    picker.watch.as_mut().unwrap().last = Some("Run failed");
+    assert_eq!(
+        banner_fill(&mut picker),
+        theme.surfaces.error_fill.bg.unwrap()
+    );
+}
+
+fn picker_theme() -> crate::cli::commands::tui::theme::Theme {
+    crate::cli::commands::tui::theme::Theme::default()
+}

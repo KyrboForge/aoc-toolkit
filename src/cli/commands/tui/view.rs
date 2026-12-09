@@ -13,13 +13,13 @@ use crate::application::progress::{DayAvailability, SolverRegistration};
 use super::{
     actions, benchmark, calendar, cards,
     components::{
-        self, Status, action_chip, dialog, filled_panel, status_chip, tab_chip, table_header,
-        table_selected, take_top,
+        self, Status, action_chip, dialog, filled_panel, outcome_chip, status_chip, tab_chip,
+        table_header, table_selected, take_top,
     },
     dashboard,
     mouse::{self, Hit},
     palette,
-    picker::{Overlay, Panel, Picker},
+    picker::{Outcome, Overlay, Panel, Picker},
     result, settings, submission, support,
     theme::Theme,
     work::{Account, Task},
@@ -43,35 +43,31 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
         Some(Overlay::Settings(_) | Overlay::Support(_) | Overlay::Submission(_))
     );
     let console_visible = picker.console.is_some() && !picker.show_help && !covered;
-    let dashboard_visible = picker.is_dashboard()
-        && !picker.show_help
+    let plain = !picker.show_help
         && !console_visible
         && !covered
         && !picker.benchmark.open
         && picker.result_view.is_none();
-    let workspace_visible = !picker.is_dashboard()
-        && !picker.show_help
-        && !console_visible
-        && !covered
-        && !picker.benchmark.open
-        && picker.result_view.is_none();
+    let dashboard_visible = picker.is_dashboard() && plain;
+    let workspace_visible = !picker.is_dashboard() && plain;
     let main_screen = (dashboard_visible || workspace_visible)
         && picker.overlay.is_none()
         && !picker.confirm_create;
     let header_height = if console_visible && area.height <= 11 {
         1
-    } else if main_screen && area.height >= 24 {
+    } else if main_screen && !dashboard_visible && area.height >= 24 {
         3
     } else {
         2
     };
-    let notice_height = if console_visible {
-        0
-    } else if main_screen || picker.show_help || area.height <= 14 {
-        1
-    } else {
-        2
-    };
+    let notice_height =
+        if console_visible || (dashboard_visible && task.is_none() && !dashboard_notice(picker)) {
+            0
+        } else if main_screen || picker.show_help || area.height <= 14 {
+            1
+        } else {
+            2
+        };
     let max_footer = if main_screen {
         1
     } else {
@@ -80,7 +76,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
             .clamp(1, 5)
     };
     let hints = if main_screen {
-        shell_hints(picker, task, area.width)
+        shell_hints(picker, task, components::shell_content(area).width)
     } else {
         shortcuts(picker, task, area.width)
     };
@@ -183,6 +179,54 @@ fn draw_body(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Task>, bo
     }
 }
 
+fn dashboard_notice(picker: &Picker) -> bool {
+    let notice = picker.notice.as_str();
+    if notice.is_empty()
+        || notice == "Project loaded"
+        || picker
+            .data
+            .as_ref()
+            .and_then(|data| data.warning.as_deref())
+            == Some(notice)
+    {
+        return false;
+    }
+    !picker.last_target.is_some_and(|target| {
+        let (year, day) = target.puzzle;
+        notice == format!("Finished {year} / Day {day:02}")
+            || notice == format!("Failed {year} / Day {day:02}")
+    })
+}
+
+/// One status source: the latest execution outcome. READY only when it succeeded or nothing ran.
+fn idle_status<'a>(picker: &Picker, notice: &'a str) -> (Span<'static>, &'a str) {
+    let theme = picker.theme;
+    match picker.history.front().map(|&(_, outcome)| outcome) {
+        Some(
+            outcome @ (Outcome::Panicked
+            | Outcome::RunFailed
+            | Outcome::TestsFailed
+            | Outcome::Cancelled),
+        ) => {
+            // The chip already names the outcome; drop the notice's repeated leading label.
+            let rest = ["Run failed", "Test failed", "Cancelled"]
+                .iter()
+                .find_map(|label| {
+                    notice.strip_prefix(theme.chrome(&format!("{label} · ")).as_ref())
+                })
+                .unwrap_or(notice);
+            (outcome_chip(theme, outcome), rest)
+        }
+        _ => (
+            Span::styled(
+                format!(" {} READY ", theme.icons.busy),
+                theme.surfaces.success_fill.bold(),
+            ),
+            notice,
+        ),
+    }
+}
+
 fn draw_status(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area: Rect) {
     let theme = picker.theme;
     let benchmark_status = picker.benchmark.in_flight.as_ref().map(|in_flight| {
@@ -205,7 +249,13 @@ fn draw_status(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area
     } else if let Some(status) = benchmark_status.as_deref() {
         Cow::Borrowed(status)
     } else {
-        Cow::Borrowed(picker.notice.as_str())
+        Cow::Borrowed(
+            if picker.is_dashboard() && picker.notice.starts_with("No registered solvers yet.") {
+                "No registered solvers yet"
+            } else {
+                picker.notice.as_str()
+            },
+        )
     };
     let busy = task.is_some() || picker.benchmark.in_flight.is_some();
     let mut line = if busy {
@@ -218,29 +268,16 @@ fn draw_status(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area
             format!(" {glyph} {status} "),
             theme.surfaces.info_fill.bold(),
         )])
+    } else if picker.is_dashboard() && picker.result_view.is_none() && !picker.benchmark.open {
+        Line::styled(status, theme.muted)
     } else {
-        Line::from(vec![
-            // Idle, not success: the notice beside it may report a failure.
-            Span::styled(
-                format!(" {} READY ", theme.icons.busy),
-                theme.surfaces.success_fill.bold(),
-            ),
-            Span::styled(format!("  {status}"), theme.muted),
-        ])
+        let (chip, status) = idle_status(picker, &status);
+        Line::from(vec![chip, Span::styled(format!("  {status}"), theme.muted)])
     };
-    if !busy
-        && picker.is_dashboard()
-        && picker.overlay.is_none()
-        && !picker.benchmark.open
-        && picker.result_view.is_none()
-        && area.width < 78
-        && let Some(watch) = &picker.watch
-    {
-        line = Line::styled(watch.marked_status(theme, task), theme.success.bold());
-    }
     let warning = picker
         .watch
         .as_ref()
+        .filter(|_| !picker.is_dashboard() || picker.result_view.is_some() || picker.benchmark.open)
         .and_then(|watch| watch.warning.as_ref())
         .map(|warning| {
             let warning: String = warning
@@ -288,7 +325,7 @@ fn draw_header(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area
     }
     let visible_tabs = area.width >= 37;
     let row = Rect::new(content.x, content.bottom() - 1, content.width, 1);
-    let full = ["▥ Dashboard", "◆ Puzzles", "▥ Benchmark"];
+    let full = ["▥ Dashboard", "◆ Puzzles", "▥ b Benchmark"];
     let labels = if area.width >= 56 {
         full
     } else {
@@ -316,53 +353,43 @@ fn draw_header(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area
             }),
     );
     let overlay_open = picker.overlay.is_some() || picker.show_help || picker.confirm_create;
-    let [palette, settings] = if area.width >= 70 {
-        [
-            action_chip(theme, ":", "Actions", false),
-            action_chip(theme, ",", "Settings", false),
-        ]
+    let settings = if area.width >= 70 {
+        action_chip(theme, ",", "Settings", false)
     } else {
-        [tab_chip(theme, ":", false), tab_chip(theme, ",", false)]
+        tab_chip(theme, ",", false)
     };
-    let right_width = palette.width() + settings.width() + 1;
-    let breadcrumb = if picker.is_dashboard() && !picker.benchmark.open {
-        format!("Edition {}", picker.year)
-    } else if let Some((year, day)) = picker.puzzle() {
-        format!("{year} / Day {day:02}")
-    } else {
-        picker.year.to_string()
-    };
-    let right_start = width.saturating_sub(right_width + usize::from(area.width >= 70));
-    if area.width >= 80 && tabs.width() + breadcrumb.len() + 4 < right_start {
-        let center = (width - breadcrumb.len()) / 2;
-        let x = center.max(tabs.width() + 2);
+    let right_start = width.saturating_sub(settings.width());
+    let breadcrumb = picker.puzzle().map_or_else(
+        || picker.year.to_string(),
+        |(year, day)| format!("{year} / Day {day:02}"),
+    );
+    if !picker.is_dashboard()
+        && area.width >= 80
+        && tabs.width() + breadcrumb.len() + 4 < right_start
+    {
+        let center = (width.saturating_sub(breadcrumb.len())) / 2;
+        let start = center.max(tabs.width() + 2);
         tabs.spans.extend([
-            Span::raw(" ".repeat(x - tabs.width())),
+            Span::raw(" ".repeat(start.saturating_sub(tabs.width()))),
             Span::styled(breadcrumb, theme.muted),
         ]);
     }
+
     if tabs.width() < right_start {
-        let x = u16::try_from(right_start).unwrap_or_default();
-        let chip_area = Rect::new(
-            row.x + x,
+        let row = Rect::new(
+            row.x + u16::try_from(right_start).unwrap_or_default(),
             row.y,
-            u16::try_from(right_width).unwrap_or_default(),
+            u16::try_from(settings.width()).unwrap_or_default(),
             1,
         );
-        let right = picker.mouse.chips(
-            chip_area,
-            [
-                (
-                    palette,
-                    (!overlay_open).then_some(Hit::Key(KeyCode::Char(':'))),
-                ),
-                (
-                    settings,
-                    (!overlay_open).then_some(Hit::Key(KeyCode::Char(','))),
-                ),
-            ],
+        let settings = picker.mouse.chips(
+            row,
+            [(
+                settings,
+                (!overlay_open).then_some(Hit::Key(KeyCode::Char(','))),
+            )],
         );
-        append_right(&mut tabs, right, right_start + right_width);
+        append_right(&mut tabs, settings, width);
     }
     lines.push(tabs);
     components::header(frame, area, theme, lines);
@@ -395,7 +422,17 @@ fn header_identity(picker: &Picker, columns: u16) -> Line<'static> {
                 .push(Span::styled(" DEMO ", theme.surfaces.warning_fill.bold()));
         }
     }
-    let session = theme.chrome(account_label(picker, columns));
+    let session = if picker.is_dashboard() && !picker.benchmark.open && picker.result_view.is_none()
+    {
+        match picker.account() {
+            Some(Account::Missing | Account::Unavailable) => "",
+            _ if picker.demo => "Offline",
+            _ => account_label(picker, 39),
+        }
+    } else {
+        account_label(picker, columns)
+    };
+    let session = theme.chrome(session);
     let session = Line::styled(
         session,
         if matches!(picker.account(), Some(Account::Known { .. })) {
@@ -428,51 +465,56 @@ pub(super) fn append_right(line: &mut Line<'static>, mut tail: Line<'static>, wi
 }
 
 fn draw_help(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
-    let help = if picker.demo {
-        concat!(
-            "Ctrl+K / :  Actions    ,  Settings    a  Support AoC\n",
-            "←/→  Change year    ↑/↓  Select day or part\n",
-            "Dashboard: arrows Select day  Enter Open\n",
-            "Enter  Open details    b  Benchmark workspace\n",
-            "Benchmark: s/Enter Start  h History  c Compare  t Trend\n",
-            "Benchmark: d Details  r Rerun  e Edit  Tab Switch part/phase\n",
-            "Benchmark: Record row is fixed off in demo (nothing is saved)\n",
-            "History: Space Pin baseline  Compare: y Confirm cross-env\n",
-            "l Console  ↑/↓ or PgUp/PgDn Scroll  Home Top  End/f Follow\n",
-            "Console: Esc Back  ? Help\n",
-            "Esc / Backspace  Back    q / Ctrl+C  Quit"
-        )
+    let benchmark = if picker.demo {
+        "Benchmark workspace"
     } else {
-        concat!(
-            "Ctrl+K / :  Actions    ,  Settings    a  Support AoC\n",
-            "←/→  Change year    ↑/↓  Select day or part\n",
-            "Enter  Details / run part    Dashboard: arrows Pick day\n",
-            "r  Run both parts (day list) or selected part (details)\n",
-            "t  Test selected day / part    T  Last test result\n",
-            "b  Open benchmark workspace for selected puzzle\n",
-            "n  Create solver  o  Open puzzle  f  Fetch  F  Refresh input\n",
-            "Tab  Dashboard / puzzles    t  Latest puzzle (dashboard)\n",
-            "R  Rerun last run or test    d  Result or diagnostics\n",
-            "c  Copy answer    1 / 2  Copy a specific part (result, day)\n",
-            "u  Reload project  s  Sync stars  S  Submit  H  Submissions\n",
-            "Benchmark workspace:\n",
-            "  s / Enter  Start benchmark    r  Rerun previous config\n",
-            "  h  History    c  Compare    t  Trend    d  Details\n",
-            "  Tab / p  Part/phase    e  Edit    Space  Toggle Record row\n",
-            "  Space  Pin    y  Confirm cross-env    w  Warnings    m  Load more\n",
-            "  Esc / c / x  Cancel running benchmark\n",
-            "l Console  ↑/↓ or PgUp/PgDn Scroll  Home Top  End/f Follow\n",
-            "Console: R Rerun shown target  Esc Back  ? Help\n",
-            "x  Cancel runner    Esc / Backspace  Back    q / Ctrl+C  Quit\n",
-            "W Watch selected run or displayed test / stop watch\n",
-            "D Open watched result or diagnostics\n",
-            "Dashboard PgUp/PgDn Scroll warnings"
-        )
+        "Open benchmark workspace"
     };
+    let help = format!(
+        concat!(
+            "? Help    Ctrl+K / : Actions    , Settings    a Support AoC\n",
+            "Tab / Shift+Tab  Switch Dashboard and Puzzles\n",
+            "b {benchmark} (b Run  h History  c Compare  t Trend)\n",
+            "Esc / c / x Cancel running benchmark\n",
+            "Dashboard: Arrows Select day  Enter Open in Puzzles  t Latest\n",
+            "Dashboard: PgUp / PgDn Scroll warnings  r Run both parts\n",
+            "Puzzles: ←/→ Year  ↑/↓ Day or part  Enter Details / run part\n",
+            "Puzzles: r Run  t Test  T Last test result  Esc / Backspace Days\n",
+            "n Review solver creation, then y Create  o Read puzzle\n",
+            "f Fetch input  F Refresh input  u Reload project  s Sync stars\n",
+            "R Rerun  d Result / diagnostics  c Copy answer  1 / 2 Copy part\n",
+            "W Watch selected run or displayed test / stop watch\n",
+            "D Open watched result or diagnostics  x Cancel task\n",
+            "l Console: ↑/↓ or PgUp/PgDn Scroll  Home Top  End/f Follow\n",
+            "Console: R Rerun shown target  W Watch  x Cancel\n",
+            "Results / diagnostics / help: ↑/↓ or PgUp/PgDn Scroll\n",
+            "Esc / Backspace Back    ? Close help    q / Ctrl+C Quit\n",
+            "\n",
+            "Palette: ↑/↓ or Tab/Shift+Tab Select  Enter Run  Esc/Ctrl+K Close\n",
+            "Settings: ↑/↓ or Tab/Shift+Tab Select  Enter/Space/←/→ Change\n",
+            "Support: ↑/↓ or Tab/Shift+Tab Link  PgUp/PgDn Scroll  Enter Open\n",
+            "Settings / Support: Esc or Backspace Back  , Close Settings\n",
+            "S Submit review  H History  r Review hold release (history)\n",
+            "Submit: ↑/↓ or PgUp/PgDn Scroll  m Enter answer manually\n",
+            "Submit: Enter Open puzzle / advance review  Esc Cancel\n",
+            "\n",
+            "Benchmark: s / Enter Start  r Rerun  u Reload history  m Load more\n",
+            "Benchmark: ↑/↓ or PgUp/PgDn Move / scroll  d Details\n",
+            "Run: Tab / p / ←/→ Part  e Edit  digits/Backspace/Delete Values\n",
+            "Run: Enter/Esc Finish editing  Space Change part / record row\n",
+            "History: Tab / ←/→ Filter  Space Pin  Enter Compare chosen run\n",
+            "Compare: Tab Filter  ←/→ or [ / ] Baseline  y Confirm cross-env\n",
+            "Trend: Tab Cycle series  p Toggle part  ←/→ Toggle phase\n",
+            "w Warnings  Esc/Backspace/w Close warnings  Esc/Backspace Back\n",
+            "\n",
+            "Demo and current activity can limit actions. : Actions shows why."
+        ),
+        benchmark = benchmark
+    );
     let area = components::dialog_area(area, 82, if picker.demo { 18 } else { 30 });
     let block = components::filled_panel(picker.theme, " Keyboard shortcuts ", true);
     let inner = block.inner(area);
-    let paragraph = wrapped(picker.theme.chrome(help));
+    let paragraph = wrapped(picker.theme.chrome(&help).into_owned());
     let max_scroll = paragraph
         .line_count(inner.width)
         .saturating_sub(usize::from(inner.height));
@@ -524,105 +566,108 @@ fn shortcuts(picker: &Picker, task: Option<&Task>, width: u16) -> String {
         return "y Create  ·  Esc Back".into();
     }
 
-    let narrow = width < 60;
-    let hints = |actions: Vec<actions::Action>| {
-        actions
-            .into_iter()
-            .filter(|action| action.unavailable.is_none())
-            .filter_map(|action| action.footer)
-            .map(|(wide, short)| if narrow { short } else { wide })
-            .collect::<Vec<_>>()
-    };
-    if picker.console.is_some() {
-        let mut actions = hints(actions::context(picker, task));
-        // The console footer lists its own navigation; only watch comes from globals.
-        actions.extend(
-            hints(actions::global(picker, task))
-                .into_iter()
-                .filter(|hint| hint.starts_with('W')),
-        );
-        if narrow {
-            return format!(
-                "↑/↓ PgUp/PgDn · Home End/f\nEsc Back · ? Help · q Quit\n{}",
-                actions.join(" · ")
-            );
-        }
-        actions.extend([
-            "↑/↓ Scroll",
-            "PgUp/PgDn Page",
-            "Home Top",
-            "End/f Follow",
-            "Esc Back",
-            "? Help",
-            "q Quit",
-            ": Actions",
-        ]);
-        return actions.join(" · ");
-    }
-    let navigation = navigation_hint(picker, narrow);
-    // Keep global controls first so they stay visible if the footer overflows.
-    let mut actions = hints(actions::global(picker, task));
-    actions.extend(hints(actions::context(picker, task)));
-    let sep = if narrow { " · " } else { "  ·  " };
-    if navigation.is_empty() {
-        actions.join(sep)
-    } else {
-        format!("{navigation}\n{}", actions.join(sep))
-    }
-}
-
-fn shell_hints(picker: &Picker, task: Option<&Task>, width: u16) -> String {
-    if width < 42 {
-        return "? Help · q Quit · l Console".into();
-    }
-    let chrome = if picker.is_dashboard() {
-        "←/→ Day · ↑/↓ Row · Enter Open"
-    } else if picker.panel == Panel::Parts {
-        "↑/↓ Part · Esc Back"
-    } else {
-        "←/→ Year · ↑/↓ Day · Enter Parts"
-    };
-    let mut labels = vec!["? Help", "q Quit"];
-    if width >= 60 {
-        labels.insert(0, chrome);
-    }
     let context = actions::context(picker, task);
-    let keys = if picker.is_dashboard() {
-        ['x', 'b', 'f', 's', 'R', 'd', 'F', 'n']
+    let primary = if task.is_some() {
+        KeyCode::Char('x')
     } else {
-        ['x', 'F', 't', 'R', 'd', 'S', 'f', 's']
+        KeyCode::Char('R')
     };
-    for key in keys {
-        if let Some(action) = context
-            .iter()
-            .find(|action| action.key == KeyCode::Char(key) && action.unavailable.is_none())
-            && let Some((wide, short)) = action.footer
-        {
-            labels.push(if width >= 100 { wide } else { short });
+    let primary = action_hint(&context, primary, width);
+    if picker.console.is_some() && width < 60 {
+        return format!(
+            "↑/↓ PgUp/PgDn · Home End/f\nEsc Back · ? Help · q Quit\n{}",
+            primary.unwrap_or(""),
+        );
+    }
+    let mut labels = vec!["↑/↓ Scroll", "Esc Back", "? Help", ": Actions"];
+    labels.extend(primary);
+    if picker.console.is_some() {
+        labels.push("End/f Follow");
+    } else {
+        labels.extend(action_hint(&context, KeyCode::Char('c'), width));
+        if width >= 100 {
+            labels.extend(action_hint(&context, KeyCode::Char('S'), width));
         }
     }
-    labels.extend(["l Console", ": Actions"]);
     labels.join(" · ")
 }
 
-fn navigation_hint(picker: &Picker, narrow: bool) -> &'static str {
-    if picker.result_view.is_some() {
-        return "↑/↓ Scroll  ·  Esc Back";
-    }
+fn action_hint(context: &[actions::Action], key: KeyCode, width: u16) -> Option<&'static str> {
+    let action = context
+        .iter()
+        .find(|action| action.key == key && action.unavailable.is_none())?;
+    let (wide, narrow) = action.footer?;
+    Some(if width >= 80 { wide } else { narrow })
+}
+
+fn shell_hints(picker: &Picker, task: Option<&Task>, width: u16) -> String {
+    let context = actions::context(picker, task);
+    let cancel = action_hint(&context, KeyCode::Char('x'), width);
+    let mut labels = Vec::new();
     if picker.is_dashboard() {
-        return if !picker.demo && picker.latest_current_puzzle().is_some() {
-            "←/→ Day  ·  ↑/↓ Row  ·  Enter Open  ·  t Latest"
-        } else {
-            "←/→ Day  ·  ↑/↓ Row  ·  Enter Open"
-        };
+        if let Some((key, label)) = actions::dashboard_primary(picker, task) {
+            let key = actions::key_name(key);
+            let short = label.split_whitespace().next().unwrap_or(&label);
+            labels.push(if width < 30 && (key == "Enter" || key == "x") {
+                key
+            } else if key == "Enter" && width < 52 {
+                "Enter Details".into()
+            } else if width < 42 {
+                format!("{key} {short}")
+            } else {
+                format!("{key} {label}")
+            });
+        }
+        labels.extend(["? Help".into(), ": Actions".into()]);
+        if picker.selected().is_some() {
+            labels.push("Arrows Day".into());
+            if width >= 76 {
+                labels.extend(["Enter Details".into(), "Tab Puzzles".into()]);
+            }
+        }
+        if width >= 96 {
+            labels.push("q Quit".into());
+        }
+    } else {
+        if width >= 42 {
+            let key = if picker.panel == Panel::Parts {
+                KeyCode::Enter
+            } else {
+                KeyCode::Char('r')
+            };
+            let primary = cancel
+                .or_else(|| action_hint(&context, key, width))
+                .or_else(|| {
+                    action_hint(&context, KeyCode::Char('u'), width)
+                        .filter(|_| picker.data.is_none())
+                });
+            let secondary = action_hint(&context, KeyCode::Char('t'), width)
+                .or_else(|| action_hint(&context, KeyCode::Char('F'), width));
+            labels.extend(
+                primary
+                    .or_else(|| {
+                        (width >= 56 && picker.panel == Panel::Days && picker.selected().is_some())
+                            .then_some("Enter Details")
+                    })
+                    .map(str::to_owned),
+            );
+            labels.extend(secondary.map(str::to_owned));
+        }
+        labels.extend(["? Help".into(), ": Actions".into()]);
+        if width >= 56 {
+            labels.push(
+                if picker.panel == Panel::Parts {
+                    "Esc Back"
+                } else {
+                    "Arrows Browse"
+                }
+                .into(),
+            );
+            labels.push("Tab Dashboard".into());
+        }
+        labels.push("q Quit".into());
     }
-    match picker.panel {
-        Panel::Days if picker.days.is_empty() => "Tab Dashboard",
-        Panel::Days if narrow => "←/→ Year · ↑/↓ Day · Enter Details · Tab Dash",
-        Panel::Days => "←/→ Year  ·  ↑/↓ Day  ·  Enter Details  ·  Tab Dashboard",
-        Panel::Parts if narrow => "↑/↓ Part · Esc Back · Tab Dash",
-        Panel::Parts => "↑/↓ Part  ·  Esc Back  ·  Tab Dashboard",
-    }
+    labels.join(" · ")
 }
 
 /// Wraps `·`-separated labels at label boundaries so no shortcut is split across rows.
@@ -799,10 +844,7 @@ fn draw_parts(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, mut a
     let Some(puzzle) = picker.puzzle() else {
         return;
     };
-    let mut title = Line::styled(
-        format!("Day {:02} / PUZZLE WORKSPACE", puzzle.1),
-        theme.text().bold(),
-    );
+    let mut title = Line::styled("PUZZLE WORKSPACE", theme.text().bold());
     let locked = picker
         .selected()
         .is_some_and(|day| day.availability == DayAvailability::Locked);
@@ -825,7 +867,7 @@ fn draw_parts(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, mut a
         );
     }
     if title.width() + right.width() >= usize::from(area.width) {
-        title = Line::styled(format!("Day {:02} / Parts", puzzle.1), theme.text().bold());
+        title = Line::styled("WORKSPACE", theme.text().bold());
     }
     if title.width() + right.width() < usize::from(area.width) {
         append_right(&mut title, right, usize::from(area.width));
@@ -904,9 +946,13 @@ fn draw_watch_banner(
         banner.width.saturating_sub(2 * padding),
         u16::from(!banner.is_empty()),
     );
-    frame
-        .buffer_mut()
-        .set_style(banner, theme.surfaces.success_fill);
+    // Tone follows the last watched outcome so a failing watch never looks healthy.
+    let (fill, tone) = match watch.last {
+        Some("Run failed" | "Tests failed") => (theme.surfaces.error_fill, theme.error),
+        Some("Cancelled") => (theme.surfaces.warning_fill, theme.warning),
+        _ => (theme.surfaces.success_fill, theme.success),
+    };
+    frame.buffer_mut().set_style(banner, fill);
     let width = usize::from(row.width);
     let marker = if status.len() + marker_width <= width {
         format!("{} ", theme.icons.watch)
@@ -918,9 +964,9 @@ fn draw_watch_banner(
     } else {
         ""
     };
-    let mut text = Line::styled(format!("{marker}{prefix}{status}"), theme.success.bold());
+    let mut text = Line::styled(format!("{marker}{prefix}{status}"), tone.bold());
     if let Some(outcome) = watch.last {
-        let tail = Line::styled(format!("Last: {outcome}"), theme.success);
+        let tail = Line::styled(format!("Last: {outcome}"), tone);
         if text.width() + tail.width() + 2 < usize::from(row.width) {
             append_right(&mut text, tail, usize::from(row.width));
         }

@@ -22,7 +22,7 @@ fn calendar_selection_is_shared_with_the_workspace() {
     let mut picker = dashboard();
     assert_eq!(picker.puzzle(), Some((2025, 12)));
     let frame = screen(&mut picker, 120, 40);
-    assert!(frame.contains("Day 12   ○ AVAILABLE"), "{frame}");
+    assert!(frame.contains("Day 12   r Run day 12"), "{frame}");
     assert!(frame.contains("Solver registered"), "{frame}");
     assert!(frame.contains("Input cached"), "{frame}");
 
@@ -486,27 +486,197 @@ fn dashboard_counts_only_unlocked_days_and_combines_local_and_verified_completio
         day.part_two = (day.day == 2).then_some(PartStatus::Succeeded);
     }
     let wide = screen(&mut picker, 120, 38);
-    let heading = wide
-        .lines()
-        .find(|line| line.contains("ADVENT OF CODE /"))
-        .unwrap();
-    assert!(
-        heading.contains("2 unfinished · 2 unregistered · 6/12 unlocked"),
-        "{wide}"
-    );
+    assert!(wide.contains("2 unfinished · 2 unregistered"), "{wide}");
+    assert!(wide.contains("6/12 unlocked"), "{wide}");
     picker.theme = super::ascii_theme();
     let compact = screen(&mut picker, 50, 20);
     assert!(
-        compact
-            .lines()
-            .any(|line| line.contains("Stars") && line.contains("2 unfinished")),
-        "{compact}"
-    );
-    assert!(
-        compact
-            .lines()
-            .any(|line| line.contains("Solvers") && line.contains("2 unregistered")),
+        compact.contains("2 unfinished . 2 unregistered"),
         "{compact}"
     );
     assert!(compact.contains("6/12 unlocked"), "{compact}");
+}
+
+#[test]
+fn dashboard_puts_the_selected_action_before_progress_at_every_size() {
+    let mut picker = dashboard();
+    for (width, height) in [(50, 20), (80, 24), (100, 30), (120, 38), (200, 50)] {
+        let frame = screen(&mut picker, width, height);
+        let row = |text| frame.lines().position(|line| line.contains(text)).unwrap();
+        assert!(row("r Run day 12") < row("VERIFIED STARS"), "{frame}");
+        for label in [
+            "12/24",
+            "0/12",
+            "Days run 0",
+            "11 unregistered",
+            "1 unfinished",
+        ] {
+            assert!(frame.contains(label), "{width}x{height}: {label}\n{frame}");
+        }
+        let footer = frame.lines().last().unwrap();
+        for label in ["r Run day 12", "? Help", ": Actions", "Arrows Day"] {
+            assert!(footer.contains(label), "{width}x{height}: {label}\n{frame}");
+        }
+        assert_eq!(footer.contains("Tab Puzzles"), width >= 80, "{footer}");
+        assert!(
+            !footer.contains("Benchmark") && !footer.contains("Sync"),
+            "{footer}"
+        );
+    }
+}
+
+#[test]
+fn dashboard_recommends_only_actions_supported_by_the_selected_day() {
+    use crate::application::progress::DayAvailability;
+
+    let mut picker = dashboard();
+    let cached = screen(&mut picker, 50, 20);
+    assert!(cached.contains("r Run day 12"), "{cached}");
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('r')),
+        Some(Request::Run((2025, 12), None))
+    ));
+
+    let Account::Known { inputs, .. } = &mut picker.data.as_mut().unwrap().account else {
+        panic!("known fixture");
+    };
+    inputs.insert((2025, 12), false);
+    let uncached = screen(&mut picker, 50, 20);
+    assert!(uncached.contains("f Fetch day 12"), "{uncached}");
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('f')),
+        Some(Request::Fetch {
+            puzzle: (2025, 12),
+            force: false
+        })
+    ));
+
+    picker.data.as_mut().unwrap().account = Account::Missing;
+    let missing = screen(&mut picker, 50, 20);
+    assert!(missing.contains("o Read day 12"), "{missing}");
+    assert!(missing.contains("Session missing"), "{missing}");
+    assert!(!missing.contains("f Fetch day"), "{missing}");
+    assert!(matches!(
+        press(&mut picker, KeyCode::Char('o')),
+        Some(Request::Open((2025, 12)))
+    ));
+
+    press(&mut picker, KeyCode::Left);
+    let new = screen(&mut picker, 50, 20);
+    assert!(new.contains("n Create day 11"), "{new}");
+    assert!(press(&mut picker, KeyCode::Char('n')).is_none());
+    assert!(picker.confirm_create);
+    assert!(press(&mut picker, KeyCode::Enter).is_none());
+    assert!(!picker.confirm_create && picker.is_dashboard());
+
+    picker.days[10].availability = DayAvailability::Locked;
+    let locked = screen(&mut picker, 50, 20);
+    assert!(
+        locked.contains("Enter Open day 11") && locked.contains("Locked"),
+        "{locked}"
+    );
+    assert!(press(&mut picker, KeyCode::Enter).is_none());
+    assert!(!picker.is_dashboard() && picker.overlay.is_none());
+}
+
+#[test]
+fn demo_dashboard_offers_navigation_without_project_actions() {
+    let mut picker = Picker::new(true);
+    press(&mut picker, KeyCode::Tab);
+    let frame = screen(&mut picker, 50, 20);
+    assert!(frame.contains("Offline"), "{frame}");
+    assert!(frame.contains("Enter Open day 08"), "{frame}");
+    assert!(frame.lines().last().unwrap().contains(": Actions"));
+    assert!(press(&mut picker, KeyCode::Enter).is_none());
+    assert!(!picker.is_dashboard());
+}
+
+#[test]
+fn dashboard_footer_adapts_by_width_and_help_lists_every_shortcut() {
+    let mut picker = dashboard();
+    for (width, enter, tab, quit) in [
+        (50, false, false, false),
+        (80, true, true, false),
+        (100, true, true, true),
+        (120, true, true, true),
+    ] {
+        let footer = screen(&mut picker, width, 30);
+        let footer = footer.lines().last().unwrap();
+        for label in ["r Run day 12", "? Help", ": Actions"] {
+            assert!(footer.contains(label), "{width}: {footer}");
+        }
+        assert_eq!(footer.contains("Enter Details"), enter, "{footer}");
+        assert_eq!(footer.contains("Tab Puzzles"), tab, "{footer}");
+        assert_eq!(footer.contains("q Quit"), quit, "{footer}");
+    }
+
+    press(&mut picker, KeyCode::Char('?'));
+    let mut help = String::new();
+    for _ in 0..20 {
+        help += &screen(&mut picker, 100, 30);
+        press(&mut picker, KeyCode::PageDown);
+    }
+    for shortcut in [
+        "? Help",
+        "Ctrl+K / : Actions",
+        ", Settings",
+        "a Support AoC",
+        "Shift+Tab",
+        "b Open benchmark workspace",
+        "PgUp / PgDn Scroll warnings",
+        "T Last test result",
+        "F Refresh input",
+        "u Reload project",
+        "s Sync stars",
+        "R Rerun",
+        "c Copy answer",
+        "W Watch",
+        "D Open watched result",
+        "l Console",
+        "S Submit review",
+        "H History",
+        "x Cancel task",
+        "q / Ctrl+C Quit",
+    ] {
+        assert!(help.contains(shortcut), "{shortcut}");
+    }
+}
+
+/// A synthetic 25-day edition: days 1-10 registered, 1-5 fully starred.
+fn full_edition() -> Picker {
+    let mut picker = Picker::new(false);
+    picker.year = 2024;
+    let stars = (1..=25).map(|day| if day <= 5 { 2 } else { 0 }).collect();
+    picker.apply(Ok(Update::Loaded(ProjectData {
+        registered: (1..=10).map(|day| (2024, day)).collect(),
+        local: LocalProgress::default(),
+        account: Account::Known {
+            inputs: BTreeMap::new(),
+            stars: BTreeMap::from([(2024, StarSnapshot::new(2024, 1, stars).unwrap())]),
+        },
+        warning: None,
+    })));
+    press(&mut picker, KeyCode::Enter);
+    press(&mut picker, KeyCode::Tab);
+    picker
+}
+
+#[test]
+fn compact_dashboard_shows_counts_and_the_selected_day_at_the_edges() {
+    for (key, day) in [(KeyCode::Right, 25), (KeyCode::Left, 1)] {
+        let mut picker = full_edition();
+        for _ in 0..30 {
+            press(&mut picker, key);
+        }
+        assert_eq!(picker.puzzle(), Some((2024, day)));
+        let frame = screen(&mut picker, 50, 20);
+        assert!(
+            frame.contains("5 unfinished · 15 unregistered"),
+            "day {day}\n{frame}"
+        );
+        assert!(
+            frame.contains(&format!("› {day:02}")) || frame.contains(&format!("›{day:02}")),
+            "day {day} is marked and in view\n{frame}"
+        );
+    }
 }

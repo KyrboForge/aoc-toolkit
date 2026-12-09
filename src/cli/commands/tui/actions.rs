@@ -6,7 +6,7 @@ use crossterm::event::KeyCode;
 use super::{
     benchmark::BenchmarkTab,
     picker::{Panel, Picker, ResultView},
-    work::Task,
+    work::{Account, Task},
 };
 
 pub(super) struct Action {
@@ -24,10 +24,15 @@ impl Action {
     }
 
     pub(super) fn key_name(&self) -> String {
-        match self.key {
-            KeyCode::Char(ch) => ch.to_string(),
-            code => code.to_string(),
-        }
+        key_name(self.key)
+    }
+}
+
+pub(super) fn key_name(key: KeyCode) -> String {
+    match key {
+        KeyCode::Enter => "Enter".into(),
+        KeyCode::Char(ch) => ch.to_string(),
+        code => code.to_string(),
     }
 }
 
@@ -161,6 +166,43 @@ pub(super) fn context(picker: &Picker, task: Option<&Task>) -> Vec<Action> {
     actions.push(key('d', "Show result or diagnostics", stored).hint("d Result", "d Result"));
     actions.push(history(picker, task));
     actions
+}
+
+/// Recommend an existing dashboard shortcut. Enter still opens the day list.
+pub(super) fn dashboard_primary(picker: &Picker, task: Option<&Task>) -> Option<(KeyCode, String)> {
+    let context = context(picker, task);
+    let available = |key| {
+        context
+            .iter()
+            .any(|action| action.key == key && action.unavailable.is_none())
+    };
+    if available(KeyCode::Char('x')) {
+        return Some((KeyCode::Char('x'), "Cancel".into()));
+    }
+    let Some(puzzle) = picker.puzzle() else {
+        return available(KeyCode::Char('u'))
+            .then(|| (KeyCode::Char('u'), "Reload project".into()));
+    };
+    let (_, day) = puzzle;
+    let session_configured = matches!(
+        picker.account(),
+        Some(Account::Known { .. } | Account::Unverified)
+    );
+    let cached = super::calendar::input_cache(picker, puzzle) == Some(true);
+    [
+        (KeyCode::Char('n'), "Create day", true),
+        (KeyCode::Char('r'), "Run day", cached),
+        (
+            KeyCode::Char('f'),
+            "Fetch day",
+            session_configured && !cached,
+        ),
+        (KeyCode::Char('o'), "Read day", true),
+        (KeyCode::Enter, "Open day", true),
+    ]
+    .into_iter()
+    .find(|&(key, _, relevant)| relevant && available(key))
+    .map(|(key, label, _)| (key, format!("{label} {day:02}")))
 }
 
 /// A closed gate only shows the unavailable dialog, which needs no task.

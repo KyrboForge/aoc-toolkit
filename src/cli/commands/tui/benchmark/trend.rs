@@ -53,6 +53,13 @@ impl TrendSeriesSelector {
         };
     }
 
+    pub(super) const fn cycle_prev(&mut self) {
+        if matches!(self.phase, PhaseKind::Execute) {
+            self.toggle_part();
+        }
+        self.toggle_phase();
+    }
+
     pub(crate) const fn toggle_part(&mut self) {
         self.part = if self.part == 1 { 2 } else { 1 };
     }

@@ -49,6 +49,19 @@ exit
 stderr. It removes the sandbox if setup fails. After manual exploration, run
 `rm -rf -- "$demo_dir"` from the original shell to remove the directory returned by setup.
 
+## Real-terminal screenshots
+
+`demos/capture.py` drives the real `aoc tui` in a sandbox over a PTY and renders PNGs. It
+needs `pip install pyte pillow`; it contacts no network and removes its sandbox.
+
+```sh
+python3 demos/capture.py --list
+python3 demos/capture.py --binary target/debug/aoc --all --out-dir docs/assets/review/after
+```
+
+`--all` covers every scenario at 50x20, 100x30, 120x38 and 200x50 (about 190 PNGs per run, several MB). Only a representative set of 16 before and 16 after PNGs (eight views at 50x20 and 100x30) is committed; regenerate the full matrix locally and do not commit it. Use `--scenario` and
+`--size` to narrow it, and `--dump-text` to print the screen text.
+
 ## Isolation boundary
 
 - Inside the sandbox, a synthetic session takes precedence over other session sources.
