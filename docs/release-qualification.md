@@ -30,7 +30,7 @@ In priority order. All of them block 0.1.0; items 1 and 2 should also be settled
 
 | # | Blocker | Status | Needed |
 | --- | --- | --- | --- |
-| 1 | The `release` and `release-prepare` environments have a deployment branch/tag policy but **no required reviewers**, and administrators can bypass them. [Releasing](releasing.md) says publication requires approval. Today a pushed `v*` tag, or one run of *Prepare release*, publishes without approval. Tag creation is still restricted by ruleset. | FAIL | Maintainer adds required reviewers to `release`, or accepts the current setting and corrects the guide. |
+| 1 | Release approval is not enforced. Audit of 2026-12-09: the `release` and `release-prepare` environments have a deployment tag or branch policy but **no required reviewers**, and administrators can bypass them. [Releasing](releasing.md) now documents this. Enforced today: tag creation and tag update/deletion rulesets, `v*`-only release trigger, exact-tag validation and CI, same-run artifact promotion, draft-then-publish order, immutable releases, least-privilege job permissions. Missing: required reviewers, administrator bypass off, release App key scope. Until then a pushed `v*` tag, or one run of *Prepare release*, publishes without approval. | FAIL | Maintainer applies the [setup checklist](releasing.md#one-time-maintainer-setup), re-audits the settings and records the evidence here. |
 | 2 | Binary archives contain `README.md` and `LICENSE` only: no third-party notices. `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext` and `selectors` are MPL-2.0 only and reach the binary through `scraper` and `dirs`; MPL-2.0 asks distributors of executables to say where the source is. | FAIL | Maintainer decides how to ship notices (a notices file in the archives is the usual answer). |
 | 3 | No approved, monitored maintainer contact ([#107](https://github.com/KyrboForge/aoc-toolkit/issues/107)). A stock build sends `aoc-toolkit/<version> (https://github.com/KyrboForge/aoc-toolkit/issues)`. The contact is read from a valid build-time `AOC_TOOLKIT_MAINTAINER_CONTACT` or the reviewed source constant `APPROVED_MAINTAINER_CONTACT` in `src/client/http.rs`, and an invalid value is dropped. The constant is deliberately `None`; `cargo test --lib release_contact -- --ignored` fails with `BLOCKED (#107)` until the maintainer sets it. `release.yml` does not set the variable and one cannot reach `cargo install` users, so the contact must live in the source. Validation checks syntax only; whether anyone monitors the address is the maintainer's decision. | BLOCKED | Maintainer supplies the contact, then runs the ignored test before tagging. |
 | 4 | #89 (UX polish) and #27 (README, branding, recordings; PR #100) are open. #89 also owns the TUI submission item: a same-account session-token rotation between review and send is not rechecked in `src/cli/commands/tui/submission.rs`. The CLI path is fixed here. It is harmless while the gate is closed, and it must be fixed before activation. | BLOCKED | Close both, then re-run the smoke checks. |
@@ -117,7 +117,12 @@ Release channel behaviour, from reading the workflows: `v0.1.0-rc.1` is marked a
 | Check | Status | Notes |
 | --- | --- | --- |
 | `CI Gate` required on `main` | PASS | Covers format, lint, feature builds, platform tests, packaging and the live-submission release guard. |
-| Tag rulesets, immutable releases | PASS | |
+| Tag rulesets, immutable releases | PASS | Read-only API audit, 2026-12-09: "Release tag creation" (bypass: organization admin role and integration 4705724), "Release tag protection" (no bypass), immutable releases enabled. The identity of integration 4705724 (presumed the release App) is NOT VERIFIED. |
+| Environment protections | FAIL | 2026-12-09: `release` (tags `v*`) and `release-prepare` (branch `main`) have deployment policies, no required reviewers and administrator bypass on. See blocker 1. |
+| Release workflow policy test | PASS once it runs in CI | `tests/release_workflow_policy.rs` pins the trigger, job permissions and environments of the release workflows. Not run for this documentation change. |
+| Exact-tag CI and artifact promotion | PASS (implemented and inspected, CI execution) | `release.yml`: tag validation, `ci.yml` on the exact tag, same-run artifacts verified (six archives, six checksums) before a draft, crate, then publication. Prior runs of alpha.1 to alpha.5 and beta.1 succeeded. |
+| Homebrew PR lifecycle | PASS (implemented and inspected) | Shared `update-homebrew-tap.yml` at the pinned SHA: formula-only PR from `release/<package>-<tag>`, auto-merge only with a required status check, downgrades refused. The tap ruleset (PR and `CI Gate` required, auto-merge allowed) was verified 2026-12-09. The job runs in no environment. |
+| Release App secret scope | OPEN | The key is an organization secret shared with selected repositories, not an environment secret; maintainer decision pending (see [releasing](releasing.md#one-time-maintainer-setup)). |
 | Dependency audit | PASS with warnings | `cargo audit` exit 0, no vulnerabilities. Unmaintained: `chrono`, `zbus_names`, `zvariant`, `zvariant_derive`. Runs outside `CI Gate`, on manifest changes and weekly. |
 | Yanked locked dependencies | FAIL until PR #99 | `pin-project-lite` is updated here. `serde`, `serde_core`, `serde_derive` 1.0.229 remain; merge #99 before tagging. |
 | License policy | FAIL | No automated license check; see blocker 2. |
@@ -235,7 +240,6 @@ PR #100 already replaces the alpha.3 install instructions. Still to apply, prefe
 - Document that privacy audits also report session tokens and inputs found in file names.
 - The watch ignore list should read `.env` and `.env.*`, not `.env*`.
 - Add the glibc and macOS floors to the installation page.
-- [Releasing](releasing.md) describes manual tagging only and omits the *Prepare release* workflow.
 
 Outside this repository (not modified): the CRLF checksum files come from `KyrboForge/actions`.
 
