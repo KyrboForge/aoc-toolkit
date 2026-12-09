@@ -26,6 +26,6 @@ Every request the toolkit sends carries the User-Agent `aoc-toolkit/<version> (h
 
 **Maintainer decision (#107):** for 0.1.0 the maintainer designated [GitHub Issues](https://github.com/KyrboForge/aoc-toolkit/issues) as the public, monitored contact channel. This is the maintainer's decision. Advent of Code has not formally approved this contact method. No custom domain or email address is required. Validation checks the contact's syntax only; the maintainer monitors the channel, and its public reachability must be rechecked before each release.
 
-A server `Retry-After` longer than 24 hours is capped at 24 hours, so a malformed or hostile header cannot block requests indefinitely.
+A valid server `Retry-After` is honored in full, however long it is, and is never shortened locally. A missing or malformed value falls back to the 15-minute minimum.
 
 Report excessive requests through [GitHub Issues](https://github.com/KyrboForge/aoc-toolkit/issues). For vulnerabilities, follow the [security policy](../SECURITY.md). Omit private data from reports. Release audit work is tracked in [responsible automation #63](https://github.com/KyrboForge/aoc-toolkit/issues/63) and [privacy safeguards #64](https://github.com/KyrboForge/aoc-toolkit/issues/64).

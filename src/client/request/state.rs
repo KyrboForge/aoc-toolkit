@@ -1,8 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::policy::{
-    MAX_RATE_LIMIT_BACKOFF, PROGRESS_INTERVAL, RATE_LIMIT_BACKOFF, REQUEST_INTERVAL, RequestKind,
-};
+use super::policy::{PROGRESS_INTERVAL, RATE_LIMIT_BACKOFF, REQUEST_INTERVAL, RequestKind};
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,10 +47,9 @@ impl RequestState {
     }
 
     pub(super) fn record_rate_limit(&mut self, now: u64, retry_after_seconds: Option<u64>) -> u64 {
-        let duration = retry_after_seconds.unwrap_or_default().clamp(
-            RATE_LIMIT_BACKOFF.as_secs(),
-            MAX_RATE_LIMIT_BACKOFF.as_secs(),
-        );
+        let duration = retry_after_seconds
+            .unwrap_or_default()
+            .max(RATE_LIMIT_BACKOFF.as_secs());
 
         self.blocked_until = self.blocked_until.max(now.saturating_add(duration));
         duration

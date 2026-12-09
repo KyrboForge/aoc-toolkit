@@ -113,7 +113,38 @@ fn applies_global_progress_cooldown() {
 }
 
 #[test]
-fn caps_an_excessive_retry_after() {
+fn honors_a_valid_wait_beyond_a_day_across_restart() {
+    const THREE_DAYS: u64 = 3 * 86_400;
+    let directory = tempdir().unwrap();
+    let root = directory.path().to_path_buf();
+
+    let result: Result<(), ClientError> = RequestCoordinator::at_root(root.clone())
+        .execute_with_clock(
+            RequestKind::Input,
+            || Ok(1_000),
+            |retry_after| {
+                *retry_after = Some(THREE_DAYS);
+                Err(ClientError::RateLimited)
+            },
+        );
+    assert!(matches!(result, Err(ClientError::RateLimited)));
+
+    // A new process two days later must still wait out the rest of the server's window.
+    let result: Result<(), ClientError> = RequestCoordinator::at_root(root).execute_with_clock(
+        RequestKind::Input,
+        || Ok(1_000 + 2 * 86_400),
+        |_| panic!("A valid server wait must not be shortened"),
+    );
+    assert!(matches!(
+        result,
+        Err(ClientError::RequestDeferred {
+            retry_after_seconds: 86_400,
+        })
+    ));
+}
+
+#[test]
+fn an_overflowing_retry_after_saturates_instead_of_wrapping() {
     let directory = tempdir().unwrap();
     let coordinator = RequestCoordinator::at_root(directory.path().to_path_buf());
 
@@ -130,13 +161,13 @@ fn caps_an_excessive_retry_after() {
     let result: Result<(), ClientError> = coordinator.execute_with_clock(
         RequestKind::Input,
         || Ok(1_100),
-        |_| panic!("The capped backoff must still defer"),
+        |_| panic!("A saturated wait must still defer"),
     );
     assert!(matches!(
         result,
         Err(ClientError::RequestDeferred {
-            retry_after_seconds: 86_300,
-        })
+            retry_after_seconds,
+        }) if retry_after_seconds == u64::MAX - 1_100
     ));
 }
 

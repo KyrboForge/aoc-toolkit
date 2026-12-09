@@ -664,6 +664,34 @@ fn retry_after_is_applied_to_subsequent_requests() {
 }
 
 #[test]
+fn malformed_retry_after_falls_back_to_the_minimum_backoff() {
+    let (url, server) = serve_once(
+        "429 Too Many Requests",
+        "Content-Type: text/plain\r\n\
+         Retry-After: soon\r\n",
+        b"rate-limited",
+    );
+
+    let client = AocHttpClient::for_test(&url).unwrap();
+
+    assert!(matches!(
+        client.fetch_input(2025, 1, "test-session"),
+        Err(ClientError::RateLimited)
+    ));
+
+    server.join().unwrap();
+
+    let Err(ClientError::RequestDeferred {
+        retry_after_seconds,
+    }) = client.fetch_input(2025, 2, "test-session")
+    else {
+        panic!("A malformed Retry-After must still defer");
+    };
+
+    assert!((890..=900).contains(&retry_after_seconds));
+}
+
+#[test]
 fn parses_retry_after_seconds() {
     assert_eq!(parse_retry_after("3600"), Some(3600));
     assert_eq!(parse_retry_after(" 60 "), Some(60));

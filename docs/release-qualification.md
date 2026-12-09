@@ -140,7 +140,7 @@ All tests use synthetic data and mocked transports. No real credential store ent
 | Ignore patterns, agent instructions, packaged files, fixtures | PASS | |
 | Browser extension | PASS (code) | Requests only `nativeMessaging`; desktop registration NOT VERIFIED. |
 | Cache-first and offline reads | PASS | `returns_cached_input_without_http_client`, `failed_refresh_preserves_existing_input`, `reads_cached_progress_without_an_http_request` |
-| Request coordination | PASS | 60 s spacing, 15 min calendar interval, at least 15 min backoff on 429/403, `Retry-After` capped at 24 h (`caps_an_excessive_retry_after`), no redirects or retries; `concurrent_submission_processes_do_not_queue_and_backoff_survives` |
+| Request coordination | PASS | 60 s spacing, 15 min calendar interval, at least 15 min backoff on 429/403, a valid `Retry-After` honored in full across restarts (`honors_a_valid_wait_beyond_a_day_across_restart`, `an_overflowing_retry_after_saturates_instead_of_wrapping`), malformed values fall back to 15 min (`malformed_retry_after_falls_back_to_the_minimum_backoff`), no redirects or retries; `concurrent_submission_processes_do_not_queue_and_backoff_survives` |
 | Cancellation and process-tree cleanup | PASS on macOS | An HTTP request already in flight finishes first. Linux and Windows: CI only. |
 | Real OS keychain, terminal paste and restore, hooks on Linux and Windows | NOT VERIFIED | |
 
@@ -162,7 +162,7 @@ All tests use synthetic data and mocked transports. No real credential store ent
 | No submission from `run`, `test`, `watch`, `bench` | PASS | A plain command never submits. `run --submit` is the one explicit opt-in flag; it goes through the same closed gate, terminal requirement and confirmation (`src/cli/commands/submit.rs`). |
 | Browser fallback | PASS | `closed_gate_only_offers_the_puzzle_page`; release `submit` exits 1 and prints the puzzle URL |
 | Verified star updates | PASS | `confirmed_stars_survive_missing_and_stale_snapshots` |
-| Account binding between review and send | PASS after fix (CLI) | The CLI send did not recheck the reviewed token and account binding before the POST; it now does, with a mock regression test (`src/client/submission.rs`). The TUI does not recheck a same-account token rotation: handed to #89. |
+| Account binding between review and send | PASS (mock), CLI and TUI | The CLI send rechecks the reviewed token and account binding before the POST (`src/client/submission.rs`). The TUI does the same since #112: Send calls `SubmissionSession::ensure_current` (`src/cli/commands/tui/submission.rs`, tests in `src/cli/commands/tui/submission/tests.rs`). |
 | No force, bulk, queued or background submission; no implicit submission | PASS | Process-level tests in `tests/submission_process.rs`: no such option exists, browser fallback exits 1 with zero requests, and `run`, `test`, `watch` and `bench` send nothing. |
 | Release build rejects `--cfg aoc_live_submission` | PASS | Expected compile error, rerun locally and checked in CI. The cfg gate also requires a valid contact; one is now configured, and the gate still rejects release builds. |
 | Live response wording and final-day rules | NOT VERIFIED | Needs the live checklist. |
@@ -212,7 +212,7 @@ Method: the implementation was read on `0b6b287` (source and tests), not only th
 
 **Fixed in this pull request, with regression tests**
 
-- `Retry-After` was unbounded: a hostile or buggy value could block requests for years. It is now clamped to 24 h (`caps_an_excessive_retry_after`).
+- A 24 h cap on `Retry-After` was proposed and withdrawn after maintainer review: a valid server wait must never be shortened. The existing behaviour (saturating arithmetic, persisted fail-closed state, 15 min fallback for malformed values) is now pinned by regression tests (see Request coordination).
 - A negative-cache marker dated in the future (clock moved backwards) was ignored, so the next command re-requested the input. It now counts as written now (`a_future_dated_negative_entry_still_defers_the_request`).
 - `Answer::new` accepted zero-width and bidirectional formatting characters, so the confirmed text could look different from what is sent. They are now rejected (`validates_inputs_and_hides_answers_from_debug`).
 - The monitored contact is configured and tested at unit and wire level (see blocker 3).
@@ -230,7 +230,7 @@ Method: the implementation was read on `0b6b287` (source and tests), not only th
 - Sources: the official About page and automation guidance were read; the community automation wiki on Reddit was inaccessible (blocked to automated clients), so its current text is unverified.
 - Linux and Windows runtime behaviour, file permissions and hook behaviour; the real OS keychain; live Advent of Code response wording; browser registration. CI covers builds and tests on those platforms but is not manual verification.
 - A manual-check list stays in [live validation](live-validation.md); it has not been run.
-- The second-pass review of the audit's submission-concurrency area did not finish (agent usage limit) and is not counted as evidence.
+- The second-pass review of the audit's submission-concurrency area did not finish (agent usage limit). It remains pending and is not independent evidence for a live-submission GO.
 
 ## Known limitations
 
