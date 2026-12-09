@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@91dcbb910fd15e64b2277aa70d21651df9893b2f # main
+      - uses: KyrboForge/actions/setup-rust@348a1012d33f82244877e4efadb192756ef75822 # main
         with:
           cache-key: platform-ubuntu-26.04
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
