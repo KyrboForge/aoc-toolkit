@@ -19,8 +19,8 @@
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/KyrboForge/aoc-toolkit/main/docs/assets/demos/hero.gif" alt="Animated terminal dashboard: the season calendar is browsed, day 1 is selected, and its run shows the answer first in a result card" width="900">
-  <br><em>Recorded from the real TUI on <code>main</code> (newer than 0.1.0-beta.1) with synthetic data and no network. Provisional until <a href="https://github.com/KyrboForge/aoc-toolkit/issues/89">#89</a> is approved. <a href="https://raw.githubusercontent.com/KyrboForge/aoc-toolkit/main/docs/assets/screenshots/hero.png">Static screenshot</a>.</em>
+  <img src="docs/assets/demos/hero.gif" alt="Animated terminal dashboard: the season calendar is browsed, day 1 is opened and run, and a result screen lists the timing and answer for both parts" width="900">
+  <br><em>Recorded from the real TUI on <code>main</code> (newer than 0.1.0-beta.1) with synthetic data and no network. Provisional until <a href="https://github.com/KyrboForge/aoc-toolkit/issues/89">#89</a> is approved. <a href="docs/assets/screenshots/hero.png">Static screenshot</a>.</em>
 </p>
 
 ## Install and quickstart
@@ -74,13 +74,13 @@ Local runs record execution outcomes. Use `aoc progress --sync` to refresh verif
 
 `aoc bench` measures solver time across repeated runs. Use `aoc bench history` and `aoc bench compare` to inspect and compare saved measurements. [Benchmarking](https://github.com/KyrboForge/aoc-toolkit/blob/main/docs/benchmarking.md) · [Benchmark history](https://github.com/KyrboForge/aoc-toolkit/blob/main/docs/benchmark-history.md)
 
-<p><img src="https://raw.githubusercontent.com/KyrboForge/aoc-toolkit/main/docs/assets/demos/benchmark.gif" alt="Animated benchmark workspace: a benchmark runs, then saved history and a comparison show part 1 faster and part 2 slower" width="900"><br><em>Benchmark history and comparison, using fixed synthetic history records. Durations are not measurements of your machine.</em></p>
+<p><img src="docs/assets/demos/benchmark.gif" alt="Animated benchmark workspace: a benchmark runs, then saved history and a comparison show part 1 faster and part 2 slower" width="900"><br><em>Benchmark history and comparison, using fixed synthetic history records. Durations are not measurements of your machine.</em></p>
 
 ### Watch mode
 
 `aoc watch` reruns a solver on project changes. Add `--test` to rerun its tests, or press `W` in the TUI to watch the selected target. Press `l` to follow stdout and stderr in the live console. [Watch mode](https://github.com/KyrboForge/aoc-toolkit/blob/main/docs/watch.md) · [Live console](https://github.com/KyrboForge/aoc-toolkit/blob/main/docs/tui.md#live-console)
 
-<p><img src="https://raw.githubusercontent.com/KyrboForge/aoc-toolkit/main/docs/assets/demos/watch.gif" alt="Animated watch mode: a saved change to the solver triggers an automatic rerun with its result" width="900"><br><em>Watch mode reruns a synthetic solver after a saved change.</em></p>
+<p><img src="docs/assets/demos/watch.gif" alt="Animated watch mode: a saved change to the solver triggers an automatic rerun with its result" width="900"><br><em>Watch mode reruns a synthetic solver after a saved change.</em></p>
 
 ### Configuration and themes
 
@@ -100,7 +100,7 @@ Rust is the only implemented solver adapter. The toolkit targets macOS and Linux
 
 AoC Toolkit is independent of Advent of Code and has no affiliation with or endorsement from Advent of Code or Eric Wastl. Read puzzle text and submit answers in your browser. Published builds disable live answer submission. Submission history and reconciliation run locally. [Submission details](https://github.com/KyrboForge/aoc-toolkit/blob/main/docs/submission.md)
 
-<p><img src="https://raw.githubusercontent.com/KyrboForge/aoc-toolkit/main/docs/assets/demos/submit.gif" alt="Animated terminal result screen: the submit key offers the browser fallback and no answer is sent" width="900"><br><em>The TUI hands off to your browser; it sends nothing. Live submission is disabled in published builds.</em></p>
+<p><img src="docs/assets/demos/submit.gif" alt="Animated terminal result screen: the submit key offers the browser fallback and no answer is sent" width="900"><br><em>The TUI hands off to your browser; it sends nothing. Live submission is disabled in published builds.</em></p>
 
 The toolkit caches inputs per account and reuses them without requests. A single-day run, watch or benchmark with no cached input may download it once, unless a request limit defers it. On `main`, multi-day run and benchmark selections use cached inputs only, and `aoc fetch --all` downloads at most one missing day per invocation and reports the rest as not attempted; `0.1.0-beta.1` still fetches sequentially. Stars sync on request, and request spacing and saved cooldowns apply. There is no background polling. Keep session credentials, private inputs, and answers out of public repositories, logs, demos, and AI prompts. Local privacy audits and optional Git hooks help catch common leaks. UTF-16 BOM scanning and the four-digit submission confirmation are on `main` and require a later release. [Privacy safeguards](https://github.com/KyrboForge/aoc-toolkit/blob/main/docs/privacy.md)
 

@@ -106,7 +106,7 @@ visible scene, so nothing idle is recorded.
 
 | Tape | Shows | Data | Length | Size (KiB) |
 | --- | --- | --- | --- | --- |
-| `hero` | dashboard, calendar browsing, day 1 selected, run, answer-first result card | sandbox, edition 2024 | 12.4 s | 161 |
+| `hero` | dashboard, calendar browsing, day 1 opened and run, result screen for both parts | sandbox, edition 2024 | 12.4 s | 161 |
 | `watch` | `W` watch mode: a hidden edit fixes day 2, so a panic turns into `Ran OK` | sandbox, edition 2024 | 10.3 s | 105 |
 | `benchmark` | benchmark run, history, comparison (part 1 faster, part 2 slower) | sandbox, edition 2024 | 11.3 s | 170 |
 | `submit` | `S` shows "Submit in your browser": the browser fallback, no request | sandbox, edition 2024 | 8.2 s | 101 |

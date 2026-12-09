@@ -26,7 +26,7 @@ Left@150ms 20
 Sleep 800ms
 Enter
 Sleep 1s
-# Run part 1: the answer-first result card.
+# Run day 1: the result screen lists both parts.
 Type "r"
 Wait+Screen /Ran OK/
 Sleep 2500ms
