@@ -2,6 +2,22 @@ name: CI
 
 on:
   pull_request:
+  # Refresh trusted native caches when their dependency/toolchain inputs change.
+  # Ordinary source-only merges still use the separate Linux Integration CI.
+  push:
+    branches: [main]
+    paths:
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - 'rust-toolchain'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - '.config/nextest.toml'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/integration.yml'
+  # Refresh on the default branch before unused caches can expire.
+  schedule:
+    - cron: '17 3 * * 1,4'
   workflow_dispatch:
     inputs:
       benchmark-platform:
