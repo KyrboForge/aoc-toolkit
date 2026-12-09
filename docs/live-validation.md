@@ -1,9 +1,11 @@
 # Maintainer live validation
 
-This procedure lets a maintainer send **one** real submission from a local
-debug build, to check the parts that synthetic tests cannot. It does not enable
-live submission for anyone else. It is for a human maintainer: automated agents
-and CI must not build this binary for use, run it or confirm a submission.
+This checklist is for a **human maintainer**. It sends **one** real submission
+from a local debug build to check what synthetic tests cannot. It does not
+enable live submission for anyone else. Automated agents and CI must never
+build this binary for use, run it, hold the credentials for it or confirm a
+submission. Activation is a separate decision; see the
+[activation plan](submission-activation.md).
 
 ## How the opt-in works
 
@@ -14,42 +16,70 @@ flag, the build fails if:
 
 - debug assertions are off, as in any standard release build, including a plain
   `cargo install`;
-- `AOC_TOOLKIT_MAINTAINER_CONTACT` is unset or blank;
+- no valid maintainer contact is available: either a valid build-time
+  `AOC_TOOLKIT_MAINTAINER_CONTACT`, or the reviewed source contact once one is
+  approved ([#107](https://github.com/KyrboForge/aoc-toolkit/issues/107));
 - the library's unit tests are being compiled, so `cargo test` fails.
 
-CI tests that normal builds are disabled and checks that a release build with
-the flag does not compile.
+CI checks that normal builds are disabled and that a release build with the
+flag does not compile. The flag guards against enabling submission by accident,
+not against someone changing the build: forcing debug assertions in a release
+profile, `cargo install --debug` or editing the code would get past it.
 
-The flag guards against enabling submission by accident, not against someone
-changing the build. Forcing debug assertions on in a release profile,
-`cargo install --debug` or compiling a single integration test would all get
-past it, as would editing the code.
+The HTTP policy and every submission safeguard are identical in this build. The
+CLI and TUI require an interactive terminal and the four-digit code shown with
+each review. A code pasted after it is shown arrives as ordinary input in the
+CLI and in the TUI on terminals without bracketed paste.
 
-The HTTP policy and every submission safeguard are the same as in any other
-build. The CLI and TUI both require an interactive terminal and the four-digit
-code shown with each submission or reconciliation review. The TUI rejects
-paste events reported by the terminal. A code pasted after it is shown arrives
-as ordinary input in the CLI and in the TUI on terminals without bracketed paste.
+## Stop conditions
 
-## Before building
+Stop immediately, do not retry, and record the run as failed if any of these
+happens:
+
+- a prerequisite below is not true;
+- the confirmation shows an account, edition, day, part or answer you did not
+  intend;
+- the result is anything other than `Correct`, the toolkit reports uncertain
+  delivery, a cooldown, rate limiting, a redirect, or unfinished requests;
+- any step expects a second submission, a wrong answer or a repeated request.
+
+**Never manufacture evidence.** Do not submit a wrong or repeated answer on
+purpose, trigger a rate limit, or loop requests to observe server behavior.
+Incorrect, too high, too low, cooldown, timeout, redirect and dropped-connection
+outcomes are covered only by mock responses. Final-day behavior and other
+response wordings stay unverified after this test. Running the solver as part of
+submission (`--submit`) is likewise not tested here.
+
+## Prerequisites
 
 Stop if any of these is not true.
 
-- [ ] You reviewed the gates and unverified assumptions in
-      [Before live submission](submission.md#before-live-submission) and decided
-      to run this one validation.
-- [ ] You reviewed the current Advent of Code rules and automation guidance.
-- [ ] CI is green on the commit you will build, and your checkout is clean.
-- [ ] You have a puzzle part that you solved yourself, with an answer you have
-      reason to believe is right, and that your account has **not** submitted.
-      Use a non-final day. Part 1 is simplest.
+- [ ] **Approved contact.** A public, genuinely monitored maintainer contact is
+      approved and set as the source default, or you pass it at build time for
+      this one validation. `cargo test --lib release_contact -- --ignored`
+      passes if the source default is set. Until then the criterion is BLOCKED.
+- [ ] **Policy evidence.** You read the current official Advent of Code
+      [About](https://adventofcode.com/about) page and the automation FAQ on the
+      official community wiki, and you decided programmatic submission is
+      acceptable. Record the date and your conclusion; the toolkit repository
+      does not contain official text on programmatic submission.
+- [ ] You reviewed [Before live submission](submission.md#before-live-submission)
+      and decided to run this single validation.
+- [ ] CI is green on the commit you build, and your checkout is clean.
+- [ ] You use an **isolated build** (`--target-dir target/live-validation`) and
+      confirm that the session you will use belongs to the **account you intend**
+      (step 1). Use your own account only.
+- [ ] You picked **one puzzle part you solved yourself**, with an answer you
+      have reason to believe is right, that your account has **not** submitted.
+      Use a non-final day; Part 1 is simplest.
 - [ ] You have a solution project with `[progress.readme] enabled = true`
-      (see [progress](progress.md)) and `update_on_sync` not set to `false`.
+      (see [progress](progress.md)) and `update_on_sync` not `false`.
 
 ## Build
 
-Set both variables on this one command. Do not export them: solver builds
-started from the same shell would inherit the flag.
+Set the variables on this one command. Do not export them: solver builds
+started from the same shell would inherit the flag. Omit
+`AOC_TOOLKIT_MAINTAINER_CONTACT` if the approved source contact is set.
 
 ```sh
 RUSTFLAGS="--cfg aoc_live_submission" \
@@ -57,17 +87,18 @@ AOC_TOOLKIT_MAINTAINER_CONTACT="<monitored contact URL or email>" \
 cargo build --locked --bin aoc --target-dir target/live-validation
 ```
 
-In PowerShell, set both with `$env:`, build, then remove both with
+In PowerShell, set the variables with `$env:`, build, then remove them with
 `Remove-Item Env:RUSTFLAGS, Env:AOC_TOOLKIT_MAINTAINER_CONTACT`.
 
 The binary is `target/live-validation/debug/aoc`. Run it by its full path from
 the solution project. It uses your usual session, history and progress files.
 
-## Smoke test
+## Procedure
 
 Below, `aoc` means that binary, and `Y`, `D`, `P` are the chosen part.
 
-1. - [ ] `aoc auth status --verify` reports an authenticated session.
+1. - [ ] `aoc auth status --verify` reports an authenticated session for the
+     intended account.
 2. - [ ] `aoc progress --year Y --sync`, once. The part is not shown as earned.
      Note the "last synced" timestamp.
 3. - [ ] Note `next_progress_at` in the request state file:
@@ -76,19 +107,21 @@ Below, `aoc` means that binary, and `Y`, `D`, `P` are the chosen part.
      `$XDG_CACHE_HOME` if set), or
      `%LOCALAPPDATA%\kyrboforge\aoc-toolkit\network\state.json` on Windows.
      Only calendar requests change this value.
-4. - [ ] Wait at least a minute. Then run
-     `aoc submit --year Y --day D --part P --prompt` and type your answer.
-     Check the account, edition, day, part and answer in the confirmation
-     before typing the four-digit code shown. If anything is wrong, press
-     Enter with a blank response to cancel.
-5. - [ ] The result is `Correct`. For any other result, go to
-     [If the result is not Correct](#if-the-result-is-not-correct).
-6. - [ ] The command reports the README update, and the managed section shows
+4. - [ ] Wait at least a minute, then run
+     `aoc submit --year Y --day D --part P --prompt` and type your answer. This
+     is the **one deliberate submission**. Review the account, edition, day,
+     part and exact answer in the confirmation before typing the four-digit
+     code. If anything is wrong, press Enter with a blank response to cancel.
+5. - [ ] The result is `Correct`. For any other result follow
+     [If the result is not Correct](#if-the-result-is-not-correct) and stop.
+6. - [ ] The command reports the README update and the managed section shows
      the new star.
-7. - [ ] `aoc submit history --year Y` lists one `Correct` attempt for the part
-     and shows no answer.
+7. - [ ] `aoc submit history --year Y` lists one `Correct` attempt for the part,
+     shows no answer, and reports the persistent cooldown (at least one
+     minute).
 8. - [ ] `aoc progress --year Y`, **without** `--sync`, shows the star earned
-     and the same "last synced" timestamp as step 2.
+     and the same "last synced" timestamp as step 2 (verified local progress
+     without an extra request).
 9. - [ ] `aoc tui` shows the star earned. Do not press `s`.
 10. - [ ] Run the step 4 command again with the same answer. It must refuse
       because the part already has a verified star, **before** showing a
@@ -103,28 +136,17 @@ Then delete the enabled binary:
 rm -rf target/live-validation
 ```
 
-The final-day assumptions and the other response wordings stay unverified after
-this test.
-
 ### If the result is not Correct
 
-Do not submit again. Note the result category, check the puzzle page in your
-browser, and, if the toolkit reports uncertain delivery, use
-`aoc submit reconcile` as described in [answer submission](submission.md). If
-the toolkit says requests are unfinished, see
-[request recovery](../README.md#request-recovery). Record the run as failed.
+Do not submit again. Note the result category and check the puzzle page in your
+browser. If the toolkit reports uncertain delivery, use `aoc submit reconcile`
+as described in [answer submission](submission.md) only after you have checked
+the page. If it reports an unfinished request, see
+[request recovery](responsible-automation.md#request-recovery) and observe any
+server wait. Record the run as failed. A cooldown is a stop, not a prompt to
+retry.
 
-## What is tested only synthetically
-
-Incorrect, too high, too low, rate limits, timeouts, redirects, dropped
-connections and other ambiguous outcomes are covered by mock responses in the
-test suite. Never submit a wrong answer on purpose or try to trigger a server
-limit.
-
-Running the solver as part of submission (`--submit`, or `aoc submit` without an
-answer) is not part of this test and is likewise covered only synthetically.
-
-## Record
+## Evidence and redaction
 
 Post only this to [#61](https://github.com/KyrboForge/aoc-toolkit/issues/61):
 
@@ -134,10 +156,16 @@ Commit:
 OS and architecture:
 Edition / day / part:
 Result category:
+Contact source (source default / build-time), not the value:
+Policy decision date:
 Checks 1–12 (pass/fail):
 Notes:
 ```
 
 Never include the answer, the account ID, the session, puzzle input or text,
-response bodies, terminal output, screenshots or local state files. Your
-terminal scrollback shows the answer.
+response bodies, terminal output, screenshots or local state files. Terminal
+scrollback shows the answer; clear it. The submission history directory holds
+answer-derived data and fingerprint keys; do not attach or publish it.
+
+A passing record satisfies only the live-validation criterion. It does not
+activate submission and does not approve release.

@@ -10,7 +10,7 @@ All checks run locally with no network access and exit nonzero when findings are
 
 | Command | Scope |
 | --- | --- |
-| `aoc privacy audit` | All tracked files and staged index entries |
+| `aoc privacy audit` | All tracked paths and blobs in the Git index |
 | `aoc privacy audit --staged` | Staged index changes (used by `pre-commit`) |
 | `aoc privacy audit --pre-push <remote>` | Commits about to be pushed to `<remote>` |
 
@@ -18,7 +18,7 @@ Detectors:
 
 - **Prohibited paths**: `.env*` (excluding `.env.example`), `.aoc-toolkit/`, `input.txt`, `*.input.txt`, `inputs/**/*.txt`, `input/**/*.txt`, and `puzzle.md`, `puzzle.html`, `puzzle.txt`. Paths with `example` in a file or directory name are exempt from the input and puzzle path rules.
 - **Cached input fingerprints**: matches against inputs stored in your local AOC Toolkit cache (whole-file matches, plus copies embedded anywhere in a file for cached inputs of at least 32 bytes). Line endings and trailing whitespace are ignored.
-- **AoC session tokens**: Known session fingerprints and Advent of Code session cookie/token shapes.
+- **AoC session tokens**: Known session fingerprints and Advent of Code session cookie/token shapes. Checks match both indexed filenames and blob content. Cached input matches also apply to filenames. Findings replace a filename containing either match with `[redacted path]`.
 - **AoC puzzle-page markers**: Characteristic Advent of Code puzzle-page HTML/text markers.
 
 Small manually included public examples in test code are not flagged.
@@ -75,13 +75,14 @@ Upgrading `aoc` does not change the files or hooks already in your repository. N
 - **Hooks are bypassable**: `git commit --no-verify` and `git push --no-verify` skip local hooks. Passing hooks is not proof that a repository has no leaks.
 - **Partial or edited copies**: modified, reformatted, or truncated puzzle prose and personal puzzle answers are not reliably detected.
 - **Short inputs**: embedded fingerprint scanning skips cached inputs shorter than 32 bytes (exact whole-file fingerprints still apply).
-- **Commit and tag messages are not scanned**: do not paste answers, tokens, or puzzle text into them.
-- **Encodings**: Raw bytes are always scanned. On main, UTF-16 text is also decoded and scanned when the file starts with a byte-order mark. This decoding is absent from 0.1.0-beta.1. UTF-16 without a mark, other encodings, and archives or other compressed files are not decoded.
+- **Cache location**: The default cache is outside the solution repository. Keep any `AOC_TOOLKIT_CACHE_DIR` override outside tracked paths and accessible only to your account.
+- **Git scope**: Audits read Git blobs, including the bytes stored as a symlink target. They do not follow links, descend into submodule repositories, or scan unstaged files, ref names, commit messages, or tag messages. Shallow repositories cannot audit history beyond their shallow boundary.
+- **Encodings and size**: The audit scans raw bytes, including binary blobs, and decodes UTF-16 blobs that start with a byte-order mark. The decoder does not handle unmarked UTF-16, other encodings, or compressed data. Blobs are read into memory, so very large files can exhaust available memory.
 - **CI has no local input cache**: input fingerprints are derived only from inputs cached on the current machine, so CI runs path, puzzle-marker, and token-shape rules only.
 - **Not a general secret scanner**: `aoc privacy` targets AoC artifacts and session tokens rather than arbitrary third-party API keys.
-- **Local output is not covered**: `aoc run` prints answers, and a solver panic or `stderr` output can show input fragments. Do not redirect that output into tracked files or paste it into public issues. The TUI and the CLI submission runner (`aoc run --submit`, and `aoc submit` when it runs your solver for the answer) pass answers through a temporary report that is removed after success, failure, and cancellation. A killed `aoc` process can leave it in the OS temporary directory; on Unix the report directory is readable only by your account, and on Windows it relies on the permissions of your temporary directory. `aoc run` and benchmark reports carry statuses and timings, not answers or inputs.
-- **Submission history is answer data**: it stores no plaintext answers, but numeric bounds reveal rejected integer guesses, and the fingerprint key beside it allows candidate answers to be tested. See [answer submission](submission.md#history-can-reveal-answers).
-- **Outgoing history scope**: pre-push audits exclude only remote commit OIDs reported by Git on hook stdin that resolve locally. Local `refs/remotes/*` are never trusted, including stale refs after a branch deletion or force push. A new ref, or an unknown remote OID, therefore audits its whole reachable history (fail closed), even if some commits already exist on another remote ref. Large histories can take longer. The `--pre-push <remote>` argument remains required for hook compatibility.
+- **Local output**: `aoc run` prints answers, and solver panic messages or `stderr` can expose input fragments. Keep that output out of tracked files and public issues. Plain CLI run and benchmark reports contain statuses and timings without answers or inputs. TUI runs and CLI submissions that obtain answers from a solver use a temporary report with answers. The host cleans up the report directory on success, failure, and cancellation. A killed `aoc` process can leave it in the OS temporary directory. On Unix the host creates the directory with mode `0700` and the current runner creates answer reports with mode `0600`, subject to a stricter umask. On Windows access depends on the temporary directory's permissions.
+- **Submission history is answer data**: Answer fingerprints use a per-installation random key and HMAC-SHA-256. Someone with the history and its neighboring key can test candidate answers, especially in small answer spaces. Numeric bounds can reveal rejected integer guesses. The submission store restricts file permissions on Unix. See [answer submission](submission.md#history-can-reveal-answers).
+- **Outgoing history scope**: Each pushed ref excludes only commits reachable from its own old tip, when Git reports that tip on hook stdin and it resolves locally. New refs and unresolved old tips scan all locally reachable history. Local `refs/remotes/*` and other ref updates do not shorten that range. Large histories can take longer. The `--pre-push <remote>` argument remains required for hook compatibility.
 
 ## Cache-path diagnostics
 
@@ -130,8 +131,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Install aoc-toolkit
+        working-directory: ${{ runner.temp }}
         run: >-
-          cargo install aoc-toolkit --version 0.1.0-beta.1
+          cargo install aoc-toolkit --git https://github.com/KyrboForge/aoc-toolkit
+          --rev eaa102065bd68b3fdc8c0b47636ddaa99bf3bc6c
           --locked --no-default-features --features cli
       - name: Run privacy audit
         run: aoc privacy audit
@@ -139,9 +142,8 @@ jobs:
 
 The workflow needs no secrets: do not give it `SESSION_ID`.
 
-- **Pinned version**: `0.1.0-beta.1` is the first release with `aoc privacy`, and it does not read UTF-16 files. Raise the version when you upgrade.
-- **Scope in CI**: CI runners have no local AoC input cache, so CI enforces path, puzzle-marker, and token-shape checks, not local input-fingerprint matching.
-- **Current files only**: this audits tracked files in the checked-out commit, not earlier history.
+- **Pinned source**: This revision includes both BOM-marked UTF-16 scanning and detection of session tokens in filenames. The published `0.1.0-beta.1` misses those cases. Use a release that includes both checks when moving the pin to a crates.io version.
+- **Scope in CI**: With no local AoC input cache, CI applies path, puzzle-marker, and token-shape rules to the checkout's index. Earlier commits are outside that audit's scope.
 
 ## Maintainer verification checklist before release
 
@@ -152,14 +154,14 @@ Confirm CI is green on the release commit. Tests use synthetic data and temporar
 | Behavior | Tests |
 | --- | --- |
 | Findings do not print secrets or input contents | `detects_full_cached_inputs_credentials_and_prose_without_printing_them` |
-| Staged versus unstaged, and outgoing history | `audits_index_and_only_staged_changes_when_requested`, `pre_push_*` |
+| Staged versus unstaged, and outgoing history per ref | `audits_index_and_only_staged_changes_when_requested`, `pre_push_*` |
 | Hooks are opt-in and existing hooks are preserved | `init_installs_hooks_only_when_explicitly_requested`, `privacy_hooks_stay_off_unless_toggled_on_the_confirmation_screen`, `cancelling_the_confirmation_forgets_the_hook_selection`, `failed_hooks_keep_the_project_without_touching_git`, `hook_failure_notice_explains_and_waits_for_a_choice`, `refuses_foreign_hook_without_changing_either_and_honors_hooks_path`, `refuses_shared_hooks_and_non_shell_hooks`, `refuses_symlink_hooks_and_gitignore`, `refuses_inactive_hook_without_modifying_either_hook`, `chained_*` |
 | Real commits and local pushes are blocked | `hooks_block_real_commit_and_local_push` |
 | No files are deleted or unstaged; example paths are kept | `gitignore_appends_missing_defaults_and_leaves_index_and_files_in_place`, `example_paths_exempt_only_path_rules_in_staged_and_outgoing_content` |
 | Scaffold and migration ignore the same paths | `scaffold_and_migration_use_the_same_privacy_patterns` |
 | Generated agent guidance keeps its privacy rules | `tests/cli_init.rs` |
 | UTF-16 files with a byte-order mark are read | `detects_bom_marked_utf16_content_without_printing_it`, `detects_raw_content_in_bom_marked_files_without_duplicate_findings` in `tests/privacy.rs` |
-| Run reports are removed after failure and cancellation, and owner-only on Unix | `runner_reports_stay_private_and_are_removed_after_failure_and_cancellation` |
+| Run reports are removed after failure and cancellation, and answer reports are owner-only on Unix | `runner_reports_stay_private_and_are_removed_after_failure_and_cancellation`, `answer_reports_are_private_in_a_searchable_directory` |
 | Account identifiers are redacted from rendered errors | `io_display_redacts_*`, `read_error_redacts_account_id`, `pending_store_and_errors_redact_paths_and_account_ids` |
 | Demo sources hold no private-data shapes, and demo sandboxes are isolated | `demo_files_contain_no_private_data_shapes`, `sandbox_is_deterministic_isolated_and_shows_every_state` |
 | Demo sources and media stay out of the published crate | CI package check in `.github/workflows/ci.yml` |
@@ -182,6 +184,8 @@ None of these is complete until checked off for the release.
 - [ ] Commit and push with installed hooks on a real Linux desktop.
 - [ ] The same on Windows with Git for Windows.
 - [ ] Welcome-screen initialization with hooks in real terminals.
+- [ ] OS-backed keychain access on supported desktops and TUI terminal paste and restore.
+- [ ] Temporary answer report access under the Windows user profile and a browser round trip using the registered extension.
 - [ ] The optional workflow above on a GitHub Actions runner.
 - [ ] `cargo package --locked --list`: no inputs, `.env` files, or local reports. `Cargo.toml` sets no `include` and excludes only `demos/`, `tests/demo.rs`, and `docs/assets/`, so check everything else in the list.
 - [ ] No real tokens, inputs, answers, or puzzle prose in the repository, docs, templates, or demo data.

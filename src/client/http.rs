@@ -28,6 +28,19 @@ const USER_AGENT: &str = concat!(
     " (https://github.com/KyrboForge/aoc-toolkit/issues)"
 );
 
+// Set only after the maintainer approves a public, monitored contact (#107).
+const APPROVED_MAINTAINER_CONTACT: Option<&str> = None;
+const MAINTAINER_CONTACT: Option<&str> = select_contact(
+    option_env!("AOC_TOOLKIT_MAINTAINER_CONTACT"),
+    APPROVED_MAINTAINER_CONTACT,
+);
+
+#[cfg(all(aoc_live_submission, debug_assertions, not(test), feature = "cli"))]
+const _: () = assert!(
+    MAINTAINER_CONTACT.is_some(),
+    "aoc_live_submission requires a valid AOC_TOOLKIT_MAINTAINER_CONTACT at build time or an approved source contact"
+);
+
 pub(crate) struct AocHttpClient {
     client: Client,
     base_url: String,
@@ -42,7 +55,7 @@ impl AocHttpClient {
         Self::build(
             BASE_URL,
             Client::builder(),
-            user_agent(option_env!("AOC_TOOLKIT_MAINTAINER_CONTACT"))?,
+            user_agent(MAINTAINER_CONTACT)?,
             RequestCoordinator::global()?,
         )
     }
@@ -100,13 +113,39 @@ impl AocHttpClient {
         let path = format!("/{year}/day/{day}/input");
 
         self.request(RequestKind::Input, &path, session, |response| {
-            validate_status(response.status())?;
-
             let content_type = response
                 .headers()
                 .get(CONTENT_TYPE)
                 .and_then(|value| value.to_str().ok());
 
+            if response.status() == StatusCode::NOT_FOUND {
+                use std::io::Read as _;
+
+                const UNLOCK_MESSAGE: &str =
+                    "Please don't repeatedly request this endpoint before it unlocks!";
+                const COUNTDOWN_PREFIX: &str =
+                    "The calendar countdown is synchronized with the server time";
+
+                if validate_content_type(content_type).is_ok() {
+                    let mut body = String::new();
+                    if response
+                        .take(256)
+                        .read_to_string(&mut body)
+                        .is_ok_and(|bytes| bytes < 256)
+                    {
+                        // The message may be one line or two; anything else is ambiguous.
+                        let rest = body.trim().strip_prefix(UNLOCK_MESSAGE).map(str::trim);
+                        if rest.is_some_and(|rest| {
+                            rest.is_empty() || rest.starts_with(COUNTDOWN_PREFIX)
+                        }) {
+                            return Err(ClientError::InputNotUnlocked);
+                        }
+                    }
+                }
+                return Err(ClientError::InputUnavailable);
+            }
+
+            validate_status(response.status())?;
             validate_content_type(content_type)?;
 
             let bytes = response.bytes()?;
@@ -242,14 +281,114 @@ fn user_agent(contact: Option<&str>) -> Result<HeaderValue, ClientError> {
         return Ok(HeaderValue::from_static(USER_AGENT));
     };
 
-    let contact = contact.trim();
-
-    if contact.is_empty() || !contact.is_ascii() {
+    if !valid_contact(contact) {
         return Err(ClientError::InvalidSyncContact);
     }
 
     HeaderValue::from_str(&format!("{USER_AGENT} contact: {contact}"))
         .map_err(|_| ClientError::InvalidSyncContact)
+}
+
+const fn select_contact<'a>(
+    override_contact: Option<&'a str>,
+    source: Option<&'a str>,
+) -> Option<&'a str> {
+    match override_contact {
+        Some(contact) if valid_contact(contact) => Some(contact),
+        _ => match source {
+            Some(contact) if valid_contact(contact) => Some(contact),
+            _ => None,
+        },
+    }
+}
+
+// Use the same syntax check in the HTTP builder and the build-time live guard.
+const fn valid_contact(contact: &str) -> bool {
+    const HTTPS_PREFIX: &[u8] = b"https://";
+
+    let bytes = contact.as_bytes();
+    if bytes.is_empty() || bytes.len() > 254 {
+        return false;
+    }
+
+    let mut index = 0;
+    while index < bytes.len() {
+        if !matches!(bytes[index], b'!'..=b'~')
+            || matches!(bytes[index], b'<' | b'>' | b'(' | b')' | b'\\' | b'"')
+        {
+            return false;
+        }
+        index += 1;
+    }
+
+    if bytes.len() > HTTPS_PREFIX.len() {
+        let (scheme, rest) = bytes.split_at(HTTPS_PREFIX.len());
+        if scheme.eq_ignore_ascii_case(HTTPS_PREFIX) {
+            let mut end = 0;
+            while end < rest.len() && !matches!(rest[end], b'/' | b'?' | b'#') {
+                end += 1;
+            }
+            return public_domain(rest.split_at(end).0);
+        }
+    }
+
+    let mut at = 0;
+    while at < bytes.len() && bytes[at] != b'@' {
+        let byte = bytes[at];
+        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'+' | b'-'))
+            || (byte == b'.' && (at == 0 || bytes[at - 1] == b'.'))
+        {
+            return false;
+        }
+        at += 1;
+    }
+    if at == 0 || at > 64 || at == bytes.len() || bytes[at - 1] == b'.' {
+        return false;
+    }
+    let (mailbox, domain) = bytes.split_at(at + 1);
+    !mailbox.eq_ignore_ascii_case(b"noreply@")
+        && !mailbox.eq_ignore_ascii_case(b"no-reply@")
+        && !mailbox.eq_ignore_ascii_case(b"no_reply@")
+        && !mailbox.eq_ignore_ascii_case(b"do-not-reply@")
+        && public_domain(domain)
+}
+
+const fn public_domain(host: &[u8]) -> bool {
+    let mut start = 0;
+    let mut end = 0;
+    while end <= host.len() {
+        if end == host.len() || host[end] == b'.' {
+            let rest = host.split_at(start).1;
+            if end == start
+                || end - start > 63
+                || host[start] == b'-'
+                || host[end - 1] == b'-'
+                || rest.eq_ignore_ascii_case(b"example.com")
+                || rest.eq_ignore_ascii_case(b"example.net")
+                || rest.eq_ignore_ascii_case(b"example.org")
+            {
+                return false;
+            }
+            if end == host.len() {
+                // A public DNS name has a suffix. This also rejects IP literals.
+                return start > 0
+                    && host[start].is_ascii_alphabetic()
+                    && !rest.eq_ignore_ascii_case(b"localhost")
+                    && !rest.eq_ignore_ascii_case(b"local")
+                    && !rest.eq_ignore_ascii_case(b"internal")
+                    && !rest.eq_ignore_ascii_case(b"lan")
+                    && !rest.eq_ignore_ascii_case(b"arpa")
+                    && !rest.eq_ignore_ascii_case(b"example")
+                    && !rest.eq_ignore_ascii_case(b"invalid")
+                    && !rest.eq_ignore_ascii_case(b"test");
+            }
+            start = end + 1;
+        } else if !(host[end].is_ascii_alphanumeric() || host[end] == b'-') {
+            return false;
+        }
+        end += 1;
+    }
+    false
 }
 
 fn validate_mime_type(content_type: Option<&str>, expected: &str) -> Result<(), ClientError> {

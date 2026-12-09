@@ -1,3 +1,4 @@
+use super::test_server::InputServer;
 use super::*;
 
 use crate::client::test_support::serve_once;
@@ -383,4 +384,191 @@ fn input_stores_with_same_account_use_independent_cache_roots() {
 
     assert_eq!(first.get(2026, 1).unwrap(), "fixture-one\n");
     assert_eq!(second.get(2026, 1).unwrap(), "fixture-two\n");
+}
+
+const UNLOCK: u64 = 1_764_565_200; // 2025-12-01 at 05:00 UTC
+const UNLOCK_BODY: &str = "Please don't repeatedly request this endpoint before it unlocks!\n";
+const ONE_LINE_BODY: &str = "Please don't repeatedly request this endpoint before it unlocks! The calendar countdown is synchronized with the server time; synthetic tail.";
+const PLAIN: &str = "Content-Type: text/plain\r\n";
+
+#[test]
+fn definite_unavailability_is_remembered_across_stores() {
+    let directory = tempdir().unwrap();
+    let server = InputServer::new("404 Not Found", PLAIN, UNLOCK_BODY);
+    let mut store = server.store(directory.path(), 123);
+
+    assert!(matches!(
+        store.get(2025, 1),
+        Err(ClientError::InputNotUnlocked)
+    ));
+    let mut reopened = server.store(directory.path(), 123);
+    let error = reopened.get(2025, 1).unwrap_err();
+    assert!(matches!(error, ClientError::InputNegativeCached { .. }));
+    assert!(
+        error
+            .to_string()
+            .contains("No HTTP request for this input was sent")
+    );
+    assert_eq!(server.requests(), ["GET /2025/day/1/input HTTP/1.1"]);
+}
+
+#[test]
+fn remembers_the_unlock_message_on_one_line() {
+    let directory = tempdir().unwrap();
+    let server = InputServer::new("404 Not Found", PLAIN, ONE_LINE_BODY);
+    let mut store = server.store(directory.path(), 123);
+    assert!(matches!(
+        store.get(2025, 1),
+        Err(ClientError::InputNotUnlocked)
+    ));
+}
+
+#[test]
+fn does_not_remember_ambiguous_failures() {
+    for (status, headers, body) in [
+        ("404 Not Found", PLAIN, "Not found"),
+        ("404 Not Found", "Content-Type: text/html\r\n", UNLOCK_BODY),
+        (
+            "404 Not Found",
+            PLAIN,
+            "Please don't repeatedly request this endpoint before it unlocks!\nAmbiguous extra content",
+        ),
+        ("401 Unauthorized", PLAIN, UNLOCK_BODY),
+        ("403 Forbidden", PLAIN, "Forbidden"),
+        ("302 Found", "Location: /auth/login\r\n", ""),
+        ("429 Too Many Requests", PLAIN, "Rate limited"),
+        ("500 Internal Server Error", PLAIN, "Server error"),
+        ("200 OK", PLAIN, ""),
+    ] {
+        let directory = tempdir().unwrap();
+        let server = InputServer::new(status, headers, body);
+        let mut store = server.store(directory.path(), 123);
+        assert!(store.get(2025, 1).is_err(), "{status}");
+        assert_eq!(server.requests(), ["GET /2025/day/1/input HTTP/1.1"]);
+        assert!(
+            !store
+                .input_path(2025, 1)
+                .with_extension("unavailable")
+                .exists()
+        );
+
+        let success = InputServer::new("200 OK", PLAIN, "synthetic input");
+        let mut reopened = success.store(directory.path(), 123);
+        assert_eq!(
+            reopened.get(2025, 1).unwrap(),
+            "synthetic input",
+            "{status}"
+        );
+        assert_eq!(success.requests(), ["GET /2025/day/1/input HTTP/1.1"]);
+    }
+}
+
+#[test]
+fn isolates_negative_entries_by_account_year_and_day() {
+    let directory = tempdir().unwrap();
+    let server = InputServer::new("404 Not Found", PLAIN, UNLOCK_BODY);
+    for (account, year, day) in [
+        (123, 2025, 1),
+        (456, 2025, 1),
+        (123, 2024, 1),
+        (123, 2025, 2),
+    ] {
+        let mut store = server.store(directory.path(), account);
+        assert!(matches!(
+            store.get(year, day),
+            Err(ClientError::InputNotUnlocked)
+        ));
+    }
+    assert_eq!(
+        server.requests(),
+        [
+            "GET /2025/day/1/input HTTP/1.1",
+            "GET /2025/day/1/input HTTP/1.1",
+            "GET /2024/day/1/input HTTP/1.1",
+            "GET /2025/day/2/input HTTP/1.1",
+        ]
+    );
+}
+
+#[test]
+fn negative_entries_expire_at_ttl_or_unlock() {
+    for (written, expires) in [(UNLOCK + 60, UNLOCK + 360), (UNLOCK - 120, UNLOCK)] {
+        let directory = tempdir().unwrap();
+        let server = InputServer::new("404 Not Found", PLAIN, UNLOCK_BODY);
+        let mut store = server.store(directory.path(), 123);
+        assert!(matches!(
+            store.acquire_with_clock(2025, 1, false, || Ok(written)),
+            Err(ClientError::InputNotUnlocked)
+        ));
+        let success = InputServer::new("200 OK", PLAIN, "synthetic input");
+        let mut reopened = success.store(directory.path(), 123);
+        assert!(matches!(
+            reopened.acquire_with_clock(2025, 1, false, || Ok(expires - 1)),
+            Err(ClientError::InputNegativeCached {
+                retry_after_seconds: 1
+            })
+        ));
+        assert_eq!(success.requests(), Vec::<String>::new());
+        assert_eq!(
+            reopened
+                .acquire_with_clock(2025, 1, false, || Ok(expires))
+                .unwrap(),
+            ("synthetic input".to_owned(), InputSource::Downloaded)
+        );
+        assert_eq!(success.requests(), ["GET /2025/day/1/input HTTP/1.1"]);
+        assert_eq!(server.requests(), ["GET /2025/day/1/input HTTP/1.1"]);
+    }
+}
+
+#[test]
+fn refresh_bypasses_the_negative_entry_but_honors_the_request_coordinator() {
+    let directory = tempdir().unwrap();
+    let server = InputServer::new("404 Not Found", PLAIN, UNLOCK_BODY);
+    let mut store = server.store(directory.path(), 123);
+    assert!(matches!(
+        store.get(2025, 1),
+        Err(ClientError::InputNotUnlocked)
+    ));
+    assert!(matches!(
+        store.refresh(2025, 1),
+        Err(ClientError::RequestDeferred { .. })
+    ));
+    assert_eq!(server.requests(), ["GET /2025/day/1/input HTTP/1.1"]);
+
+    // Model a later run eligible to send a request while the negative entry is still fresh.
+    let success = InputServer::new("200 OK", PLAIN, "synthetic input");
+    let mut reopened = success.store(directory.path(), 123);
+    assert!(matches!(
+        reopened.get(2025, 1),
+        Err(ClientError::InputNegativeCached { .. })
+    ));
+    assert_eq!(success.requests(), Vec::<String>::new());
+    assert_eq!(
+        reopened.refresh(2025, 1).unwrap().1,
+        InputSource::Downloaded
+    );
+    assert_eq!(success.requests(), ["GET /2025/day/1/input HTTP/1.1"]);
+    assert!(
+        !store
+            .input_path(2025, 1)
+            .with_extension("unavailable")
+            .exists()
+    );
+}
+
+#[test]
+fn a_negative_response_during_refresh_preserves_the_cached_input() {
+    let directory = tempdir().unwrap();
+    let server = InputServer::new("404 Not Found", PLAIN, UNLOCK_BODY);
+    let mut store = server.store(directory.path(), 123);
+    let path = store.input_path(2025, 1);
+    cache::store(&path, "cached input").unwrap();
+
+    assert!(matches!(
+        store.refresh(2025, 1),
+        Err(ClientError::InputNotUnlocked)
+    ));
+    assert_eq!(store.get(2025, 1).unwrap(), "cached input");
+    assert_eq!(fs::read_to_string(path).unwrap(), "cached input");
+    assert_eq!(server.requests(), ["GET /2025/day/1/input HTTP/1.1"]);
 }
