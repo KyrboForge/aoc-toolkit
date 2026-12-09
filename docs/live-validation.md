@@ -17,8 +17,8 @@ flag, the build fails if:
 - debug assertions are off, as in any standard release build, including a plain
   `cargo install`;
 - no valid maintainer contact is available: either a valid build-time
-  `AOC_TOOLKIT_MAINTAINER_CONTACT`, or the reviewed source contact once one is
-  approved ([#107](https://github.com/KyrboForge/aoc-toolkit/issues/107));
+  `AOC_TOOLKIT_MAINTAINER_CONTACT`, or a valid source contact (currently GitHub Issues,
+  [#107](https://github.com/KyrboForge/aoc-toolkit/issues/107));
 - the library's unit tests are being compiled, so `cargo test` fails.
 
 CI checks that normal builds are disabled and that a release build with the
@@ -54,10 +54,10 @@ submission (`--submit`) is likewise not tested here.
 
 Stop if any of these is not true.
 
-- [ ] **Approved contact.** A public, genuinely monitored maintainer contact is
-      approved and set as the source default, or you pass it at build time for
-      this one validation. `cargo test --lib release_contact -- --ignored`
-      passes if the source default is set. Until then the criterion is BLOCKED.
+- [ ] **Approved contact.** The approved public maintainer contact (GitHub Issues) is
+      the source default, and you have confirmed it is reachable and that you
+      monitor it. `cargo test --lib release_contact` passes. A build-time
+      override must also be a public, monitored contact.
 - [ ] **Policy evidence.** You read the current official Advent of Code
       [About](https://adventofcode.com/about) page and the automation FAQ on the
       official community wiki, and you decided programmatic submission is
@@ -79,7 +79,7 @@ Stop if any of these is not true.
 
 Set the variables on this one command. Do not export them: solver builds
 started from the same shell would inherit the flag. Omit
-`AOC_TOOLKIT_MAINTAINER_CONTACT` if the approved source contact is set.
+`AOC_TOOLKIT_MAINTAINER_CONTACT` to use the approved source contact (GitHub Issues).
 
 ```sh
 RUSTFLAGS="--cfg aoc_live_submission" \

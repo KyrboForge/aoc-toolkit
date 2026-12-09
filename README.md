@@ -103,7 +103,7 @@ The toolkit caches inputs per account and reuses them without requests. A single
 
 <a name="request-recovery"></a>
 
-If an interrupted request leaves the toolkit blocked, run `aoc recover-requests` in a terminal; it requires a 15-minute wait. The default User-Agent is `aoc-toolkit/<version>` followed by the GitHub Issues URL. A dedicated monitored contact is still pending for stable release. [Request recovery and responsible automation](https://github.com/KyrboForge/aoc-toolkit/blob/main/docs/responsible-automation.md) · [Official Advent of Code guidance](https://adventofcode.com/about) · [Community automation guidelines](https://www.reddit.com/r/adventofcode/wiki/faqs/automation/)
+If an interrupted request leaves the toolkit blocked, run `aoc recover-requests` in a terminal; it requires a 15-minute wait. The User-Agent is `aoc-toolkit/<version>` with the repository URL and the maintainer contact, [GitHub Issues](https://github.com/KyrboForge/aoc-toolkit/issues), which the maintainer monitors. Report excessive requests there. [Request recovery and responsible automation](https://github.com/KyrboForge/aoc-toolkit/blob/main/docs/responsible-automation.md) · [Official Advent of Code guidance](https://adventofcode.com/about) · [Community automation guidelines](https://www.reddit.com/r/adventofcode/wiki/faqs/automation/)
 
 ### A note on AI-assisted development
 

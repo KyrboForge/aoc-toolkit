@@ -215,7 +215,20 @@ fn validates_inputs_and_hides_answers_from_debug() {
         "guessed-value"
     );
     assert!(!format!("{:?}", Answer::new("guessed-value").unwrap()).contains("guessed-value"));
-    for input in ["", "  ", "a\nb", "a\rb", "a\0b", "a\u{2028}b", "a\tb"] {
+    for input in [
+        "",
+        "  ",
+        "a\nb",
+        "a\rb",
+        "a\0b",
+        "a\u{2028}b",
+        "a\tb",
+        "12\u{200B}3",
+        "1\u{202E}2",
+        "1\u{FEFF}2",
+        "1\u{2066}2",
+        "1\u{00AD}2",
+    ] {
         assert!(Answer::new(input).is_err(), "{input:?}");
     }
     assert_eq!(Answer::new("42\r\n").unwrap().as_str(), "42");

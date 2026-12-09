@@ -166,8 +166,9 @@ which this repository can show yet:
   ([#64]) and the explicit go/no-go in [#61].
 - A review of the current Advent of Code rules and automation guidance.
 - A monitored maintainer contact in the User-Agent for release builds.
-  The build can use `AOC_TOOLKIT_MAINTAINER_CONTACT` or an approved contact
-  configured in source.
+  The maintainer designated GitHub Issues for 0.1.0 (a maintainer decision,
+  not Advent of Code approval). The build can override it with
+  `AOC_TOOLKIT_MAINTAINER_CONTACT`.
 - Confirmation of the server behavior assumed below.
 
 Offline process tests exercise the browser fallback, the CLI flag surface,
