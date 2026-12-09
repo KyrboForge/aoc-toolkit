@@ -402,6 +402,30 @@ fn pre_push_scans_intermediate_and_root_commits() {
 }
 
 #[test]
+fn pre_push_does_not_exclude_a_new_ref_history_using_other_ref_updates() {
+    let repo = Repo::new();
+    repo.put("private/input.txt", "synthetic");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "add"]);
+    let old = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["rm", "-q", "--", "private/input.txt"]);
+    repo.git(&["commit", "-qm", "remove"]);
+    let tip = repo.git(&["rev-parse", "HEAD"]);
+    let zero = "0".repeat(tip.len());
+
+    for existing in [
+        push_input(&tip, &old),
+        format!("(delete) {zero} refs/heads/main {old}\n"),
+    ] {
+        let updates = format!("{existing}refs/heads/new {tip} refs/heads/new {zero}\n");
+        let command = repo.aoc(&["privacy", "audit", "--pre-push", "origin"]);
+        let output = with_input(command, updates.as_bytes());
+        findings(&output, &["private/input.txt", &old[..7]]);
+        assert_eq!(diagnostic(&output).matches("private/input.txt").count(), 1);
+    }
+}
+
+#[test]
 fn pre_push_audits_a_blob_introduced_by_a_merge() {
     let repo = Repo::new();
     repo.put("base", "base");

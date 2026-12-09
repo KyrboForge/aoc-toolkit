@@ -117,8 +117,7 @@ impl<'a> Git<'a> {
         updates: &[u8],
         mut scan: impl FnMut(Entry<'_>, Option<&str>) -> Result<(), PrivacyError>,
     ) -> Result<(), PrivacyError> {
-        let mut tips = BTreeSet::new();
-        let mut excluded = BTreeSet::new();
+        let mut ranges = BTreeSet::new();
         for line in updates
             .split(|byte| *byte == b'\n')
             .filter(|line| !line.is_empty())
@@ -135,40 +134,41 @@ impl<'a> Git<'a> {
             if !is_oid(local) || !is_oid(remote) || local.len() != remote.len() {
                 return Err(PrivacyError::PushInput);
             }
-            if !is_zero_oid(local) {
-                let commit = self
-                    .revision(&format!("{local}^{{commit}}"))?
-                    .ok_or(PrivacyError::OutgoingCommit)?;
-                tips.insert(commit);
+            if is_zero_oid(local) {
+                continue;
             }
-            if !is_zero_oid(remote)
-                && let Some(commit) = self.revision(&format!("{remote}^{{commit}}"))?
-            {
-                excluded.insert(commit);
-            }
-        }
-        if tips.is_empty() {
-            return Ok(());
+            let tip = self
+                .revision(&format!("{local}^{{commit}}"))?
+                .ok_or(PrivacyError::OutgoingCommit)?;
+            let base = if is_zero_oid(remote) {
+                None
+            } else {
+                self.revision(&format!("{remote}^{{commit}}"))?
+            };
+            ranges.insert((tip, base));
         }
 
-        let mut args = vec!["rev-list"];
-        args.extend(tips.iter().map(String::as_str));
-        args.push("--not");
-        args.extend(excluded.iter().map(String::as_str));
-        args.push("--");
-
-        let output = self.read("rev-list", &args)?;
-        for oid in git_text(&output)?.lines() {
-            if !is_oid(oid) {
-                return Err(PrivacyError::GitData);
+        let mut scanned = BTreeSet::new();
+        for (tip, base) in &ranges {
+            // Only the old tip of this ref can exclude its history.
+            let output = if let Some(base) = base {
+                self.read("rev-list", &["rev-list", tip, "--not", base, "--"])?
+            } else {
+                self.read("rev-list", &["rev-list", tip, "--"])?
+            };
+            for oid in git_text(&output)?.lines() {
+                if !is_oid(oid) {
+                    return Err(PrivacyError::GitData);
+                }
+                if scanned.insert(oid.to_owned()) {
+                    // Combined diffs include changes against all parents, including conflict resolutions.
+                    self.diff(
+                        "diff-tree",
+                        &["--root", "-c", "-r", "--no-commit-id", oid],
+                        |entry| scan(entry, Some(&oid[..7])),
+                    )?;
+                }
             }
-            // shortcut: One diff-tree process per commit; batch if history audits become slow.
-            // Combined diffs include changes against all merge parents, including conflict resolutions.
-            self.diff(
-                "diff-tree",
-                &["--root", "-c", "-r", "--no-commit-id", oid],
-                |entry| scan(entry, Some(&oid[..7])),
-            )?;
         }
         Ok(())
     }

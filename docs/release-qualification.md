@@ -1,8 +1,8 @@
 # 0.1.0 release qualification (#28)
 
-Evidence collected on 2026-12-09 against `main` at `a0bae6e`, plus the fixes in the pull request that adds this file. It is a snapshot: re-run the [RC checklist](#release-candidate-checklist) on the commit you tag.
+Evidence collected on 2026-12-09 against `main` at `eaa1020`, plus the changes in the pull request for #107 and #108 that updates this file. Statuses below that depend on that pull request hold only once it is merged. It is a snapshot: re-run the [RC checklist](#release-candidate-checklist) on the commit you tag.
 
-**Verdict: not ready to tag 0.1.0.** See [release blockers](#release-blockers). Nothing was published, tagged or sent to Advent of Code, and live answer submission stays disabled.
+**Verdict: not ready to tag 0.1.0.** See [release blockers](#release-blockers). Nothing was published, tagged or sent to Advent of Code, and live answer submission stays disabled. The [activation plan](submission-activation.md) records a **NO-GO** for live submission; browser submission remains the supported route.
 
 ## Status meanings
 
@@ -16,6 +16,14 @@ Evidence collected on 2026-12-09 against `main` at `a0bae6e`, plus the fixes in 
 
 Unless stated otherwise, local runs used macOS ARM64, stable Rust, synthetic sessions and inputs, and an isolated cache.
 
+Evidence classes, which this page keeps apart:
+
+- **Implemented and inspected:** read in the source, not executed.
+- **Mock evidence:** unit, process and integration tests with synthetic transports and clocks. They prove request counts and local behaviour, not real service behaviour.
+- **CI execution:** the same tests on the CI runners. Not manual runtime verification.
+- **Manual and unverified:** anything that needs a real platform, keychain, terminal or Advent of Code account. Marked NOT VERIFIED.
+- **Maintainer decisions:** contact, policy reading, notices, release approval. Marked BLOCKED.
+
 ## Release blockers
 
 In priority order. All of them block 0.1.0; items 1 and 2 should also be settled before `v0.1.0-rc.1`, because a release candidate publishes a crate, binaries and a Homebrew formula update.
@@ -24,9 +32,10 @@ In priority order. All of them block 0.1.0; items 1 and 2 should also be settled
 | --- | --- | --- | --- |
 | 1 | The `release` and `release-prepare` environments have a deployment branch/tag policy but **no required reviewers**, and administrators can bypass them. [Releasing](releasing.md) says publication requires approval. Today a pushed `v*` tag, or one run of *Prepare release*, publishes without approval. Tag creation is still restricted by ruleset. | FAIL | Maintainer adds required reviewers to `release`, or accepts the current setting and corrects the guide. |
 | 2 | Binary archives contain `README.md` and `LICENSE` only: no third-party notices. `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext` and `selectors` are MPL-2.0 only and reach the binary through `scraper` and `dirs`; MPL-2.0 asks distributors of executables to say where the source is. | FAIL | Maintainer decides how to ship notices (a notices file in the archives is the usual answer). |
-| 3 | No monitored maintainer contact. A stock build sends `aoc-toolkit/<version> (https://github.com/KyrboForge/aoc-toolkit/issues)`. #63 requires an approved contact before release. `release.yml` does not set `AOC_TOOLKIT_MAINTAINER_CONTACT`, and a build-time variable cannot reach `cargo install` users, so the approved contact belongs in the source default (`src/client/http.rs`). | BLOCKED | Maintainer supplies the contact. |
-| 4 | #89 (UX polish) and #27 (README, branding, recordings; PR #100) are open. | BLOCKED | Close both, then re-run the smoke checks. |
-| 5 | Maintainer dogfooding of rerun, watch and TUI on the release candidate, and of the published artifacts. | NOT VERIFIED | Required by #28. |
+| 3 | No approved, monitored maintainer contact ([#107](https://github.com/KyrboForge/aoc-toolkit/issues/107)). A stock build sends `aoc-toolkit/<version> (https://github.com/KyrboForge/aoc-toolkit/issues)`. The contact is read from a valid build-time `AOC_TOOLKIT_MAINTAINER_CONTACT` or the reviewed source constant `APPROVED_MAINTAINER_CONTACT` in `src/client/http.rs`, and an invalid value is dropped. The constant is deliberately `None`; `cargo test --lib release_contact -- --ignored` fails with `BLOCKED (#107)` until the maintainer sets it. `release.yml` does not set the variable and one cannot reach `cargo install` users, so the contact must live in the source. Validation checks syntax only; whether anyone monitors the address is the maintainer's decision. | BLOCKED | Maintainer supplies the contact, then runs the ignored test before tagging. |
+| 4 | #89 (UX polish) and #27 (README, branding, recordings; PR #100) are open. #89 also owns the TUI submission item: a same-account session-token rotation between review and send is not rechecked in `src/cli/commands/tui/submission.rs`. The CLI path is fixed here. It is harmless while the gate is closed, and it must be fixed before activation. | BLOCKED | Close both, then re-run the smoke checks. |
+| 5 | Live submission: no go decision, no official policy text on programmatic submission, no live validation, no independent review ([#108](https://github.com/KyrboForge/aoc-toolkit/issues/108)). | BLOCKED (NO-GO) | Not a blocker for shipping 0.1.0 with browser submission. It blocks any statement that 0.1.0 supports live submission. See the [activation plan](submission-activation.md). |
+| 6 | Maintainer dogfooding of rerun, watch and TUI on the release candidate, and of the published artifacts. | NOT VERIFIED | Required by #28. |
 
 ## Acceptance criteria
 
@@ -36,8 +45,8 @@ In priority order. All of them block 0.1.0; items 1 and 2 should also be settled
 | Feature matrix and dependency boundaries | PASS | [Platforms and features](#platforms-and-features) |
 | Clean install and upgrade | PASS on macOS ARM64 | [Installation](#installation-upgrade-and-packaging) |
 | No sensitive fixtures or packaged assets | PASS | Package list and pattern scan. |
-| Privacy guards (#64) and HTTP safeguards (#63) demonstrated | PASS, except blocker 3 and the [deviation below](#known-limitations) | [Security](#security-and-privacy) |
-| Submission safety (#61) | PASS offline; live path NOT VERIFIED | [Submission](#submission-safety) |
+| Privacy guards (#64) and HTTP safeguards (#63) demonstrated | PASS with mock evidence, except blocker 3 (monitored contact) and the manual platform checks | [Security](#security-and-privacy) |
+| Submission safety (#61) | PASS offline with mock evidence; live path NOT VERIFIED, activation NO-GO | [Submission](#submission-safety) |
 | Green CI on the supported platforms | PASS | [Test results](#test-results) |
 | Release candidate tested before 0.1.0 | NOT VERIFIED | No RC exists. |
 | All release-blocking issues closed | FAIL | Blockers above. |
@@ -122,7 +131,12 @@ All tests use synthetic data and mocked transports. No real credential store ent
 | --- | --- | --- |
 | Account-isolated cache and sessions | PASS | `isolates_inputs_between_accounts`, `reuses_cache_after_session_rotation`, `rejects_invalid_override_without_fallback` |
 | Redaction, temporary reports and cleanup | PASS | `src/client/error.rs`, `src/adapters/process.rs`, runner report tests |
-| Git audit and hooks | PASS after fix | A session token or input in a *file name* was not reported; fixed here with `staged_audit_blocks_a_session_in_the_filename_without_printing_it`. |
+| Git audit and hooks | PASS after fixes | A session token or input in a *file name* was not reported; fixed with `staged_audit_blocks_a_session_in_the_filename_without_printing_it`. The outgoing-push audit used one history boundary for all refs, so a second ref could skip commits it did not share with the first; it now scans each ref against its own old tip and fails closed on an unknown tip (`tests/privacy.rs`). |
+| Answer-bearing execution reports | PASS after fix on Unix | Reports are created owner-only (0600) in a searchable directory (`answer_reports_are_private_in_a_searchable_directory`). Windows relies on the default ACLs of the temporary directory; NOT VERIFIED. |
+| Optional GitHub Actions privacy example | PASS (mock) | The example installs a pinned commit that has the filename and UTF-16 checks, because the published beta lacks them, and runs from a temporary directory. Exercised with synthetic data only. Must be re-pinned to the release before the tag. |
+| Per-input negative cache (#63) | PASS (mock) | Only an unlock 404 with the exact AoC message, as one or two lines, is stored. It is keyed by account, year and day and expires after five minutes, or at the puzzle's unlock time if that comes sooner. Generic 404, 401/403, redirects, 429, 5xx and transport errors are never stored, `--force` bypasses it and a stored input is never overwritten. Request counts in `src/client/inputs/tests.rs` use a local test server and a fixed clock. The exact live wording is NOT VERIFIED; a mismatch fails safe by storing nothing. |
+| Bulk fetch and multi-day runs (#63) | PASS (mock) | `aoc fetch --all` lists missing inputs, needs a verified local account, a terminal and a typed `yes`, and downloads at most one missing day per invocation. Non-interactive use fails closed. Multi-day `run` and `bench` use cached inputs only and report the missing days; single-day `run`, `watch` and `fetch` are unchanged (`tests/cli_workflow.rs`). |
+| User-Agent on every network path | PASS (mock) | Wire-capture tests cover input, calendar, authentication check and submission requests. The contact is present only when valid; with none the stock agent is sent (`src/client/http/tests/contact_headers.rs`). |
 | Ignore patterns, agent instructions, packaged files, fixtures | PASS | |
 | Browser extension | PASS (code) | Requests only `nativeMessaging`; desktop registration NOT VERIFIED. |
 | Cache-first and offline reads | PASS | `returns_cached_input_without_http_client`, `failed_refresh_preserves_existing_input`, `reads_cached_progress_without_an_http_request` |
@@ -130,11 +144,11 @@ All tests use synthetic data and mocked transports. No real credential store ent
 | Cancellation and process-tree cleanup | PASS on macOS | An HTTP request already in flight finishes first. Linux and Windows: CI only. |
 | Real OS keychain, terminal paste and restore, hooks on Linux and Windows | NOT VERIFIED | |
 
-"Offline" means cached data: `run`, `bench` and `watch` fetch a missing input once at startup.
+"Offline" means cached data: single-day `run`, `bench` and `watch` fetch a missing input once at startup; multi-day `run` and `bench` use cached inputs only.
 
 ## Submission safety
 
-**Live submission is unavailable in this release and the maintainer go/no-go decision is outstanding.** 0.1.0 may ship this way. The [live validation checklist](live-validation.md) was not executed.
+**Live submission is unavailable in this release. Activation is a NO-GO** (see the [activation plan](submission-activation.md)), and the maintainer decision is outstanding. 0.1.0 may ship this way. The [live validation checklist](live-validation.md) was not executed, and nothing in this review contacted Advent of Code. All gates below are mock evidence. Real response wording, redirects and server limits are NOT VERIFIED.
 
 | Gate | Status | Evidence |
 | --- | --- | --- |
@@ -148,7 +162,9 @@ All tests use synthetic data and mocked transports. No real credential store ent
 | No submission from `run`, `test`, `watch`, `bench` | PASS | A plain command never submits. `run --submit` is the one explicit opt-in flag; it goes through the same closed gate, terminal requirement and confirmation (`src/cli/commands/submit.rs`). |
 | Browser fallback | PASS | `closed_gate_only_offers_the_puzzle_page`; release `submit` exits 1 and prints the puzzle URL |
 | Verified star updates | PASS | `confirmed_stars_survive_missing_and_stale_snapshots` |
-| Release build rejects `--cfg aoc_live_submission` | PASS | Expected compile error; also checked in CI. |
+| Account binding between review and send | PASS after fix (CLI) | The CLI send did not recheck the reviewed token and account binding before the POST; it now does, with a mock regression test (`src/client/submission.rs`). The TUI does not recheck a same-account token rotation: handed to #89. |
+| No force, bulk, queued or background submission; no implicit submission | PASS | Process-level tests in `tests/submission_process.rs`: no such option exists, browser fallback exits 1 with zero requests, and `run`, `test`, `watch` and `bench` send nothing. |
+| Release build rejects `--cfg aoc_live_submission` | PASS | Expected compile error, rerun locally and checked in CI. The cfg gate also requires a valid contact, which is still missing. |
 | Live response wording and final-day rules | NOT VERIFIED | Needs the live checklist. |
 
 ## Smoke tests
@@ -170,29 +186,24 @@ Interactive TUI startup and shutdown: NOT VERIFIED (maintainer dogfooding).
 
 ## Test results
 
-Local, macOS ARM64, on the tree of the pull request that adds this file:
+Local, macOS ARM64, on the tree of the pull request for #107 and #108:
 
 | Command | Result |
 | --- | --- |
 | `cargo fmt-check`, `lint`, `lint-core`, `lint-client`, `lint-runner`, `lint-cli` | PASS |
-| `cargo check-all`; default and `--no-default-features` checks | PASS |
-| `cargo test-all` | PASS: 765 passed, 5 ignored |
-| `cargo test --locked` (default features) | PASS: 709 passed, 5 ignored |
-| `cargo test-core` / `test-client` / `test-runner` / `test-cli` | PASS: 3 / 97 / 54 / 533 passed (`test-cli`: 3 ignored) |
+| `cargo check-all` | PASS |
+| `cargo test-all` | PASS: 786 passed, 6 ignored |
+| `cargo test-core` / `test-client` / `test-runner` / `test-cli` | PASS: 3 / 106 (1 ignored) / 55 / 551 (4 ignored) passed |
 | `cargo test-scaffold` | PASS: 32 passed |
-| `cargo test --locked --lib`, 8 consecutive runs | PASS: 641 passed, 5 ignored each time |
-| `cargo package --locked --allow-dirty` | PASS: 264 files, 529.4 KiB compressed |
+| `cargo package --locked --allow-dirty` | PASS: verification build succeeded; contents scanned for credential-like and private file names |
 | Release build with `--cfg aoc_live_submission` | PASS: fails with the expected compile error |
+| `cargo test --lib release_contact -- --ignored` | Fails with `BLOCKED (#107)`, as intended until a contact is approved |
 
-Ignored tests are subprocess fixtures and manual checks; they were not run on their own.
+Ignored tests are subprocess fixtures and manual checks; they were not run on their own, except the contact check above.
 
-Four process tests failed intermittently on unmodified `a0bae6e`. Both causes were in the test fixtures and are fixed here: generated runner projects shared one executable name in a shared Cargo target directory, and the benchmark metadata tests raced the child's PID file. No production code changed for this.
+CI for this pull request: not available when this was written. Read the check results on the pull request; they are execution on CI runners, not manual runtime verification of installed binaries.
 
-CI on the pull request head `f142db9` (all jobs succeeded, including `CI Gate`, the dependency audit and the platform matrix):
-
-`Quality` (fmt-check, lint, lint-core), `Features` (core, client, runner, cli, default), `Package verification`, and `Platform` on `macos-15`, `macos-15-intel`, `ubuntu-24.04`, `ubuntu-24.04-arm`, `windows-2025`, `windows-11-arm`.
-
-This is test execution on CI runners, not manual runtime verification of the installed binaries.
+Earlier flaky process tests (shared runner executable name, PID-file race) were fixed in the previous qualification pull request. No new flakiness was observed in the local runs above.
 
 ## Known limitations
 
@@ -205,9 +216,12 @@ Accepted for 0.1.0, not blockers:
 - While POST is disabled, the residual submission limitations in PR #97 (pasted codes, chance matches, manual entry after a mixed run, deferred Part 2 text) have no live effect.
 - Windows `.sha256` files use CRLF, so plain `shasum -c` fails on them (shared packaging action).
 
-Needs maintainer sign-off as a deviation from #63's wording:
+Resolved since the previous snapshot: the per-input negative cache and the `fetch --all` confirmation now exist (see Security and privacy), so the earlier deviation from #63's wording no longer needs sign-off. A cache miss that is not an unlock 404 is still retried by the next command, at most once per persisted request window.
 
-- There is no per-input negative cache and `aoc fetch --all` has no second confirmation. The explicit flag is the consent, a request inside the 60 s window fails instead of waiting, and bulk fetching stops on the first error, so it cannot burst. Repeating the command can repeat a failing request, at most once per window.
+Privacy and submission limits that remain, by design or for lack of a platform check:
+
+- Privacy scanning is heuristic and does not catch every secret; hooks can be bypassed (`--no-verify`) and checks in other tools are not covered. See [privacy](privacy.md) for the manual checklist, which stays outstanding.
+- Windows file permissions for reports, hook behaviour on Linux and Windows, the OS keychain and browser registration are NOT VERIFIED.
 
 Future enhancements, not release criteria: automated license policy check, dependency audit inside `CI Gate`, macOS notarization and Windows signing, musl or older-glibc Linux builds.
 
@@ -228,8 +242,8 @@ Outside this repository (not modified): the CRLF checksum files come from `Kyrbo
 
 1. Settle blockers 1 to 3.
 2. Merge #99, then #100 and #89's work.
-3. Sign off the `fetch --all` deviation.
-4. Record the submission go/no-go (the default is: stays disabled).
+3. Approve and publish a monitored contact, set `APPROVED_MAINTAINER_CONTACT`, run the ignored `release_contact` test (#107).
+4. Read the official Advent of Code automation guidance and record the submission go/no-go (the default is NO-GO: stays disabled, #108).
 5. Dogfood the TUI, watch, rerun and a real keychain on each platform you claim; install the RC artifacts.
 
 ## Release candidate checklist

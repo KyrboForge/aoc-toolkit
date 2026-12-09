@@ -17,6 +17,29 @@ pub enum ClientError {
     #[error("The requested puzzle input is unavailable")]
     InputUnavailable,
 
+    #[error("Advent of Code reports that the requested puzzle input has not unlocked")]
+    InputNotUnlocked,
+
+    #[error(
+        "This input is cached as unavailable. No HTTP request for this input was sent. \
+         Retry manually in {retry_after_seconds}s or use `aoc fetch --force` for a corrective refresh"
+    )]
+    InputNegativeCached { retry_after_seconds: u64 },
+
+    #[cfg(feature = "cli")]
+    #[error(
+        "The current session has no locally verified account for bulk input access. \
+         Run `aoc auth status --verify` and try again"
+    )]
+    BulkAccountUnknown,
+
+    #[cfg(feature = "cli")]
+    #[error(
+        "Missing cached input for {year} / Day {day:02}. \
+         Use `aoc fetch --year {year} --day {day}` or confirm a bulk fetch with `aoc fetch --year {year} --all`"
+    )]
+    BulkInputMissing { year: usize, day: usize },
+
     #[error("Advent of Code request rate limit exceeded")]
     RateLimited,
 

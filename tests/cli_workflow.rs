@@ -491,6 +491,20 @@ fn initializes_registers_and_runs_solver() {
     assert_stdout_contains(&output, "synthetic-2025-02");
     assert_stdout_excludes(&output, "synthetic-2024-01");
 
+    // Broad execution only uses the prepared inputs.
+    let incomplete_cache = directory.path().join("incomplete-cache");
+    prepare_cache(&incomplete_cache);
+    cache_input(&incomplete_cache, 2025, 1, "synthetic-2025-01");
+    for command in ["run", "bench"] {
+        let output = aoc(
+            &root,
+            &incomplete_cache,
+            &[command, "--year", "2025", "--all"],
+        );
+        assert_failure(&output, "Missing cached input for 2025 / Day 02");
+    }
+    assert!(!incomplete_cache.join("download.lock").exists());
+
     // All registered editions.
     let output = aoc(&root, &cache, &["run", "--all"]);
 
@@ -1193,4 +1207,51 @@ enabled = true
     let report = command(&args);
     assert_success(&report);
     assert_eq!(String::from_utf8_lossy(&report.stderr), warning);
+}
+
+#[test]
+fn bulk_fetch_lists_missing_inputs_and_refuses_a_non_terminal() {
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    let cache = root.join("cache");
+    prepare_cache(&cache);
+    cache_input(&cache, 2025, 2, "cached-input");
+
+    let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    proxy.set_nonblocking(true).unwrap();
+    let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
+    let output = aoc_command(root, &cache)
+        .env("HTTPS_PROXY", &proxy_url)
+        .env("https_proxy", &proxy_url)
+        .args(["fetch", "--year", "2025", "--all"])
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    assert_stdout_contains(&output, "Missing inputs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("2025 / Day 01"));
+    assert!(stdout.contains("2025 / Day 03"));
+    assert!(!stdout.contains("2025 / Day 02"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("interactive terminal"), "{stderr}");
+    assert_eq!(
+        proxy.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert!(!cache.join("download.lock").exists());
+
+    let unverified_cache = root.join("unverified-cache");
+    let output = aoc_command(root, &unverified_cache)
+        .env("HTTPS_PROXY", &proxy_url)
+        .env("https_proxy", &proxy_url)
+        .args(["fetch", "--year", "2025", "--all"])
+        .output()
+        .unwrap();
+    assert_failure(&output, "aoc auth status --verify");
+    assert_eq!(
+        proxy.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert!(!unverified_cache.join("download.lock").exists());
 }

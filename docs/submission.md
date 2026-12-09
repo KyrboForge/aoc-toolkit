@@ -29,6 +29,11 @@ reconciliation make no Advent of Code requests. Runner-based submission
 requires cached input for the selected puzzle. If the cache is missing,
 run `aoc fetch` first or submit in your browser. The toolkit makes no
 HTTP request while preparing the answer or waiting for confirmation.
+Before a CLI POST, the toolkit checks that the current token and its local
+account binding still match the session used for review. A changed or
+unreadable session or binding requires a new review. The TUI resolves the
+session again for the send and rejects a different account ID. Its review
+currently does not detect replacement of the token for the same account.
 
 ## Local policy and history
 
@@ -130,13 +135,13 @@ coordinator lock or the shared spacing or backoff window is active.
 That refusal leaves submission history and the account cooldown unchanged.
 History reads the shared cooldown or unfinished request state from disk.
 
-A POST counts as not sent only when delivery can be ruled out: the coordinator
-refused to start it, or the HTTP client reports that the request could not be
-built or the connection was never established. Any other failure after that
-point, including a timeout or a dropped connection, is ambiguous: the
-reservation and hold stay until you check the puzzle page and reconcile. See
-[request recovery](responsible-automation.md#request-recovery) if the shared coordinator
-reports an unfinished request.
+A POST counts as not sent only when delivery can be ruled out. Examples
+include a failed session recheck, a coordinator refusal, or an HTTP client
+failure to build the request or establish the connection. A timeout or
+dropped connection after sending is ambiguous. The reservation and hold stay
+until you check the puzzle page and reconcile. See
+[request recovery](responsible-automation.md#request-recovery) if the shared
+coordinator reports an unfinished request.
 
 Submission resolves the bound session after the solver exits. The toolkit
 removes the session environment variable from solver subprocesses and does
@@ -148,19 +153,26 @@ permissions and can open project files itself.
 `LIVE_SUBMISSION_ENABLED` is `false` in every distributed, CI and release
 build. It is fixed at compile time, with no runtime flag, environment variable
 or configuration override. A maintainer can compile a local debug build for one
-controlled check, described in [maintainer live validation](live-validation.md).
+controlled check, described in [maintainer live validation](live-validation.md). The current
+decision and the conditions for enabling it are in the
+[activation plan](submission-activation.md).
 Enabling it for users needs a maintainer decision after the following, none of
 which this repository can show yet:
 
 - Maintainer verification of the privacy safeguards and their residual limits
   ([#64]) and the explicit go/no-go in [#61].
 - A review of the current Advent of Code rules and automation guidance.
-- A monitored maintainer contact in the User-Agent
-  (`AOC_TOOLKIT_MAINTAINER_CONTACT`) for release builds.
+- A monitored maintainer contact in the User-Agent for release builds.
+  The build can use `AOC_TOOLKIT_MAINTAINER_CONTACT` or an approved contact
+  configured in source.
 - Confirmation of the server behavior assumed below.
 
-Response classification and final-day handling have been checked with synthetic
-fixtures only, never against live responses. These assumptions are unverified:
+Offline process tests exercise the browser fallback, the CLI flag surface,
+and normal run, test, watch and benchmark workflows. Loopback fixtures
+exercise the submission lock across processes, restart-persistent
+cooldowns, single-request behavior, and star updates. These tests use
+synthetic data. Server response wording, final-day behavior, and the live
+submission workflow still require the maintainer's live validation.
 
 | Assumed response | Classified as |
 | --- | --- |

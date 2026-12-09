@@ -1,4 +1,4 @@
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -69,6 +69,17 @@ pub(super) fn serve_once_before_response(
                 if line == "\r\n" {
                     break;
                 }
+            }
+            if let Some(length) = request.lines().find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<u64>().unwrap())
+            }) {
+                assert_eq!(
+                    io::copy(&mut reader.take(length), &mut io::sink()).unwrap(),
+                    length,
+                    "Incomplete HTTP request body",
+                );
             }
         }
 
