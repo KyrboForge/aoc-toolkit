@@ -251,16 +251,18 @@ fn record_refuses_an_existing_lock_and_unknown_tapes() {
         assert!(!log.contains("unexpected tool execution"), "{log}");
         log
     };
-    let log = record(&["dashboard"]);
+    let log = record(&["hero"]);
     assert!(log.contains("could not acquire recording lock"), "{log}");
-    let log = record(&["dashboard", "../workflow"]);
+    let log = record(&["hero", "../workflow"]);
     assert!(log.contains("unknown tape: ../workflow"), "{log}");
 }
 
 #[test]
 fn tapes_guard_sandbox_entry_and_avoid_clipboard_commands() {
     for name in [
-        "dashboard",
+        "hero",
+        "watch",
+        "submit",
         "quickstart",
         "workflow",
         "benchmark",
@@ -291,6 +293,18 @@ fn tapes_guard_sandbox_entry_and_avoid_clipboard_commands() {
             );
         }
     }
+}
+
+#[test]
+fn submit_tape_never_confirms_the_browser_handoff() {
+    let tape = fs::read_to_string(demos().join("submit.tape")).unwrap();
+    let after_submit = tape.split("Type \"S\"").nth(1).expect("submit key");
+    assert!(
+        !after_submit
+            .lines()
+            .any(|line| line.trim_start().starts_with("Enter")),
+        "Enter would open the real browser"
+    );
 }
 
 #[test]

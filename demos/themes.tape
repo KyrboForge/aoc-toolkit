@@ -12,6 +12,7 @@ Hide
 Type "AOC_THEME=catppuccin aoc tui"
 Enter
 Wait+Screen /Dashboard/
+Sleep 700ms
 Tab
 Left@20ms 20
 Right@20ms 9
@@ -27,6 +28,7 @@ Hide
 Type "AOC_THEME=terminal aoc tui"
 Enter
 Wait+Screen /Dashboard/
+Sleep 700ms
 Tab
 Left@20ms 20
 Right@20ms 9
@@ -42,6 +44,7 @@ Hide
 Type "AOC_THEME=mono aoc tui"
 Enter
 Wait+Screen /Dashboard/
+Sleep 700ms
 Tab
 Left@20ms 20
 Right@20ms 9

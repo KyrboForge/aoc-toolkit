@@ -13,8 +13,9 @@ materials. Those materials are tracked in [issue #70](https://github.com/KyrboFo
   and obtain maintainer approval at the intended recording dimensions before
   recording final assets. Record the approved executable with the
   [VHS harness](../demos/README.md) and isolated synthetic fixtures.
-- Reproduce all five scenarios: dashboard hero (10–15s), quickstart (15–25s),
-  daily workflow (15–20s), benchmark (10–15s), and themes (5–10s). Show real
+- Reproduce every scenario: hero (10–15s), watch, benchmark (10–15s),
+  submit browser fallback, quickstart (15–25s), daily workflow (15–20s), and
+  themes (5–10s). Show real
   toolkit output. Use offline sample data for verified stars and any
   submission workflow shown. Demos must never access real credentials,
   caches, inputs, puzzle text, or answers.
