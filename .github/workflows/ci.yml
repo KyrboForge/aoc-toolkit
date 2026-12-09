@@ -2,8 +2,6 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
   workflow_call:
 
@@ -14,7 +12,18 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
 jobs:
   platform-matrix:
-    uses: KyrboForge/actions/.github/workflows/rust-platform-matrix.yml@0f59052b4081bf92d302ba630657258902a98e79 # main
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      platforms: ${{ steps.select.outputs.platforms }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: KyrboForge/actions/rust-change-detection@0f59052b4081bf92d302ba630657258902a98e79 # main
+        id: select
+      - uses: KyrboForge/actions/actionlint@0f59052b4081bf92d302ba630657258902a98e79 # main
 
   quality:
     name: Quality / ${{ matrix.check }}

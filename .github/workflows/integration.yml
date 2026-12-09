@@ -1,0 +1,30 @@
+name: Integration CI
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  integration:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: KyrboForge/actions/setup-rust@0f59052b4081bf92d302ba630657258902a98e79 # main
+        with:
+          cache-key: platform-ubuntu-26.04
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: cc9fcb7b41610ab581e810fcc2dc6d4d831f9732
+          path: .test-fixtures/runner-v1
+          persist-credentials: false
+      - run: cargo +stable fetch --locked --manifest-path .test-fixtures/runner-v1/Cargo.toml
+      - run: cargo +stable test-all
+        env:
+          AOC_TOOLKIT_LEGACY_RUNNER_PATH: ${{ github.workspace }}/.test-fixtures/runner-v1
