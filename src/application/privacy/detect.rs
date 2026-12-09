@@ -109,14 +109,16 @@ impl Detector {
     }
 
     pub fn content_rules(&self, blob: &[u8]) -> Vec<Rule> {
+        let decoded = decode_utf16_blob(blob);
+        let decoded = decoded.as_deref().map(str::as_bytes);
         let mut rules = Vec::new();
-        if self.matches_input(blob) {
+        if self.matches_input(blob) || decoded.is_some_and(|text| self.matches_input(text)) {
             rules.push(Rule::CachedInput);
         }
-        if self.matches_session(blob) {
+        if self.matches_session(blob) || decoded.is_some_and(|text| self.matches_session(text)) {
             rules.push(Rule::SessionCredential);
         }
-        if puzzle_prose(blob) {
+        if puzzle_prose(blob) || decoded.is_some_and(puzzle_prose) {
             rules.push(Rule::PuzzleProse);
         }
         rules
@@ -163,6 +165,20 @@ impl Detector {
         }
         false
     }
+}
+
+fn decode_utf16_blob(blob: &[u8]) -> Option<String> {
+    let (decode, bytes): (fn([u8; 2]) -> u16, _) = match blob {
+        [0xff, 0xfe, bytes @ ..] => (u16::from_le_bytes, bytes),
+        [0xfe, 0xff, bytes @ ..] => (u16::from_be_bytes, bytes),
+        _ => return None,
+    };
+    let units = bytes.as_chunks::<2>().0.iter().copied().map(decode);
+    Some(
+        char::decode_utf16(units)
+            .map(|character| character.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect(),
+    )
 }
 
 fn entries(path: &Path) -> io::Result<Option<fs::ReadDir>> {

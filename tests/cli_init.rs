@@ -1,6 +1,6 @@
 #![cfg(feature = "cli")]
 
-use std::process::Command;
+use std::{fs, process::Command};
 
 use tempfile::tempdir;
 
@@ -25,7 +25,14 @@ fn initializes_project_from_cli() {
     assert!(root.join("Cargo.toml").is_file());
     assert!(root.join("aoc.toml").is_file());
     assert!(root.join("src/main.rs").is_file());
-    assert!(root.join("AGENTS.md").is_file());
+    let agents = fs::read_to_string(root.join("AGENTS.md")).unwrap();
+    assert!(
+        agents
+            .lines()
+            .any(|line| line == "## Privacy and Advent of Code content")
+    );
+    let claude = fs::read_to_string(root.join("CLAUDE.md")).unwrap();
+    assert!(claude.lines().any(|line| line == "@AGENTS.md"));
 }
 
 #[test]
