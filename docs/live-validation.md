@@ -72,6 +72,8 @@ Stop if any of these is not true.
 - [ ] You picked **one puzzle part you solved yourself**, with an answer you
       have reason to believe is right, that your account has **not** submitted.
       Use a non-final day; Part 1 is simplest.
+- [ ] `AOC_TOOLKIT_CACHE_DIR` is unset in your shell, so the session, history
+      and the request state file in step 3 come from the platform cache.
 - [ ] You have a solution project with `[progress.readme] enabled = true`
       (see [progress](progress.md)) and `update_on_sync` not `false`.
 
@@ -99,8 +101,9 @@ Below, `aoc` means that binary, and `Y`, `D`, `P` are the chosen part.
 
 1. - [ ] `aoc auth status --verify` reports an authenticated session for the
      intended account.
-2. - [ ] `aoc progress --year Y --sync`, once. The part is not shown as earned.
-     Note the "last synced" timestamp.
+2. - [ ] Wait at least a minute after step 1 (the shared coordinator spaces
+     every request by 60 seconds), then run `aoc progress --year Y --sync`,
+     once. The part is not shown as earned. Note the "last synced" timestamp.
 3. - [ ] Note `next_progress_at` in the request state file:
      `~/Library/Caches/kyrboforge/aoc-toolkit/network/state.json` on macOS,
      `~/.cache/kyrboforge/aoc-toolkit/network/state.json` on Linux (under
