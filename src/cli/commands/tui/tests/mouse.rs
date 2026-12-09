@@ -444,7 +444,7 @@ fn benchmark_config_hit_regions_follow_wide_results_and_compact_form() {
     assert_eq!(picker.benchmark.run_focus, RunFocus::Warmup);
 
     let compact = screen(&mut picker, 50, 20);
-    let compact_iterations = find(&compact, "Iterations:");
+    let compact_iterations = find(&compact, "Iterations [100]");
     assert_ne!(large_iterations, compact_iterations);
     assert!(click(&mut picker, None, compact_iterations).is_none());
     assert_eq!(picker.benchmark.run_focus, RunFocus::Iterations);
@@ -453,7 +453,10 @@ fn benchmark_config_hit_regions_follow_wide_results_and_compact_form() {
     assert!(wide.contains("› Iterations [100]"), "{wide}");
     press(&mut picker, KeyCode::Char('e'));
     let editing = screen(&mut picker, 120, 38);
-    assert!(editing.contains("› Iterations [100_]"), "{editing}");
+    assert!(
+        editing.contains("› Iterations: [100] [editing]"),
+        "{editing}"
+    );
     assert!(
         !hits(&picker)
             .iter()

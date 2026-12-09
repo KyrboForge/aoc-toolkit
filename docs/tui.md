@@ -143,6 +143,20 @@ benchmark field.
 Demo mode and a running task make some actions unavailable; the palette says
 which and why.
 
+## Benchmark results
+
+After a benchmark, the Run tab shows the median parse and execution times and
+sample count for each measured part. The comparison line summarizes execution
+against the automatic per-part baseline. When no verdict is available, the
+line identifies the missing baseline or shows the comparability caveat.
+
+Press `d` or click **Details** for min, mean and max timings, exact deltas,
+all comparability caveats, recording status, run settings and diagnostics.
+Press `d` again to return to the overview. Open **History** (`h`), **Compare**
+(`c`) or **Trend** (`t`) for saved runs, baseline selection and timing trends.
+`Tab` cycles the part or trend series and `Shift+Tab` cycles it in reverse.
+See [benchmark workspace shortcuts](benchmark-history.md#workspace-keyboard-shortcuts).
+
 ## Mouse
 
 Mouse support is on by default and uses the left button and the wheel.

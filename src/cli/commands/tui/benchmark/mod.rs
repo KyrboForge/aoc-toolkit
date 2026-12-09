@@ -351,6 +351,7 @@ impl BenchmarkWorkspace {
         }
         if !same_puzzle {
             self.run_focus = RunFocus::Part;
+            self.result_details = false;
             self.result_scroll = 0;
             self.last_result = None;
             self.last_outcome_banner = None;
@@ -478,6 +479,7 @@ impl BenchmarkWorkspace {
         self.in_flight = None;
         self.last_outcome_banner = Some(RunOutcomeBanner::Completed);
         self.last_result = Some(result);
+        self.result_details = false;
         self.result_scroll = 0;
         // Only extend a window that exists; otherwise the first open reads it from disk.
         if let Some(record) = saved
@@ -640,6 +642,7 @@ impl BenchmarkWorkspace {
             KeyCode::Tab | KeyCode::Char('p') => {
                 self.config.part = self.config.part.next();
             }
+            KeyCode::BackTab => self.config.part = self.config.part.prev(),
             KeyCode::Left if self.run_focus == RunFocus::Part => {
                 self.config.part = self.config.part.prev();
             }
@@ -679,6 +682,10 @@ impl BenchmarkWorkspace {
             }
             KeyCode::Char('d') if self.last_result.is_some() => {
                 self.result_details = !self.result_details;
+                self.result_scroll = 0;
+                if self.result_details {
+                    self.run_focus = RunFocus::Result;
+                }
             }
             KeyCode::Char('s') | KeyCode::Enter => {
                 return self.start_from_form(task_busy, puzzle_runnable);
@@ -741,7 +748,7 @@ impl BenchmarkWorkspace {
             KeyCode::Tab | KeyCode::Right => {
                 self.history.part_filter = self.history.part_filter.next();
             }
-            KeyCode::Left => {
+            KeyCode::BackTab | KeyCode::Left => {
                 self.history.part_filter = self.history.part_filter.prev();
             }
             KeyCode::Up => self.history.move_selection(-1, filtered_ids.len()),
@@ -808,6 +815,10 @@ impl BenchmarkWorkspace {
                 self.compare.part_filter = self.compare.part_filter.next();
                 self.compare.scroll = 0;
             }
+            KeyCode::BackTab => {
+                self.compare.part_filter = self.compare.part_filter.prev();
+                self.compare.scroll = 0;
+            }
             KeyCode::Left | KeyCode::Char('[') => {
                 compare::cycle_baseline(&self.records, puzzle, &mut self.compare, -1);
             }
@@ -849,6 +860,10 @@ impl BenchmarkWorkspace {
             KeyCode::Esc | KeyCode::Backspace => self.tab = BenchmarkTab::Run,
             KeyCode::Tab => {
                 self.trend.selector.cycle_next();
+                self.trend.scroll = 0;
+            }
+            KeyCode::BackTab => {
+                self.trend.selector.cycle_prev();
                 self.trend.scroll = 0;
             }
             KeyCode::Char('p') => {
@@ -948,6 +963,7 @@ impl BenchmarkWorkspace {
             );
             self.last_outcome_banner = Some(RunOutcomeBanner::Completed);
             self.last_result = Some(result);
+            self.result_details = false;
             self.result_scroll = 0;
             return WorkspaceAction::Notice(
                 format!(
