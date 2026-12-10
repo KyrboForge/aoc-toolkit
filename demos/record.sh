@@ -1,22 +1,30 @@
 #!/usr/bin/env bash
 # Records the demo tapes. Usage: demos/record.sh [tape-name...]
-# Optional tools: vhs, ttyd, ffmpeg (see demos/README.md).
+# Requires vhs and ffmpeg; ttyd is optional (VHS 2.0 does not need it) and gifsicle
+# optimizes GIFs when installed (see demos/README.md). Nothing is uploaded.
 set -euo pipefail
 
-[ "$#" -gt 0 ] || set -- dashboard quickstart workflow benchmark themes
+# Without arguments, record only the published GIFs.
+[[ "$#" -gt 0 ]] || set -- hero benchmark workflow
 for name in "$@"; do
   case $name in
-    dashboard|quickstart|workflow|benchmark|themes) ;;
+    hero|benchmark|workflow|watch|submit|quickstart|tests|themes) ;;
     *) echo "record: unknown tape: $name" >&2; exit 1 ;;
   esac
 done
 
-for tool in vhs ttyd ffmpeg; do
+for tool in vhs ffmpeg; do
   command -v "$tool" >/dev/null 2>&1 || {
     echo "record: $tool is not installed, see demos/README.md" >&2
     exit 1
   }
 done
+
+have_gifsicle=true
+command -v gifsicle >/dev/null 2>&1 || {
+  have_gifsicle=false
+  echo "record: warning: gifsicle not found, GIFs are not optimized (brew install gifsicle)" >&2
+}
 
 toolkit=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd -P)
 cd "$toolkit"
@@ -51,4 +59,14 @@ for name in "$@"; do
     AOC_DEMO_DIR="$sandbox" vhs "demos/$name.tape"
   rm -rf -- "$sandbox"
   sandbox=
+  # Optimize every GIF the tape writes, deterministically, and report sizes.
+  while read -r _ gif; do
+    case $gif in *.gif) ;; *) continue ;; esac
+    before=$(wc -c <"$gif" | tr -d ' ')
+    if [[ "$have_gifsicle" = true ]]; then
+      gifsicle -O3 --lossy=80 --colors 128 --no-comments --no-names -o "$gif.opt" "$gif"
+      mv -- "$gif.opt" "$gif"
+    fi
+    echo "record: $gif $before -> $(wc -c <"$gif" | tr -d ' ') bytes"
+  done < <(grep '^Output ' "demos/$name.tape")
 done
