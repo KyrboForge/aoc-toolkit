@@ -5,7 +5,7 @@
 set -euo pipefail
 
 # Without arguments, record only the published GIFs.
-[ "$#" -gt 0 ] || set -- hero benchmark workflow
+[[ "$#" -gt 0 ]] || set -- hero benchmark workflow
 for name in "$@"; do
   case $name in
     hero|benchmark|workflow|watch|submit|quickstart|tests|themes) ;;
@@ -63,7 +63,7 @@ for name in "$@"; do
   while read -r _ gif; do
     case $gif in *.gif) ;; *) continue ;; esac
     before=$(wc -c <"$gif" | tr -d ' ')
-    if [ "$have_gifsicle" = true ]; then
+    if [[ "$have_gifsicle" = true ]]; then
       gifsicle -O3 --lossy=80 --colors 128 --no-comments --no-names -o "$gif.opt" "$gif"
       mv -- "$gif.opt" "$gif"
     fi
