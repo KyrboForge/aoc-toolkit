@@ -4,7 +4,7 @@ The package and executable share one SemVer version. A version tag (vX.Y.Z) must
 
 ## What is enforced and where
 
-Audited read-only on 2026-12-09. `tests/release_workflow_policy.rs` checks the structure of the checked-in release workflows (triggers, job `needs` chain, what `ci`, `build` and `verify-notices` execute, permissions, environments); its CI result is PENDING in the [release qualification](release-qualification.md). In the workflow files, `release.yml` triggers only on `v*` tags; only `publish-release` has `contents: write` and `id-token: write` and uses `environment: release`; *Prepare release* is dispatch-only, main-only and uses `environment: release-prepare`.
+Audited read-only on 2026-12-09. The repository-local Rust workflow policy tests were removed; automatic checks for these release-specific invariants are not currently provided by that test suite. In the workflow files, `release.yml` triggers only on `v*` tags; only `publish-release` has `contents: write` and `id-token: write` and uses `environment: release`; *Prepare release* is dispatch-only, main-only and uses `environment: release-prepare`.
 
 What these checks do not show: which workflow files can read the Release App key. The checked-in workflows reference it only in *Prepare release* and in the `update-homebrew-tap` job of `release.yml`, but that is a property of today's files, not an access control. See [Release App key](#release-app-key-capability-and-residual-risk).
 
@@ -19,7 +19,7 @@ What these checks do not show: which workflow files can read the Release App key
 | Draft first, crate second, GitHub release last; an existing release fails the run | `publish-release` job | ENFORCED |
 | Published releases cannot be changed | Immutable releases | ENFORCED |
 | Deployment tags `v*` (`release`) and branch `main` (`release-prepare`) | Environment policies | ENFORCED |
-| Least-privilege job permissions | Workflow files, pinned by `tests/release_workflow_policy.rs` | ENFORCED |
+| Least-privilege job permissions | Workflow files; static regression guard removed | CONFIGURED |
 | Required reviewers on `release` and `release-prepare` | Environment settings | MANUAL, not yet applied |
 | Administrator bypass of environment protections disabled | Environment settings | MANUAL, not yet applied |
 | Release App key readable only by the release jobs | Secret scope | NOT ENFORCED; PROPOSAL, see [below](#proposal-environment-scoped-release-app-key) |
