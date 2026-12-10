@@ -23,7 +23,8 @@ running execution's target or the watched puzzle.
 
 The header shows the current screen and session state from local data. The
 dashboard shows missing or unavailable sessions alongside its warnings.
-The status line reports active tasks and notices. Opening the TUI loads the
+The status line reports active tasks and notices that the screen does not
+already show. Opening the TUI loads the
 project registry through the local runner. Drawing a screen uses only data
 in memory.
 
@@ -35,13 +36,12 @@ configured, and `r` runs both parts when the solver and cached input are
 available. A day without an available project action can still be opened
 in Puzzles. The suggestion never submits an answer.
 
-Below the day, the season summary shows verified stars, days with both
-stars verified, days run, registered solvers, and unlocked, unfinished
-and unregistered counts. Stars and completed days come from the cached
-Advent of Code snapshot. `?` indicates unknown progress and `N+?` shows a
-known lower bound. Days run and outcomes such as **Ran OK** describe local
-execution. The calendar shows both kinds of progress, and recent executions
-and any active watch appear beside or below it.
+Below the day, one line summarizes verified stars, and another counts
+unfinished and unregistered puzzles. Stars come from the cached Advent of Code
+snapshot. A partial snapshot reads "At least N/T stars verified" and a missing
+one "Stars unknown"; both name `s` to sync. Outcomes such as **Ran OK**
+describe local execution. The calendar shows both kinds of progress, and recent
+executions and any active watch appear when there is something to show.
 
 Use the arrows or click a calendar tile to select a day. Enter opens it in
 Puzzles. `t` jumps to the latest puzzle and `s` syncs the year on screen.
@@ -55,33 +55,34 @@ the header. Open Support Advent of Code with `a` or from the palette.
 ### Puzzles and result cards
 
 Left / Right changes the year and Up / Down the day. Enter opens the day's
-parts, where Enter runs the selected part. A narrow terminal shows one of the
-two panels at a time.
+parts, where Enter runs the selected part. Wide terminals list the days in a
+rail beside the parts; narrower ones show a horizontal day strip above them.
 
-The parts panel shows one card per part, titled with the exact puzzle and part
-(for example `2025 / Day 02 · Part 1`). The answer is the main content, shown as
-the solver returned it and wrapped rather than truncated. Above it sit the
-execution status (for example Running, Ran OK, Panicked, Run failed or
-Cancelled); below it the measured duration, the verified star (earned, not
-earned or unknown) and, when tests ran, "Tests passed" or "Tests failed".
-Cards sit side by side when wide, stack when there is height, and otherwise
-show the selected part only. `1` / `2` copy a part's answer and `c` copies the
-selected or only available one. `d` reopens the result or diagnostics.
+A title line names the day, its input cache and its solver. Each part has a
+`PART 1` / `PART 2` card with the verified star (earned, no star or unknown) at
+the top right, then the answer as the solver returned it, the measured duration
+and, when tests ran, "Tests passed" or "Tests failed". Cards sit side by side
+when wide, stack when there is height, and otherwise show the selected part
+only. An answer shows at most three rows; `+N rows` marks the rest, and `d`
+opens the full text. `1` / `2` copy a part's answer and `c` copies the selected
+or only available one.
+
+A successful run or rerun updates the cards in place. A panicked, failed or
+cancelled one opens the result view with its diagnostics. Below the cards,
+`LAST RUN` reports the latest attempt with `l` for logs. After a failure it also
+offers `R` to retry and `d` for details. The row of actions runs, tests, watches, benchmarks, opens the
+puzzle or submits, as available.
 
 A failed, cancelled, panicked or compile-failed attempt leaves the last
 successful answer and time for each affected part visible, marked `STALE` and
 named by the run it came from ("From run #3"). A stale answer is never current:
 it is not prefilled for submission and the card shows "No prefill". If only one
-part fails in a both-parts run, the other part shows its fresh result. A
-compact strip under the cards shows the latest attempt with its first few
-diagnostic lines and `d` for the full text; in the result view `R` reruns, and
-`R` and `l` use the displayed attempt's target. The status bar carries the single
-status chip: `READY` appears only when the latest attempt did not fail, and a
-failed, cancelled or panicked attempt shows its own red or yellow chip instead.
-The result view scrolls through the latest attempt's outcome, diagnostics and
-any retained answers. "Ran OK" and "Tests passed" describe local execution.
-Verified stars come from Advent of Code. The data model records one duration per
-part; no separate parse or setup timing is shown.
+part fails in a both-parts run, the other part shows its fresh result. In the
+result view `R` reruns, and `R` and `l` use the displayed attempt's target. The
+result view lists each part's outcome and answer first, then diagnostics. "Ran
+OK" and "Tests passed" describe local execution. Verified stars come from Advent
+of Code. The data model records one duration per part; no separate parse or
+setup timing is shown.
 
 Registry loading and solver runs use the configured local Cargo runner on a
 background worker. Cancellation stops the active Cargo process tree during
@@ -354,9 +355,9 @@ puzzle picker lists each day's solver status and star slots.
 | --- | --- | --- |
 | Earned | ★ | `*` |
 | Missing in cached snapshot | ☆ | `-` |
-| Unknown for that day or edition | ? | `?` |
+| Unknown for that day or edition | · | `.` |
 
-A successful local run counts toward days run. Only the cached Advent of Code
+A successful local run marks the day as run. Only the cached Advent of Code
 snapshot supplies verified stars, so a local run can have two unknown star
 slots. Press `s` from the dashboard or puzzle picker in a project to request a
 refresh.

@@ -71,8 +71,8 @@ fn result_cards_keep_answers_intact_and_copyable() {
     press(&mut picker, KeyCode::Enter);
 
     let wide = screen(&mut picker, 120, 30);
-    let titles = wide.lines().find(|line| line.contains("Part 1"));
-    assert!(titles.unwrap().contains("Part 2"), "{wide}");
+    let titles = wide.lines().find(|line| line.contains("PART 1"));
+    assert!(titles.unwrap().contains("PART 2"), "{wide}");
     for expected in [
         "Ran OK",
         "żółć 🎄",
@@ -89,9 +89,9 @@ fn result_cards_keep_answers_intact_and_copyable() {
     );
 
     let stacked = screen(&mut picker, 60, 30);
-    let titles = stacked.lines().find(|line| line.contains("Part 1"));
-    assert!(!titles.unwrap().contains("Part 2"), "{stacked}");
-    assert!(stacked.contains("Part 2"), "{stacked}");
+    let titles = stacked.lines().find(|line| line.contains("PART 1"));
+    assert!(!titles.unwrap().contains("PART 2"), "{stacked}");
+    assert!(stacked.contains("PART 2"), "{stacked}");
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn cancelled_and_failed_attempts_keep_earlier_results_in_a_bounded_history() {
     }));
     let frame = screen(&mut picker, 120, 30);
     assert!(
-        frame.contains("Part 1") && frame.contains("Cancelled") && frame.contains("STALE"),
+        frame.contains("PART 1") && frame.contains("Cancelled") && frame.contains("STALE"),
         "{frame}"
     );
     assert!(frame.contains("kept answer"), "{frame}");
@@ -116,7 +116,7 @@ fn cancelled_and_failed_attempts_keep_earlier_results_in_a_bounded_history() {
     press(&mut picker, KeyCode::Esc);
     let frame = screen(&mut picker, 120, 30);
     assert!(
-        frame.contains("Part 2") && frame.contains("Run failed") && frame.contains("STALE"),
+        frame.contains("PART 2") && frame.contains("Run failed") && frame.contains("STALE"),
         "{frame}"
     );
     assert!(frame.contains("kept answer"), "{frame}");
@@ -235,7 +235,6 @@ fn dashboard_and_workspace_fit_every_size_and_theme() {
             press(&mut picker, KeyCode::Tab);
             let dashboard = screen(&mut picker, width, height);
             press(&mut picker, KeyCode::Tab);
-            assert!(dashboard.contains("12/12 unlocked"), "{dashboard}");
             if width >= 80 {
                 assert!(workspace.contains("first"), "{workspace}");
                 assert!(dashboard.contains("DECEMBER 2025"), "{dashboard}");
@@ -253,7 +252,8 @@ fn dashboard_marks_unknown_stars_and_syncs_the_shown_year() {
     let mut picker = dashboard();
     picker.year = 2015;
     let frame = screen(&mut picker, 120, 30);
-    assert!(frame.contains("?/"), "{frame}");
+    assert!(frame.contains("Stars unknown"), "{frame}");
+    assert!(frame.contains("s Sync verified stars"), "{frame}");
     assert!(matches!(
         press(&mut picker, KeyCode::Char('s')),
         Some(Request::Sync(2015))
@@ -310,10 +310,11 @@ fn season_tiles_cover_both_edition_lengths_and_use_focus_tokens() {
         .find_map(|(area, hit)| (*hit == Hit::Part(0)).then_some(area))
         .unwrap();
     let buffer = terminal.backend().buffer();
-    assert_eq!(
-        Some(buffer[(focused.x, focused.y)].fg),
-        picker.theme.focused_border.fg
-    );
+    let marker = focused
+        .positions()
+        .find(|&cell| buffer[cell].symbol() == "›")
+        .expect("the focused card is marked");
+    assert_eq!(Some(buffer[marker].fg), picker.theme.focused_border.fg);
 }
 
 #[test]
@@ -328,9 +329,11 @@ fn partial_verified_progress_stays_a_lower_bound() {
     };
     stars.insert(2025, StarSnapshot::new(2025, 1, vec![2, 1]).unwrap());
     let partial = screen(&mut picker, 120, 38);
-    assert!(partial.contains("3+?/24"), "{partial}");
-    assert!(partial.contains("1+?/12"), "{partial}");
-    assert!(partial.contains("Partial snapshot"), "{partial}");
+    assert!(
+        partial.contains("At least 3/24 stars verified"),
+        "{partial}"
+    );
+    assert!(partial.contains("s Sync"), "{partial}");
     assert!(!partial.contains('█'), "{partial}");
 
     let Some(ProjectData {
@@ -342,14 +345,8 @@ fn partial_verified_progress_stays_a_lower_bound() {
     };
     stars.clear();
     let unknown = screen(&mut picker, 120, 38);
-    assert!(
-        unknown.contains("?/24") && unknown.contains("?/12"),
-        "{unknown}"
-    );
-    assert!(
-        unknown.contains("Unknown / No cached snapshot"),
-        "{unknown}"
-    );
+    assert!(unknown.contains("Stars unknown"), "{unknown}");
+    assert!(!unknown.contains("stars verified"), "{unknown}");
     assert!(!unknown.contains('█'), "{unknown}");
 }
 
@@ -487,14 +484,12 @@ fn dashboard_counts_only_unlocked_days_and_combines_local_and_verified_completio
     }
     let wide = screen(&mut picker, 120, 38);
     assert!(wide.contains("2 unfinished · 2 unregistered"), "{wide}");
-    assert!(wide.contains("6/12 unlocked"), "{wide}");
     picker.theme = super::ascii_theme();
     let compact = screen(&mut picker, 50, 20);
     assert!(
         compact.contains("2 unfinished . 2 unregistered"),
         "{compact}"
     );
-    assert!(compact.contains("6/12 unlocked"), "{compact}");
 }
 
 #[test]
@@ -503,14 +498,8 @@ fn dashboard_puts_the_selected_action_before_progress_at_every_size() {
     for (width, height) in [(50, 20), (80, 24), (100, 30), (120, 38), (200, 50)] {
         let frame = screen(&mut picker, width, height);
         let row = |text| frame.lines().position(|line| line.contains(text)).unwrap();
-        assert!(row("r Run day 12") < row("VERIFIED STARS"), "{frame}");
-        for label in [
-            "12/24",
-            "0/12",
-            "Days run 0",
-            "11 unregistered",
-            "1 unfinished",
-        ] {
+        assert!(row("r Run day 12") < row("stars verified"), "{frame}");
+        for label in ["12/24", "11 unregistered", "1 unfinished"] {
             assert!(frame.contains(label), "{width}x{height}: {label}\n{frame}");
         }
         let footer = frame.lines().last().unwrap();

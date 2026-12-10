@@ -279,6 +279,7 @@ fn watched_run_keeps_result_for_another_part_open() {
     press(&mut picker, KeyCode::Up);
     let manual = press(&mut picker, KeyCode::Enter).unwrap();
     finish_run(&mut picker, manual, "synthetic manual result");
+    press(&mut picker, KeyCode::Char('d'));
     assert!(screen(&mut picker, 80, 20).contains("synthetic manual result"));
 
     change(&mut picker, None);

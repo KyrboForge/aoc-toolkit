@@ -93,6 +93,7 @@ fn dashboard_retries_the_last_test_after_a_run() {
 fn rerun_uses_the_displayed_run_instead_of_the_latest_request() {
     let mut picker = loaded_picker();
     show_solver_result(&mut picker, 2, [Some("fixture"), None]);
+    press(&mut picker, KeyCode::Char('d'));
     picker.started(&Request::Run(PUZZLE, Some(2)));
     assert!(matches!(
         press(&mut picker, RERUN),

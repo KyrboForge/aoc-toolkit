@@ -4,6 +4,7 @@ use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::text::Span;
 
 use super::{ascii_theme, loaded_picker, press, screen};
 use crate::application::run::{
@@ -146,9 +147,10 @@ fn answer_and_exact_puzzle_are_visible_at_every_size() {
             output.contains("synthetic alpha"),
             "{width}x{height}\n{output}"
         );
-        assert!(output.contains("READY"), "{width}x{height}\n{output}");
+        assert!(output.contains("Ran OK"), "{width}x{height}\n{output}");
+        assert!(output.contains("Day 12"), "{width}x{height}\n{output}");
         if width >= 100 {
-            assert!(output.contains("2025 / Day 12 · Part 1"), "{output}");
+            assert!(output.contains("PART 1"), "{output}");
             assert!(output.contains("synthetic beta"), "{output}");
         }
     }
@@ -210,7 +212,7 @@ fn failures_keep_the_last_good_answer_stale_and_never_ready() {
             );
             assert!(output.contains(label), "{kind} {width}x{height}\n{output}");
             assert!(
-                !output.contains("READY"),
+                !output.contains("Ran OK"),
                 "{kind} {width}x{height}\n{output}"
             );
             assert!(!output.contains("Stale result from"), "{output}");
@@ -228,14 +230,14 @@ fn status_is_stated_once_beside_the_notice() {
     let output = screen(&mut picker, 100, 30);
     let status = output
         .lines()
-        .find(|line| line.contains("Run failed ·") || line.contains("R Retry"))
+        .find(|line| line.contains("R Retry"))
         .unwrap();
     assert_eq!(status.matches("Run failed").count(), 1, "{status}");
     assert!(status.contains("R Retry"), "{status}");
 }
 
 #[test]
-fn recovery_restores_ready_and_clears_stale() {
+fn recovery_restores_success_and_clears_stale() {
     let mut picker = loaded_picker();
     success(&mut picker);
     fail(&mut picker, "panic");
@@ -248,7 +250,7 @@ fn recovery_restores_ready_and_clears_stale() {
     press(&mut picker, KeyCode::Esc);
     let output = screen(&mut picker, 100, 30);
     assert!(
-        output.contains("READY") && output.contains("fixed alpha"),
+        output.contains("Ran OK") && output.contains("fixed alpha"),
         "{output}"
     );
     assert!(!output.contains("STALE"), "{output}");
@@ -272,7 +274,7 @@ fn one_failing_part_of_a_both_parts_run_stays_local() {
         "{output}"
     );
     assert_eq!(output.matches("STALE").count(), 1, "{output}");
-    assert!(!output.contains("READY"), "{output}");
+    assert!(!output.contains("Ran OK"), "{output}");
     // A run with a panicking sibling is not a valid whole run, so nothing is prefilled.
     assert!(picker.prefill(PUZZLE, 1, None).is_none());
     assert!(picker.prefill(PUZZLE, 2, None).is_none());
@@ -384,7 +386,7 @@ fn ascii_theme_states_stay_plain_and_readable() {
             output.contains("STALE") && output.contains("synthetic alpha"),
             "{output}"
         );
-        assert!(!output.contains("READY"), "{output}");
+        assert!(!output.contains("Ran OK"), "{output}");
     }
 }
 
@@ -401,4 +403,110 @@ fn resize_focus_and_escape_keep_the_answer_reachable() {
     press(&mut picker, KeyCode::Esc);
     assert!(screen(&mut picker, 100, 30).contains("synthetic alpha"));
     let _ = before;
+}
+
+/// `loaded_picker` after launching a run, as the app does before results arrive.
+fn launched() -> Picker {
+    let mut picker = loaded_picker();
+    picker.last_target = Request::Run(PUZZLE, None).target();
+    picker
+}
+
+#[test]
+fn successful_run_and_rerun_stay_in_the_workspace() {
+    let mut picker = launched();
+    for _ in 0..2 {
+        let parts = [Part::Answer("synthetic alpha"), Part::Answer("beta")];
+        run(&mut picker, None, parts, "");
+        assert!(picker.result_view.is_none());
+        let output = screen(&mut picker, 100, 30);
+        assert!(output.contains("LAST RUN"), "{output}");
+        assert!(!output.contains("R Retry"), "{output}");
+        let compact = screen(&mut picker, 50, 20);
+        assert!(compact.contains("1 Copy"), "{compact}");
+        assert!(compact.contains("2 Copy"), "{compact}");
+        assert!(matches!(
+            press(&mut picker, KeyCode::Char('R')),
+            Some(Request::Run(PUZZLE, None))
+        ));
+    }
+}
+
+#[test]
+fn cards_sit_side_by_side_when_wide_and_stack_otherwise() {
+    for (width, height) in [(50, 20), (80, 24), (100, 30), (120, 38), (200, 50)] {
+        let mut picker = launched();
+        success(&mut picker);
+        let output = screen(&mut picker, width, height);
+        let row = |needle| output.lines().position(|line| line.contains(needle));
+        let size = format!("{width}x{height}\n{output}");
+        assert!(output.contains("synthetic alpha"), "{size}");
+        assert!(output.contains("synthetic beta"), "{size}");
+        assert!(output.contains("LAST RUN"), "{size}");
+        assert_eq!(row("PART 1") == row("PART 2"), width >= 100, "{size}");
+    }
+}
+
+#[test]
+fn clipped_multiline_answers_announce_the_rest_and_open_it() {
+    let mut picker = loaded_picker();
+    let parts = [
+        Part::Answer("row1\nrow2\nrow3\nrow4\nrow5\nrow6"),
+        Part::Answer("beta"),
+    ];
+    run(&mut picker, None, parts, "");
+    let output = screen(&mut picker, 120, 38);
+    assert!(output.contains("+3 rows"), "{output}");
+    assert!(!output.contains("row6"), "{output}");
+    click(&mut picker, "d More", |_| false);
+    let details = screen(&mut picker, 120, 38);
+    assert!(details.contains("row6"), "{details}");
+}
+
+#[test]
+fn last_run_chips_dispatch_in_wide_and_compact_layouts() {
+    for (width, height) in [(50, 20), (120, 38)] {
+        let mut picker = launched();
+        run(&mut picker, None, [Part::Panic, Part::Panic], "");
+        press(&mut picker, KeyCode::Esc);
+        let click_at = |picker: &mut Picker, needle: &str| {
+            let output = screen(picker, width, height);
+            let (row, line) = output
+                .lines()
+                .enumerate()
+                .find(|(_, line)| line.contains(needle))
+                .unwrap_or_else(|| panic!("{needle} not on screen:\n{output}"));
+            let column = Span::raw(&line[..line.find(needle).unwrap()]).width();
+            let down = MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: u16::try_from(column).unwrap(),
+                row: u16::try_from(row).unwrap(),
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            };
+            mouse::dispatch(picker, None, down, Instant::now(), |_| false)
+        };
+        assert!(matches!(
+            click_at(&mut picker, "R Retry"),
+            crate::cli::commands::tui::Flow::Continue(Some(Request::Run(PUZZLE, None)))
+        ));
+        click_at(&mut picker, "d Details");
+        assert!(picker.result_view.is_some(), "{width}x{height}");
+    }
+}
+
+#[test]
+fn star_states_are_named_not_just_coloured() {
+    for ascii in [false, true] {
+        let mut picker = loaded_picker();
+        if ascii {
+            picker.theme = ascii_theme();
+        }
+        let output = screen(&mut picker, 120, 38);
+        assert!(output.contains("Star earned"), "{output}");
+        assert!(output.contains("No star"), "{output}");
+        picker.demo = true;
+        let unknown = screen(&mut picker, 120, 38);
+        assert!(unknown.contains("Star unknown"), "{unknown}");
+        assert!(!unknown.contains("Star earned"), "{unknown}");
+    }
 }

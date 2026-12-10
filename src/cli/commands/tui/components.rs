@@ -57,7 +57,6 @@ pub(super) enum Status {
     Running,
     Warning,
     Error,
-    Info,
 }
 
 pub(super) fn status_chip(theme: Theme, status: Status, label: &str) -> Span<'static> {
@@ -66,7 +65,6 @@ pub(super) fn status_chip(theme: Theme, status: Status, label: &str) -> Span<'st
         Status::Running => (theme.icons.busy, theme.surfaces.info_fill),
         Status::Warning => ("!", theme.surfaces.warning_fill),
         Status::Error => (theme.icons.panicked, theme.surfaces.error_fill),
-        Status::Info => (theme.icons.available, theme.surfaces.info_fill),
     };
     Span::styled(format!(" {symbol} {label} "), tone.bold())
 }
