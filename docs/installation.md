@@ -26,7 +26,7 @@ brew install KyrboForge/tap/aoc-toolkit
 curl -fsSL https://raw.githubusercontent.com/KyrboForge/aoc-toolkit/main/install.sh | sh
 ```
 
-The installer downloads the latest stable release for your architecture, checks the companion SHA-256 manifest and installs `aoc` into `~/.local/bin` by default. It does not use sudo, edit shell startup files, or change project files. Use `--prerelease` (requires `jq`) to select the newest published release including prereleases, `--version <version>` to select an exact tag (with or without `v`), `--bin-dir <directory>` to choose a destination, or `--force` to replace an existing executable. These options follow `sh -s --` when piping the script. `--help` lists the options. Without a stable release, use `--prerelease` or an explicit version.
+The installer downloads the latest stable release for your architecture, checks the companion SHA-256 manifest and installs `aoc` into `~/.local/bin` by default. It does not use sudo, edit shell startup files, or change project files. Use `--prerelease` (requires `jq`) to select the newest published release including prereleases, `--version <version>` to select an exact tag (with or without `v`), `--bin-dir <directory>` to choose a destination, or `--force` to replace an existing regular executable. These options follow `sh -s --` when piping the script. `--help` lists the options. Without a stable release, use `--prerelease` or an explicit version.
 
 To inspect the installer before execution:
 

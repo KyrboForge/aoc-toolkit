@@ -85,13 +85,14 @@ main() {
         case "$version" in *-*) fail 'No stable release found; use --prerelease or --version' ;; esac
     fi
     case "$version" in v*) ;; *) version="v$version" ;; esac
+    case "$version" in *[!A-Za-z0-9.-]*) fail 'Invalid release tag' ;; esac
     printf '%s\n' "$version" | LC_ALL=C grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$' ||
         fail 'Invalid release tag'
 
     dest="$bin_dir/aoc"
     [ ! -L "$dest" ] && [ ! -d "$dest" ] || fail "Refusing to replace a symlink or directory: $dest"
     if [ -e "$dest" ]; then
-        [ -f "$dest" ] && [ "$force" = true ] || fail "Already exists: $dest (use --force to replace a regular file)"
+        [ -f "$dest" ] && [ -x "$dest" ] && [ "$force" = true ] || fail "Already exists: $dest (use --force to replace a regular executable)"
     fi
 
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/aoc-install.XXXXXX")
@@ -124,10 +125,12 @@ main() {
     [ -s "$staged" ] || fail 'Empty binary'
     chmod 755 "$staged"
     # Check runtime compatibility before replacing an existing installation.
-    "$staged" --version || fail 'Binary cannot run on this system; see installation guide'
+    reported=$("$staged" --version) || fail 'Binary cannot run on this system; see installation guide'
+    case "$reported" in *" ${version#v}") ;; *) fail 'Binary version does not match the selected release' ;; esac
+    printf '%s\n' "$reported"
     [ ! -L "$dest" ] && [ ! -d "$dest" ] || fail "Destination changed: $dest"
     if [ -e "$dest" ]; then
-        [ -f "$dest" ] && [ "$force" = true ] || fail "Destination changed: $dest"
+        [ -f "$dest" ] && [ -x "$dest" ] && [ "$force" = true ] || fail "Destination changed: $dest"
     fi
     mv -f -- "$staged" "$dest"
     staged=

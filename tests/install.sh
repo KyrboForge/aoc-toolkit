@@ -57,6 +57,12 @@ printf 'corrupt' >> "$tmp/dist/$asset"
 reject --version v1.2.3 --force
 cmp "$tmp/bin/aoc" "$tmp/original"
 reject --version '../invalid'
+reject --version 'v1.2.3
+../invalid'
+rm "$tmp/bin/aoc"
+printf 'not an executable\n' > "$tmp/bin/aoc"
+reject --force
+[ "$(cat "$tmp/bin/aoc")" = "not an executable" ]
 rm "$tmp/bin/aoc"
 ln -s "$tmp/original" "$tmp/bin/aoc"
 reject --force
