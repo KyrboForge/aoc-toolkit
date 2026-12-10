@@ -30,7 +30,7 @@ aoc run --year 2025 --all        # All registered days in that edition (cached i
 aoc run --all                   # All registered solutions (cached inputs only)
 ```
 
-Use `-y`, `-d`, and `-p` as short forms. `--all` conflicts with `--day` and `--part`. Combining an explicit year with a part also requires a day. The CLI prepares inputs before starting execution and saves reported [local outcomes](progress.md#local-progress). Live submission is disabled. See [Answer submission](submission.md) for the behavior of `--submit`.
+Use `-y`, `-d`, and `-p` as short forms. `--all` conflicts with `--day` and `--part`. Combining an explicit year with a part also requires a day. The CLI prepares inputs before starting execution and saves reported [local outcomes](progress.md#local-progress). Only `--submit` can send an answer, after an interactive confirmation. See [Answer submission](submission.md).
 
 A selection of several days (`--all`) uses cached inputs only on `main`: it never downloads, and fails with an error naming the first missing day. Run `aoc fetch` first. A single selected day may still download a missing input once, subject to the [request limits](responsible-automation.md#caching-and-request-limits). Release `0.1.0-beta.1` prepared missing inputs for multi-day selections sequentially; that behavior changed on `main` and ships in the next release.
 

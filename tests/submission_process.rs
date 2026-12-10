@@ -71,8 +71,18 @@ fn assert_exit(output: &Output, code: i32) {
     );
 }
 
+/// Release builds (every official distribution) include live submission and require
+/// a terminal; debug builds are closed. Neither may send anything here.
 #[test]
-fn closed_gate_exits_one_with_browser_fallback_and_no_request() {
+fn non_interactive_submission_exits_one_without_a_request() {
+    let expected: &[&str] = if cfg!(debug_assertions) {
+        &[
+            "Live submission is unavailable",
+            "https://adventofcode.com/2025/day/1",
+        ]
+    } else {
+        &["interactive stdin and stdout"]
+    };
     let sandbox = Sandbox::new();
     for lead in [
         &["submit", "--answer", ANSWER][..],
@@ -84,11 +94,7 @@ fn closed_gate_exits_one_with_browser_fallback_and_no_request() {
         assert_eq!(output.stdout, [0u8; 0]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains("Live submission is unavailable"),
-            "{stderr}"
-        );
-        assert!(
-            stderr.contains("https://adventofcode.com/2025/day/1"),
+            expected.iter().all(|text| stderr.contains(text)),
             "{stderr}"
         );
         assert!(
