@@ -17,6 +17,11 @@ if [[ "${AOC_DEMO_SETUP_PID:-}" != "$$" ]]; then
       clean_env+=("$name=${!name}")
     fi
   done
+  # Preserve only an absolute coverage output path when running an instrumented
+  # test binary. Otherwise LLVM writes nondeterministic .profraw files in the demo.
+  if [[ "${LLVM_PROFILE_FILE:-}" = /* ]]; then
+    clean_env+=("LLVM_PROFILE_FILE=$LLVM_PROFILE_FILE")
+  fi
   exec env -i "${clean_env[@]}" /bin/bash "$0" "$@"
 fi
 unset AOC_DEMO_SETUP_PID
