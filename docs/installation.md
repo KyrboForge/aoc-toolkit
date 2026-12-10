@@ -1,14 +1,16 @@
 # Installation and upgrades
 
-The latest published release is **0.1.0-beta.1**, a prerelease. Pin the version when installing from Cargo. See [GitHub Releases](https://github.com/KyrboForge/aoc-toolkit/releases) for release notes.
+See [GitHub Releases](https://github.com/KyrboForge/aoc-toolkit/releases) for stable releases, release candidates and release notes. The shell installer and Cargo select stable releases by default; prereleases require an explicit choice.
 
 ## Cargo
 
 With a current stable Rust toolchain and Cargo:
 
 ```sh
-cargo install aoc-toolkit --version 0.1.0-beta.1 --locked
+cargo install aoc-toolkit --locked
 ```
+
+For prereleases, add `--version <version>` with a version listed on [crates.io](https://crates.io/crates/aoc-toolkit).
 
 ## Homebrew
 
@@ -18,9 +20,27 @@ The formula is available for macOS:
 brew install KyrboForge/tap/aoc-toolkit
 ```
 
+## Shell installer (macOS and Linux)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/KyrboForge/aoc-toolkit/main/install.sh | sh
+```
+
+The installer downloads the latest stable release for your architecture, checks the companion SHA-256 manifest and installs `aoc` into `~/.local/bin` by default. It does not use sudo, edit shell startup files, or change project files. Use `--prerelease` (requires `jq`) to select the newest published release including prereleases, `--version <version>` to select an exact tag (with or without `v`), `--bin-dir <directory>` to choose a destination, or `--force` to replace an existing executable. These options follow `sh -s --` when piping the script. `--help` lists the options. Without a stable release, use `--prerelease` or an explicit version.
+
+To inspect the installer before execution:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/KyrboForge/aoc-toolkit/main/install.sh -o install-aoc.sh
+less install-aoc.sh
+sh install-aoc.sh
+```
+
+The checksum protects against corruption or mismatched downloads; it is not an independent signature. Trust the repository and release publisher. The same binary compatibility limits described below apply. If the installed directory is not on `PATH`, add it using your shell configuration. Use the same installation method for upgrades; do not overwrite a Homebrew-managed or Cargo-managed executable with the shell installer.
+
 ## Prebuilt binaries
 
-Download the archive for your system and its companion `.sha256` file from the [v0.1.0-beta.1 release](https://github.com/KyrboForge/aoc-toolkit/releases/tag/v0.1.0-beta.1). Verify the archive against the checksum, extract it, and put the executable on your `PATH`.
+Download the archive for your system and its companion `.sha256` file from the [chosen release](https://github.com/KyrboForge/aoc-toolkit/releases). Verify the archive against the checksum, extract it, and put the executable on your `PATH`.
 
 | System | Published archives | Format |
 | --- | --- | --- |
@@ -28,7 +48,7 @@ Download the archive for your system and its companion `.sha256` file from the [
 | Linux | `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu` | `.tar.gz` |
 | Windows | `x86_64-pc-windows-msvc` (supported), `aarch64-pc-windows-msvc` (published, unsupported) | `.zip` |
 
-Archives use the name `aoc-toolkit-v0.1.0-beta.1-<target>` followed by the archive extension. Linux builds target GNU libc. macOS binaries lack notarization and Windows binaries lack signing. Windows ARM64 is not a supported release target: its archive is published, but nothing promises it works. See [language and platform support](language-support.md) and [credential backend verification](authentication.md#credential-backends).
+Archives use the name `aoc-toolkit-v<version>-<target>` followed by the archive extension. Linux builds target GNU libc. macOS binaries lack notarization and Windows binaries lack signing. Windows ARM64 is not a supported release target: its archive is published, but nothing promises it works. See [language and platform support](language-support.md) and [credential backend verification](authentication.md#credential-backends).
 
 ### Binary compatibility floors
 

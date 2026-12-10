@@ -34,13 +34,41 @@
 
 ## Install and quickstart
 
-The published version is **0.1.0-beta.1**, a pre-release. Install with Cargo or choose a [prebuilt binary](https://github.com/KyrboForge/aoc-toolkit/releases/tag/v0.1.0-beta.1).
+Choose one installation method. See [GitHub Releases](https://github.com/KyrboForge/aoc-toolkit/releases) for stable releases and release candidates.
+
+### Homebrew (macOS)
 
 ```sh
-cargo install aoc-toolkit --version 0.1.0-beta.1 --locked
+brew install KyrboForge/tap/aoc-toolkit
 ```
 
-On macOS, you can also run `brew install KyrboForge/tap/aoc-toolkit`. Running Rust solutions requires Rust and Cargo with any installation method. [Install and upgrade guide](https://github.com/KyrboForge/aoc-toolkit/blob/main/docs/installation.md)
+### Shell installer (macOS and Linux)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/KyrboForge/aoc-toolkit/main/install.sh | sh
+```
+
+Downloads a prebuilt binary, verifies its SHA-256 checksum and installs it into `~/.local/bin` without sudo. The default selects the latest stable release. Until a stable release is available, pass `--prerelease` (requires `jq`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/KyrboForge/aoc-toolkit/main/install.sh | sh -s -- --prerelease
+```
+
+Prefer to inspect a script before running it? [Read install.sh](https://github.com/KyrboForge/aoc-toolkit/blob/main/install.sh) or download it and run it locally.
+
+### Cargo (all supported platforms)
+
+```sh
+cargo install aoc-toolkit --locked
+```
+
+For a prerelease, add `--version <version>` using a version listed on [crates.io](https://crates.io/crates/aoc-toolkit). Cargo's default selects a stable version.
+
+### Manual download (including Windows)
+
+Choose your platform's archive and checksum from [GitHub Releases](https://github.com/KyrboForge/aoc-toolkit/releases). Running Rust solutions requires Rust and Cargo with any installation method. [Install and upgrade guide](https://github.com/KyrboForge/aoc-toolkit/blob/main/docs/installation.md)
+
+### Quickstart
 
 Try `aoc tui --demo` to explore sample data offline. To start a Rust solution project, scaffold an unlocked puzzle.
 
