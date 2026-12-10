@@ -1308,7 +1308,9 @@ impl Picker {
         let Target { puzzle, part, .. } = target;
         if matches!(self.result_view, Some(ResultView::Run(shown, selection))
             if (shown, selection) == (puzzle, part))
+            // Success updates the workspace in place; only failures take over the screen.
             || (focus
+                && self.runs.get(&(puzzle, part)).is_some_and(|run| run.outcome != Outcome::RanOk)
                 && self.puzzle() == Some(puzzle)
                 && !self.is_dashboard()
                 && !self.show_help

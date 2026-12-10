@@ -116,7 +116,8 @@ Benchmark history records (`.aoc-toolkit/benchmarks/<language>/runs/<run-id>.jso
 
 Run `aoc tui` from an existing Advent of Code project. The dashboard shows
 the latest unlocked day, registration progress, cached verified stars, and
-the last run from the current session. Select a day or part, fetch the selected
+the last run from the current session. A successful run updates the puzzle workspace
+in place; `d` opens its result view. Select a day or part, fetch the selected
 input, create a solver, open the puzzle in a browser, or rerun the previous
 run or test with `R`. In a result view, `R` repeats the shown run or test, or
 reloads the project from registry diagnostics. A run or test that cannot

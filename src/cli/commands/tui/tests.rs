@@ -26,6 +26,7 @@ pub(super) fn press(picker: &mut Picker, code: KeyCode) -> Option<Request> {
 fn console_opens_while_busy_and_returns_to_the_result() {
     let mut picker = loaded_picker();
     show_solver_result(&mut picker, 2, [Some("synthetic answer"), None]);
+    press(&mut picker, KeyCode::Char('d'));
     picker.handle_key(KeyCode::Char('l').into(), true);
     let console = screen(&mut picker, 28, 10);
     assert!(console.contains("Console"), "{console}");
@@ -132,13 +133,13 @@ fn renders_project_progress_and_keeps_details_through_resize() {
     let mut picker = loaded_picker();
 
     let wide = screen(&mut picker, 100, 28);
-    assert!(wide.contains("› 12  Ready"));
-    assert!(wide.contains("Part 1") && wide.contains("Not run") && wide.contains("Star earned"));
+    assert!(wide.contains("› 12") && wide.contains("Solver ready"));
+    assert!(wide.contains("PART 1") && wide.contains("Not run") && wide.contains("Star earned"));
     assert!(wide.contains("Input cached"));
     assert!(wide.contains("Session recognized"));
 
     let compact = screen(&mut picker, 60, 20);
-    assert!(compact.contains("› 12  Ready"));
+    assert!(compact.contains("› 12 ★☆"), "{compact}");
 
     press(&mut picker, KeyCode::Enter);
     press(&mut picker, KeyCode::Down);
@@ -148,7 +149,7 @@ fn renders_project_progress_and_keeps_details_through_resize() {
     for width in [60, 100] {
         let focused = screen(&mut picker, width, 28);
         assert!(
-            focused.contains("Part 2") && focused.contains("No star"),
+            focused.contains("› PART 2") && focused.contains("No star"),
             "{focused}"
         );
         assert_eq!(picker.part.selected(), Some(1));
@@ -186,22 +187,22 @@ fn dashboard_shows_actual_season_and_both_progress_axes_across_sizes() {
     assert!(press(&mut picker, KeyCode::Tab).is_none());
     for (width, height) in [(28, 10), (50, 16), (76, 24), (120, 27)] {
         let output = screen(&mut picker, width, height);
-        for label in ["2026", "8/12 unlocked", "14/24", "7/12"] {
+        for label in ["2026", "14/24", "unfinished"] {
             assert!(
                 output.contains(label),
                 "{width}×{height}: missing {label}\n{output}"
             );
         }
-        assert!(!output.contains("07○??"), "{output}");
+        assert!(!output.contains("07○··"), "{output}");
         if width >= 76 {
-            assert!(output.contains("VERIFIED STARS"), "{output}");
+            assert!(output.contains("stars verified"), "{output}");
             assert!(output.contains("DECEMBER 2026"), "{output}");
         }
     }
     assert!(press(&mut picker, KeyCode::Enter).is_none());
     assert!(press(&mut picker, KeyCode::Left).is_none());
     assert!(press(&mut picker, KeyCode::Tab).is_none());
-    assert!(screen(&mut picker, 76, 24).contains("No cached snapshot"));
+    assert!(screen(&mut picker, 76, 24).contains("Stars unknown"));
 }
 
 #[test]
@@ -259,9 +260,9 @@ fn calendar_cells_distinguish_local_and_verified_states_in_both_icon_sets() {
     for (theme, expected) in [
         (
             Theme::default(),
-            ["01■☆☆", "02○☆☆", "03◆★☆", "04✓☆☆", "05×??"],
+            ["01■☆☆", "02○☆☆", "03◆★☆", "04✓☆☆", "05×··"],
         ),
-        (ascii_theme(), ["01#--", "02o--", "03+*-", "04v--", "05x??"]),
+        (ascii_theme(), ["01#--", "02o--", "03+*-", "04v--", "05x.."]),
     ] {
         picker.theme = theme;
         let mut terminal = Terminal::new(TestBackend::new(40, 1)).unwrap();
@@ -294,12 +295,12 @@ fn ascii_frames_cover_the_shell_picker_help_benchmark_and_create_dialog() {
     picker.theme = ascii_theme();
     for (key, expected) in [
         (KeyCode::Tab, "Dashboard"),
-        (KeyCode::Tab, "> 12  Ready"),
+        (KeyCode::Tab, "> 12"),
         (KeyCode::Char('?'), "Keyboard shortcuts"),
-        (KeyCode::Esc, "> 12  Ready"),
+        (KeyCode::Esc, "> 12"),
         (KeyCode::Char('b'), "Benchmark"),
-        (KeyCode::Esc, "> 12  Ready"),
-        (KeyCode::Up, "> 11  No solver"),
+        (KeyCode::Esc, "> 12"),
+        (KeyCode::Up, "> 11  no solver"),
         (KeyCode::Char('n'), "Create solver for 2025 / Day 11?"),
     ] {
         assert!(press(&mut picker, key).is_none());
@@ -523,6 +524,7 @@ fn result_renders_multiline_answers_and_registry_errors_as_plain_text() {
             Some("fixture two"),
         ],
     );
+    press(&mut picker, KeyCode::Char('d'));
     let output = screen(&mut picker, 60, 20);
     assert!(output.contains("Part 1 · Ran OK"));
     assert!(output.contains("fixture line one"));
@@ -552,6 +554,7 @@ fn ascii_result_preserves_unicode_answer() {
     picker.theme = ascii_theme();
     let answer = "Zażółć █▀· … → ★ ✓ 🎄!";
     show_solver_result(&mut picker, 1, [Some(answer), None]);
+    press(&mut picker, KeyCode::Char('d'));
 
     let output = screen(&mut picker, 80, 20);
     assert!(output.contains(answer), "{output}");
@@ -647,6 +650,7 @@ fn copies_the_requested_part_with_original_whitespace() {
     picker.theme = ascii_theme();
     let multiline = "  fixture one 🎄\nfixture line two\n";
     show_solver_result(&mut picker, 2, [Some(multiline), Some("fixture two")]);
+    press(&mut picker, KeyCode::Char('d'));
     assert_eq!(picker.copy_target(KeyCode::Char('c')), Some((1, multiline)));
     assert_eq!(picker.copy_target(KeyCode::Char('1')), Some((1, multiline)));
     assert_eq!(
@@ -675,6 +679,7 @@ fn copies_the_requested_part_with_original_whitespace() {
     press(&mut picker, KeyCode::Esc);
     press(&mut picker, KeyCode::Esc);
     show_solver_result(&mut picker, 2, [Some(multiline), Some("")]);
+    press(&mut picker, KeyCode::Char('d'));
     assert_eq!(picker.copy_target(KeyCode::Char('c')), Some((1, multiline)));
     assert_eq!(picker.copy_target(KeyCode::Char('2')), None);
 }
@@ -683,6 +688,7 @@ fn copies_the_requested_part_with_original_whitespace() {
 fn legacy_runner_shows_timings_and_upgrade_guidance_without_copy() {
     let mut picker = loaded_picker();
     show_solver_result(&mut picker, 1, [None, None]);
+    press(&mut picker, KeyCode::Char('d'));
     let output = screen(&mut picker, 100, 28);
     assert!(output.contains("Time   1.00s"));
     assert!(output.contains("Update aoc-toolkit in the solver's Cargo.toml"));

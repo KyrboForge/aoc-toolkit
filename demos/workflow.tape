@@ -23,7 +23,6 @@ Type "r"
 Wait+Screen /Ran OK/
 Sleep 3s
 Screenshot docs/assets/screenshots/run.png
-Escape
 Type "t"
 Wait+Screen /passed/
 Sleep 1s

@@ -92,6 +92,7 @@ fn rerun_replaces_only_the_attempt_and_survives_worker_panic() {
 fn console_keeps_the_exact_target_and_evicts_the_oldest_attempt() {
     let mut picker = loaded_picker();
     show_solver_result(&mut picker, 2, [Some("cached answer"), None]);
+    press(&mut picker, KeyCode::Char('d'));
     let tasks = [
         (
             Request::Run((2025, 12), Some(1)),
