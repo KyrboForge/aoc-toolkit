@@ -60,6 +60,13 @@ pub(super) fn screen(picker: &mut Picker, width: u16, height: u16) -> String {
 }
 
 pub(super) fn loaded_picker() -> Picker {
+    let mut picker = loaded_year_picker();
+    press(&mut picker, KeyCode::Enter);
+    picker
+}
+
+/// `loaded_picker` before a day is opened.
+pub(super) fn loaded_year_picker() -> Picker {
     let mut picker = Picker::new(false);
     picker.year = 2025;
     picker.apply(Ok(Update::Loaded(ProjectData {
@@ -71,7 +78,6 @@ pub(super) fn loaded_picker() -> Picker {
         },
         warning: None,
     })));
-    press(&mut picker, KeyCode::Enter);
     picker
 }
 

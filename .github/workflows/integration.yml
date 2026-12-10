@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   routes:
-    uses: KyrboForge/actions/.github/workflows/rust-runner-routing.yml@d504e6de53dc60f6079b03e63c2e7642960a3160 # main
+    uses: KyrboForge/actions/.github/workflows/rust-runner-routing.yml@937a1ff8b848920187c4acdc989231dc15e34028 # main
   integration:
     needs: routes
     runs-on: ${{ fromJSON(needs.routes.outputs.ci)['ubuntu-24.04'] || 'ubuntu-24.04' }}
@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@d504e6de53dc60f6079b03e63c2e7642960a3160 # main
+      - uses: KyrboForge/actions/setup-rust@937a1ff8b848920187c4acdc989231dc15e34028 # main
         with:
           cache-policy: trusted
           # Match the native PR job on the same runner, including legacy key.

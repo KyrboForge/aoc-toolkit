@@ -28,11 +28,8 @@
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(min-width: 600px)" srcset="https://raw.githubusercontent.com/KyrboForge/aoc-toolkit/main/docs/assets/review/season-large-dashboard.png">
-    <img src="https://raw.githubusercontent.com/KyrboForge/aoc-toolkit/main/docs/assets/review/season-compact-dashboard.png" alt="Terminal dashboard showing verified star counts, a December puzzle calendar, and recent solver activity">
-  </picture>
-  <br><em>Provisional screenshot of the real TUI from an earlier development build, using synthetic data. <a href="https://github.com/KyrboForge/aoc-toolkit/issues/89">Final media is pending #89.</a></em>
+  <img src="docs/assets/demos/hero.gif" alt="Animated terminal dashboard: the season calendar is browsed, day 1 is opened and run, and both answers appear with their timings in the puzzle workspace" width="900">
+  <br><em>Recorded from the real TUI on <code>main</code> (newer than 0.1.0-beta.1) with synthetic data and no network. <a href="docs/assets/screenshots/hero.png">Static screenshot</a>.</em>
 </p>
 
 ## Install and quickstart
@@ -86,9 +83,13 @@ Local runs record execution outcomes. Use `aoc progress --sync` to refresh verif
 
 `aoc bench` measures solver time across repeated runs. Use `aoc bench history` and `aoc bench compare` to inspect and compare saved measurements. [Benchmarking](https://github.com/KyrboForge/aoc-toolkit/blob/main/docs/benchmarking.md) · [Benchmark history](https://github.com/KyrboForge/aoc-toolkit/blob/main/docs/benchmark-history.md)
 
+<p><img src="docs/assets/demos/benchmark.gif" alt="Animated benchmark workspace: a benchmark runs, then saved history and a comparison show part 1 faster and part 2 slower" width="900"><br><em>Benchmark run, then history and comparison of fixed synthetic records. Recorded from <code>main</code> (newer than 0.1.0-beta.1); durations are not measurements of your machine.</em></p>
+
 ### Watch mode
 
 `aoc watch` reruns a solver on project changes. Add `--test` to rerun its tests, or press `W` in the TUI to watch the selected target. Press `l` to follow stdout and stderr in the live console. [Watch mode](https://github.com/KyrboForge/aoc-toolkit/blob/main/docs/watch.md) · [Live console](https://github.com/KyrboForge/aoc-toolkit/blob/main/docs/tui.md#live-console)
+
+<p><img src="docs/assets/demos/workflow.gif" alt="Animated puzzle workspace: a run panics, watch mode reruns after a saved fix and shows the answer, then the submit key points to the browser" width="900"><br><em>A synthetic solver panics, watch mode reruns it after a saved fix, and submitting is left to your browser. Recorded from <code>main</code> (newer than 0.1.0-beta.1).</em></p>
 
 ### Configuration and themes
 
