@@ -14,6 +14,15 @@
 </p>
 
 <p align="center">
+  <a href="https://sonarcloud.io/dashboard?id=KyrboForge_aoc-toolkit"><img src="https://sonarcloud.io/api/project_badges/measure?project=KyrboForge_aoc-toolkit&amp;metric=alert_status" alt="Quality Gate"></a>
+  <a href="https://sonarcloud.io/dashboard?id=KyrboForge_aoc-toolkit"><img src="https://sonarcloud.io/api/project_badges/measure?project=KyrboForge_aoc-toolkit&amp;metric=coverage" alt="Coverage"></a>
+  <a href="https://sonarcloud.io/dashboard?id=KyrboForge_aoc-toolkit"><img src="https://sonarcloud.io/api/project_badges/measure?project=KyrboForge_aoc-toolkit&amp;metric=sqale_rating" alt="Maintainability"></a>
+  <a href="https://sonarcloud.io/dashboard?id=KyrboForge_aoc-toolkit"><img src="https://sonarcloud.io/api/project_badges/measure?project=KyrboForge_aoc-toolkit&amp;metric=reliability_rating" alt="Reliability"></a>
+  <a href="https://sonarcloud.io/dashboard?id=KyrboForge_aoc-toolkit"><img src="https://sonarcloud.io/api/project_badges/measure?project=KyrboForge_aoc-toolkit&amp;metric=security_rating" alt="Security"></a>
+  <a href="https://sonarcloud.io/dashboard?id=KyrboForge_aoc-toolkit"><img src="https://sonarcloud.io/api/project_badges/measure?project=KyrboForge_aoc-toolkit&amp;metric=duplicated_lines_density" alt="Duplicated Lines"></a>
+</p>
+
+<p align="center">
   <a href="#install-and-quickstart">Quickstart</a> · <a href="#features">Features</a> ·
   <a href="#daily-workflow">Workflow</a> · <a href="#documentation-and-support">Docs and support</a>
 </p>
