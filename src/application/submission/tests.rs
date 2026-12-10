@@ -608,6 +608,35 @@ fn corrupt_or_unsupported_state_blocks_even_previously_confirmed_intent() {
 }
 
 #[test]
+fn attempt_without_a_fingerprint_field_is_corrupt_even_though_null_is_valid() {
+    let directory = tempdir().unwrap();
+    let store = SubmissionStore::at_root(directory.path().to_path_buf());
+    let path = directory.path().join("1.json");
+    submit(
+        &store,
+        target(1, 1),
+        "synthetic-guess",
+        NOW,
+        Ok(article("Unrecognized synthetic response")),
+    );
+    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+
+    state["attempts"][0]["fingerprint"] = serde_json::Value::Null;
+    fs::write(&path, state.to_string()).unwrap();
+    assert!(store.history(ACCOUNT, 2025).is_ok());
+
+    state["attempts"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("fingerprint");
+    fs::write(&path, state.to_string()).unwrap();
+    assert!(matches!(
+        store.history(ACCOUNT, 2025),
+        Err(SubmissionStoreError::InvalidState)
+    ));
+}
+
+#[test]
 fn failed_save_after_post_or_rollback_preserves_the_reservation_and_redacts_errors() {
     for sent in [true, false] {
         let directory = tempdir().unwrap();

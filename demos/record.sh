@@ -33,10 +33,10 @@ lock_held=false
 sandbox=
 cleanup() {
   set +e
-  if [ -n "$sandbox" ]; then
+  if [[ -n "$sandbox" ]]; then
     rm -rf -- "$sandbox"
   fi
-  if [ "$lock_held" = true ]; then
+  if [[ "$lock_held" = true ]]; then
     rmdir "$lock"
   fi
 }

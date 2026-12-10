@@ -8,12 +8,12 @@ die() {
   exit 1
 }
 
-[ "$#" -eq 1 ] || die "usage: setup.sh <aoc-binary>"
+[[ "$#" -eq 1 ]] || die "usage: setup.sh <aoc-binary>"
 
-if [ "${AOC_DEMO_SETUP_PID:-}" != "$$" ]; then
+if [[ "${AOC_DEMO_SETUP_PID:-}" != "$$" ]]; then
   clean_env=("HOME=$HOME" "PATH=$PATH" "AOC_DEMO_SETUP_PID=$$")
   for name in CARGO_HOME RUSTUP_HOME RUSTUP_TOOLCHAIN AOC_DEMO_TARGET_DIR; do
-    if [ "${!name+x}" = x ]; then
+    if [[ "${!name+x}" = x ]]; then
       clean_env+=("$name=${!name}")
     fi
   done
@@ -27,18 +27,18 @@ demos=$(cd "$(dirname "$0")" && pwd -P)
 toolkit=$(dirname "$demos")
 fixtures=$demos/fixtures
 
-[ -x "$aoc_binary" ] || die "aoc binary is not executable: $aoc_binary"
+[[ -x "$aoc_binary" ]] || die "aoc binary is not executable: $aoc_binary"
 
 tmp_root=$(cd /tmp && pwd -P)
 for name in .cargo Cargo.toml rust-toolchain rust-toolchain.toml; do
-  if [ -e "$tmp_root/$name" ] || [ -L "$tmp_root/$name" ]; then
+  if [[ -e "$tmp_root/$name" || -L "$tmp_root/$name" ]]; then
     die "refusing to use $tmp_root: found $name"
   fi
 done
 
 umask 077
 sandbox=$(mktemp -d /tmp/aoc-demo.XXXXXXXX)
-trap 'if [ "$?" -ne 0 ]; then rm -rf -- "$sandbox"; fi' EXIT
+trap 'if [[ "$?" -ne 0 ]]; then rm -rf -- "$sandbox"; fi' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -56,7 +56,7 @@ printf '[patch.crates-io]\naoc-toolkit = { path = "toolkit" }\n' >"$sandbox/.car
 {
   printf 'export CARGO_HOME=%q\n' "${CARGO_HOME:-$HOME/.cargo}"
   printf 'export RUSTUP_HOME=%q\n' "${RUSTUP_HOME:-$HOME/.rustup}"
-  if [ "${RUSTUP_TOOLCHAIN+x}" = x ]; then
+  if [[ "${RUSTUP_TOOLCHAIN+x}" = x ]]; then
     printf 'export RUSTUP_TOOLCHAIN=%q\n' "$RUSTUP_TOOLCHAIN"
   fi
   printf 'export CARGO_TARGET_DIR=%q\n' "${AOC_DEMO_TARGET_DIR:-$sandbox/target}"

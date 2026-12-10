@@ -591,6 +591,8 @@ impl State {
 #[serde(deny_unknown_fields)]
 struct StoredAttempt {
     attempt: SubmissionAttempt,
+    // Required even when null (no `serde(default)`): a record that lost its fingerprint
+    // must fail closed instead of allowing the same uncertain answer to be sent again.
     #[serde(deserialize_with = "Deserialize::deserialize")]
     fingerprint: Option<String>,
     bound: Option<Bound>,
