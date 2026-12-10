@@ -33,6 +33,7 @@ use crate::benchmark::{
 use crate::cli::commands::tui::{
     picker::Picker,
     should_cancel_task, should_quit,
+    tests::loaded_year_picker,
     theme::Theme,
     view,
     work::{Account, ProjectData, Request, Task, Update},
@@ -72,17 +73,7 @@ fn screen(picker: &mut Picker, width: u16, height: u16) -> String {
 }
 
 fn loaded_picker_with_history(listing: HistoryPage) -> Picker {
-    let mut picker = Picker::new(false);
-    picker.year = 2025;
-    picker.apply(Ok(Update::Loaded(ProjectData {
-        registered: BTreeSet::from([(2025, 12)]),
-        local: LocalProgress::default(),
-        account: Account::Known {
-            inputs: BTreeMap::from([((2025, 12), true)]),
-            stars: BTreeMap::from([(2025, StarSnapshot::new(2025, 1, vec![1; 12]).unwrap())]),
-        },
-        warning: None,
-    })));
+    let mut picker = loaded_year_picker();
     picker.benchmark.apply_history_page(listing, None, false);
     picker
 }

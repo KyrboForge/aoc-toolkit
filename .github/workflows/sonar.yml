@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   quality:
-    uses: KyrboForge/actions/.github/workflows/sonar-rust.yml@d504e6de53dc60f6079b03e63c2e7642960a3160 # main
+    uses: KyrboForge/actions/.github/workflows/sonar-rust.yml@937a1ff8b848920187c4acdc989231dc15e34028 # main
     with:
       all-features: true
       legacy-runner-ref: cc9fcb7b41610ab581e810fcc2dc6d4d831f9732

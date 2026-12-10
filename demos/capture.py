@@ -134,6 +134,7 @@ def sandbox(setup, binary):
     if complete.returncode:
         raise RuntimeError(f"demo setup failed ({complete.returncode}):\n{complete.stderr}")
     root = Path(complete.stdout.strip()).resolve()
+    # Guard before rmtree: accept only the private (0700) mktemp directory setup.sh creates.
     if root.parent != Path("/tmp").resolve() or not root.name.startswith("aoc-demo."):
         raise RuntimeError("setup.sh did not return a demo directory under /tmp")
     try:
