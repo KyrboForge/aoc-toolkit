@@ -48,7 +48,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
 jobs:
   routes:
-    uses: KyrboForge/actions/.github/workflows/rust-runner-routing.yml@937a1ff8b848920187c4acdc989231dc15e34028 # main
+    uses: KyrboForge/actions/.github/workflows/rust-runner-routing.yml@b6f5595b2cc4de97816c1750273151b6b91a0ef6 # main
     with:
       overrides: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && format('{{{0}:{1}}}', toJSON(inputs.benchmark-platform), toJSON(inputs.benchmark-runner || inputs.benchmark-platform)) || '{}' }}
 
@@ -62,11 +62,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: KyrboForge/actions/rust-change-detection@937a1ff8b848920187c4acdc989231dc15e34028 # main
+      - uses: KyrboForge/actions/rust-change-detection@b6f5595b2cc4de97816c1750273151b6b91a0ef6 # main
         id: select
         with:
           platforms: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && format('[{0}]', toJSON(inputs.benchmark-platform)) || '["ubuntu-24.04","ubuntu-24.04-arm","macos-15","macos-15-intel","windows-2025","windows-11-arm"]' }}
-      - uses: KyrboForge/actions/actionlint@937a1ff8b848920187c4acdc989231dc15e34028 # main
+      - uses: KyrboForge/actions/actionlint@b6f5595b2cc4de97816c1750273151b6b91a0ef6 # main
 
   quality:
     needs: routes
@@ -81,7 +81,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@937a1ff8b848920187c4acdc989231dc15e34028 # main
+      - uses: KyrboForge/actions/setup-rust@b6f5595b2cc4de97816c1750273151b6b91a0ef6 # main
         with:
           components: rustfmt,clippy
           cache: ${{ matrix.check != 'fmt-check' }}
@@ -112,7 +112,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@937a1ff8b848920187c4acdc989231dc15e34028 # main
+      - uses: KyrboForge/actions/setup-rust@b6f5595b2cc4de97816c1750273151b6b91a0ef6 # main
         with:
           cache-policy: trusted
           cache-key: features-${{ matrix.features }}
@@ -142,7 +142,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@937a1ff8b848920187c4acdc989231dc15e34028 # main
+      - uses: KyrboForge/actions/setup-rust@b6f5595b2cc4de97816c1750273151b6b91a0ef6 # main
         with:
           # Match the historical platform-<os>-platforms namespace on native
           # default runners. Only alternate runners and experimental compiler
@@ -160,7 +160,7 @@ jobs:
       # Compiler cache is experimental here, not part of required CI.
       - if: github.event_name == 'workflow_dispatch' && inputs.benchmark-platform != 'all' && endsWith(inputs.benchmark-mode, '-sccache') && runner.os != 'Windows'
         id: compiler-cache
-        uses: KyrboForge/actions/setup-sccache@937a1ff8b848920187c4acdc989231dc15e34028 # main
+        uses: KyrboForge/actions/setup-sccache@b6f5595b2cc4de97816c1750273151b6b91a0ef6 # main
         with:
           cache-policy: restore-only
           scope: aoc-platform-${{ matrix.os }}-${{ fromJSON(needs.routes.outputs.ci)[matrix.os] || matrix.os }}
@@ -251,7 +251,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: KyrboForge/actions/setup-rust@937a1ff8b848920187c4acdc989231dc15e34028 # main
+      - uses: KyrboForge/actions/setup-rust@b6f5595b2cc4de97816c1750273151b6b91a0ef6 # main
         with:
           cache-policy: trusted
           cache-key: package
@@ -291,6 +291,6 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - uses: KyrboForge/actions/ci-gate@937a1ff8b848920187c4acdc989231dc15e34028 # main
+      - uses: KyrboForge/actions/ci-gate@b6f5595b2cc4de97816c1750273151b6b91a0ef6 # main
         with:
           results: ${{ toJSON(needs) }}

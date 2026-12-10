@@ -5,7 +5,7 @@ permissions:
   contents: read
 jobs:
   warm-release:
-    uses: KyrboForge/actions/.github/workflows/rust-release.yml@937a1ff8b848920187c4acdc989231dc15e34028 # main
+    uses: KyrboForge/actions/.github/workflows/rust-release.yml@b6f5595b2cc4de97816c1750273151b6b91a0ef6 # main
     with:
       binary: aoc
       asset-prefix: cache-warm-unused
