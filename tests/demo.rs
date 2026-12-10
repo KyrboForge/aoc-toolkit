@@ -265,6 +265,7 @@ fn tapes_guard_sandbox_entry_and_avoid_clipboard_commands() {
         "submit",
         "quickstart",
         "workflow",
+        "tests",
         "benchmark",
         "themes",
         "settings",
@@ -296,15 +297,17 @@ fn tapes_guard_sandbox_entry_and_avoid_clipboard_commands() {
 }
 
 #[test]
-fn submit_tape_never_confirms_the_browser_handoff() {
-    let tape = fs::read_to_string(demos().join("submit.tape")).unwrap();
-    let after_submit = tape.split("Type \"S\"").nth(1).expect("submit key");
-    assert!(
-        !after_submit
-            .lines()
-            .any(|line| line.trim_start().starts_with("Enter")),
-        "Enter would open the real browser"
-    );
+fn submission_tapes_never_confirm_the_browser_handoff() {
+    for name in ["submit", "workflow"] {
+        let tape = fs::read_to_string(demos().join(format!("{name}.tape"))).unwrap();
+        let after_submit = tape.split("Type \"S\"").nth(1).expect("submit key");
+        assert!(
+            !after_submit
+                .lines()
+                .any(|line| line.trim_start().starts_with("Enter")),
+            "{name}: Enter would open the real browser"
+        );
+    }
 }
 
 #[test]

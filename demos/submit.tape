@@ -7,7 +7,8 @@ Enter
 Sleep 500ms
 Type "aoc"
 Enter
-Wait+Screen /Dashboard/
+# The calendar appears only once the project loaded; keys sent earlier are dropped.
+Wait+Screen /unregistered/
 # Puzzles screen, then 2024 day 1 (the lists clamp, so this works in any year).
 Tab
 Left@20ms 20

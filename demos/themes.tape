@@ -11,7 +11,8 @@ Show
 Hide
 Type "AOC_THEME=catppuccin aoc tui"
 Enter
-Wait+Screen /Dashboard/
+# The calendar appears only once the project loaded; keys sent earlier are dropped.
+Wait+Screen /unregistered/
 Sleep 700ms
 Tab
 Left@20ms 20
@@ -27,7 +28,8 @@ Sleep 500ms
 Hide
 Type "AOC_THEME=terminal aoc tui"
 Enter
-Wait+Screen /Dashboard/
+# The calendar appears only once the project loaded; keys sent earlier are dropped.
+Wait+Screen /unregistered/
 Sleep 700ms
 Tab
 Left@20ms 20
@@ -43,7 +45,8 @@ Sleep 500ms
 Hide
 Type "AOC_THEME=mono aoc tui"
 Enter
-Wait+Screen /Dashboard/
+# The calendar appears only once the project loaded; keys sent earlier are dropped.
+Wait+Screen /unregistered/
 Sleep 700ms
 Tab
 Left@20ms 20

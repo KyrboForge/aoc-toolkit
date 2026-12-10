@@ -20,8 +20,8 @@ be in Cargo's cache (`cargo fetch --locked`), because the sandbox builds offline
 ## Recording
 
 ```sh
-demos/record.sh                      # all tapes
-demos/record.sh workflow benchmark   # selected tapes
+demos/record.sh                      # the published GIFs: hero, benchmark, workflow
+demos/record.sh tests themes         # selected tapes, published or not
 ```
 
 The script acquires a recording lock at `docs/assets/.record.lock` before building the
@@ -100,40 +100,44 @@ differ between recordings.
 
 ## Tapes
 
-Durations and sizes are measured from the committed GIFs (1100x700, 20 fps, Catppuccin
-Mocha terminal theme, optimized with gifsicle). A few seconds of hidden setup precede each
-visible scene, so nothing idle is recorded.
+Three GIFs are published. They were recorded from `main` at commit `9578a12` (newer than
+0.1.0-beta.1) with `settings.tape`: 1000 px wide, 22 px type, Catppuccin Mocha, 20 fps,
+optimized with gifsicle. `workflow` is 1100 px wide so its button row does not wrap while
+watching. Durations and sizes are measured from the committed GIFs. Hidden
+setup precedes each visible scene.
 
-| Tape | Shows | Data | Length | Size (KiB) |
+| Tape | Shows (sandbox, edition 2024) | Dimensions | Length | Size (KiB) |
 | --- | --- | --- | --- | --- |
-| `hero` | dashboard, calendar browsing, day 1 opened and run, result screen for both parts | sandbox, edition 2024 | 12.4 s | 161 |
-| `watch` | `W` watch mode: a hidden edit fixes day 2, so a panic turns into `Ran OK` | sandbox, edition 2024 | 10.3 s | 105 |
-| `benchmark` | benchmark run, history, comparison (part 1 faster, part 2 slower) | sandbox, edition 2024 | 11.3 s | 170 |
-| `submit` | `S` shows "Submit in your browser": the browser fallback, no request | sandbox, edition 2024 | 8.2 s | 101 |
-| `quickstart` | `init`, `new`, `run` | sandbox | 14.2 s | 51 |
-| `workflow` | run, tests, a panic | sandbox, edition 2024 | 14.7 s | 373 |
-| `themes` | `catppuccin`, `terminal`, `mono` | sandbox, edition 2024 | 7.3 s | 106 |
+| `hero` | dashboard, calendar browsing, day 1 opened and run, both answers in the workspace | 1000x500 | 12.1 s | 96 |
+| `benchmark` | benchmark run, history, comparison (part 1 faster, part 2 slower) | 1000x600 | 13.7 s | 167 |
+| `workflow` | day 2 panics, `W` watch, a hidden fix reruns it, `S` shows the browser fallback | 1100x600 | 18.5 s | 202 |
 
-The goals are 10-15 s and 5 MB or less for the hero, and 3 MB or less for the others.
-The hero also writes `docs/assets/screenshots/hero.png`.
+`hero` also writes `docs/assets/screenshots/hero.png`.
+
+The other tapes are scripts only; their output is not committed, so delete it after a run:
+`quickstart` (`init`, `new`, `run`), `tests` (run, tests, a panic), `watch` (watch mode
+alone), `submit` (browser fallback alone), `themes` (`catppuccin`, `terminal`, `mono`).
 
 In project mode the dashboard shows the year selected on Puzzles, so each tape hides the
 Puzzles navigation to edition 2024 and day 1 before the visible scene.
 
-- `watch` hides a detached background job that copies `src/2024/day2.rs` aside, applies a
-  one-line fix 8 s later and restores the original after 20 s. It touches only the
-  sandbox copy, never `demos/fixtures`. The edit is timing-based, so a very slow machine
-  may need the delay raised.
+- `workflow` hides a detached background job that waits until the manual run and the first
+  watch run have each replaced `.aoc-toolkit/progress/rust.json` (at most 2 minutes), then
+  applies a one-line fix to the sandbox copy of `src/2024/day2.rs`.
+- `watch` uses the same fix on a fixed delay and restores the original afterwards. Being
+  timing-based, it may need a longer delay on a very slow machine. Neither tape touches
+  `demos/fixtures`.
 - `benchmark` turns Record off before starting, so the history remains the three fixed
   fixture records. A recorded live run would add a row with a real date and your machine.
-- `submit` must never press Enter on the dialog: Enter opens the puzzle page in the real
+- `workflow` and `submit` must never press Enter on the submission dialog: Enter opens the puzzle page in the real
   system browser. Live submission is disabled in this build and the scene advertises only
   the fallback.
 - `quickstart` hides two steps: copying `Cargo.lock` so Cargo resolves offline, and
   writing the solution (the invented day 1 solver is copied in). Its `init` output shows
   the random sandbox path under `/tmp`, never a home path.
-- `themes` restarts the TUI per theme with `AOC_THEME`, and waits briefly after each
-  launch because the previous screen can still match `Dashboard`.
+- `themes` restarts the TUI per theme with `AOC_THEME`.
+- TUI tapes wait for `unregistered` before sending keys: the calendar appears only once the
+  project has loaded, and year changes sent earlier are ignored.
 
 Shared appearance is defined in `settings.tape`. The TUI writes to the system clipboard
 and never reads it. VHS `Paste` reads the clipboard, so keep it and paste shortcuts out
@@ -146,15 +150,15 @@ the binary before any tape runs, so `WaitTimeout` (60 s) covers only TUI waits.
 
 ## Publishing media
 
-All output remains provisional until the UX work in issue #89 is complete and the
-maintainer has visually approved it. Do not treat it as release media before then.
+The three GIFs and `hero.png` are pending maintainer review in PR #123. Do not treat them
+as release media before approval.
 
 Review every recording and screenshot by eye before publishing:
 
 - watch every GIF and open every screenshot, checking for names, home paths and anything
   else private;
 - confirm the intended screen is visible (re-check after TUI changes);
-- keep the hero GIF at 5 MB or less and check durations against the table above.
+- keep each GIF under 1 MB and check durations against the table above.
 
 `cargo test --locked --all-features --test demo` checks the sandbox states, determinism and
 isolation. It does not run VHS.

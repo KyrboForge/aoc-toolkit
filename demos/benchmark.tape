@@ -7,7 +7,8 @@ Enter
 Sleep 500ms
 Type "aoc"
 Enter
-Wait+Screen /Dashboard/
+# The calendar appears only once the project loaded; keys sent earlier are dropped.
+Wait+Screen /unregistered/
 # Puzzles screen, then 2024 day 1 (the lists clamp, so this works in any year).
 Tab
 Left@20ms 20
@@ -18,7 +19,7 @@ Show
 # Benchmark workspace: review the options, then run.
 Type "b"
 Wait+Screen /Iterations/
-Sleep 1s
+Sleep 1500ms
 # Do not record this run: the history stays the three fixed fixture records.
 Down@300ms 3
 Space
@@ -32,5 +33,4 @@ Wait+Screen /0000000c|12-04/
 Sleep 2s
 Enter
 Wait+Screen /faster|slower|verdict/
-Sleep 3s
-Screenshot docs/assets/screenshots/compare.png
+Sleep 5s

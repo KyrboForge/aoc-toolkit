@@ -9,14 +9,13 @@ materials. Those materials are tracked in [issue #70](https://github.com/KyrboFo
 
 ## Final recordings and review
 
-- Complete [the TUI simplification and visual review (#89)](https://github.com/KyrboForge/aoc-toolkit/issues/89)
-  and obtain maintainer approval at the intended recording dimensions before
-  recording final assets. Record the approved executable with the
+- The TUI simplification and visual review
+  ([#89](https://github.com/KyrboForge/aoc-toolkit/issues/89)) has landed. Obtain maintainer
+  approval of the recordings in PR #123. Record with the
   [VHS harness](../demos/README.md) and isolated synthetic fixtures.
-- Reproduce every scenario: hero (10–15s), watch, benchmark (10–15s),
-  submit browser fallback, quickstart (15–25s), daily workflow (15–20s), and
-  themes (5–10s). Show real
-  toolkit output. Use offline sample data for verified stars and any
+- Publish three recordings: hero (10-15s), benchmark (run, history, comparison) and
+  workflow (run, watch rerun, submit browser fallback). Other scenarios stay as unpublished
+  tapes. Show real toolkit output. Use offline sample data for verified stars and any
   submission workflow shown. Demos must never access real credentials,
   caches, inputs, puzzle text, or answers.
 - Keep a consistent terminal frame and readable type at roughly 800–1200px

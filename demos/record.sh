@@ -4,10 +4,11 @@
 # optimizes GIFs when installed (see demos/README.md). Nothing is uploaded.
 set -euo pipefail
 
-[ "$#" -gt 0 ] || set -- hero watch benchmark submit quickstart workflow themes
+# Without arguments, record only the published GIFs.
+[ "$#" -gt 0 ] || set -- hero benchmark workflow
 for name in "$@"; do
   case $name in
-    hero|watch|benchmark|submit|quickstart|workflow|themes) ;;
+    hero|benchmark|workflow|watch|submit|quickstart|tests|themes) ;;
     *) echo "record: unknown tape: $name" >&2; exit 1 ;;
   esac
 done

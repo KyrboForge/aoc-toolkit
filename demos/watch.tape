@@ -13,13 +13,12 @@ Type "clear"
 Enter
 Type "aoc"
 Enter
-Wait+Screen /Dashboard/
+# The calendar appears only once the project loaded; keys sent earlier are dropped.
+Wait+Screen /unregistered/
 Tab
 Left@20ms 20
 Right@20ms 9
 Up@20ms 25
-Down
-Enter
 Down
 Sleep 500ms
 Show

@@ -1,11 +1,12 @@
 # Shared by every tape so all recordings look the same.
-# 1100x700 at 20 px is about 90x28 cells: large enough to read at GitHub's ~700 px width.
+# 1000 px at 22 px is about 74 cells wide: the medium workspace layout, still readable
+# when GitHub scales the GIF down. Published tapes may override Height or Width after Source.
 Set Shell "bash"
-Set Width 1100
-Set Height 700
-Set FontSize 20
+Set Width 1000
+Set Height 600
+Set FontSize 22
 Set FontFamily "JetBrains Mono"
-Set Padding 16
+Set Padding 12
 Set Theme "Catppuccin Mocha"
 Set TypingSpeed 50ms
 Set Framerate 20
