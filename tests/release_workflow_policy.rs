@@ -461,8 +461,44 @@ fn check_prepare(wf: &Yaml) -> Result<(), Vec<String>> {
     finish(errs)
 }
 
+/// Only this dedicated, immutable Sonar workflow may request non-release OIDC.
+/// The crate's trusted publisher must remain bound to release.yml, not sonar.yml.
+fn is_sonar_oidc_caller(file: &str, wf: &Yaml) -> bool {
+    if file != "sonar.yml" || keys(jobs(wf)) != ["quality"] {
+        return false;
+    }
+    let Some(job) = get(jobs(wf), "quality") else {
+        return false;
+    };
+    let allowed_job_keys = ["permissions", "uses", "with"];
+    let valid_ref = get(job, "uses")
+        .and_then(Yaml::as_str)
+        .and_then(|u| {
+            u.strip_prefix("KyrboForge/actions/.github/workflows/sonar-rust-oidc.yml@")
+        })
+        .is_some_and(|r| r.len() == 40 && r.bytes().all(|c| c.is_ascii_hexdigit()));
+    let Some(permissions) = get(job, "permissions") else {
+        return false;
+    };
+    let Some(triggers) = get(wf, "on") else {
+        return false;
+    };
+    let allowed_triggers = ["pull_request", "push", "workflow_dispatch"];
+    valid_ref
+        && keys(job)
+            .iter()
+            .all(|k| allowed_job_keys.contains(&k.as_str()))
+        && keys(permissions).len() == 2
+        && get(permissions, "contents").and_then(Yaml::as_str) == Some("read")
+        && get(permissions, "id-token").and_then(Yaml::as_str) == Some("write")
+        && keys(triggers)
+            .iter()
+            .all(|k| allowed_triggers.contains(&k.as_str()))
+}
+
 /// STATIC HEURISTIC: no workflow other than release.yml/prepare-release.yml mentions release
-/// secrets, the release token/publish actions, `id-token: write` or the release environments.
+/// secrets, the release token/publish actions, or the release environments. Only the
+/// narrowly validated Sonar caller may additionally grant `id-token: write`.
 /// Covers checked-in workflows on this branch only; it says nothing about which repositories the
 /// organisation secret or environments are actually available to.
 fn check_cross(workflows: &[(String, Yaml)]) -> Result<(), Vec<String>> {
@@ -505,7 +541,19 @@ fn check_cross(workflows: &[(String, Yaml)]) -> Result<(), Vec<String>> {
     let mut errs = vec![];
     for (name, wf) in workflows {
         if name != "release.yml" && name != "prepare-release.yml" {
-            walk(name, wf, &mut errs);
+            if is_sonar_oidc_caller(name, wf) {
+                // Remove only the validated job-level OIDC grant before walking
+                // the entire tree. All other forbidden capabilities stay checked.
+                let mut sanitized = wf.clone();
+                get_mut(job_mut(&mut sanitized, "quality"), "permissions")
+                    .unwrap()
+                    .as_mut_hash()
+                    .unwrap()
+                    .remove(&key("id-token"));
+                walk(name, &sanitized, &mut errs);
+            } else {
+                walk(name, wf, &mut errs);
+            }
         }
     }
     finish(errs)
@@ -691,6 +739,45 @@ fn cross_check_flags_id_token_and_release_environment() {
     let errs = check_cross(&found).unwrap_err();
     assert!(errs.iter().any(|e| e.contains("id-token")));
     assert!(errs.iter().any(|e| e.contains("release environments")));
+}
+
+#[test]
+fn sonar_oidc_exception_is_narrow() {
+    let name = "sonar.yml".to_owned();
+    let wf = real("sonar.yml");
+    assert_ok(check_cross(&[(name.clone(), wf.clone())]));
+
+    let mut unpinned = wf.clone();
+    set(
+        job_mut(&mut unpinned, "quality"),
+        "uses",
+        key("KyrboForge/actions/.github/workflows/sonar-rust-oidc.yml@main"),
+    );
+    assert_err(check_cross(&[(name.clone(), unpinned)]), "id-token");
+
+    let mut privileged = wf.clone();
+    set(
+        get_mut(job_mut(&mut privileged, "quality"), "permissions").unwrap(),
+        "contents",
+        key("write"),
+    );
+    assert_err(check_cross(&[(name.clone(), privileged)]), "id-token");
+
+    let mut unsafe_trigger = wf.clone();
+    set(
+        get_mut(&mut unsafe_trigger, "on").unwrap(),
+        "pull_request_target",
+        Yaml::Null,
+    );
+    assert_err(check_cross(&[(name.clone(), unsafe_trigger)]), "id-token");
+
+    let mut top_level = wf.clone();
+    set(
+        get_mut(&mut top_level, "permissions").unwrap(),
+        "id-token",
+        key("write"),
+    );
+    assert_err(check_cross(&[(name, top_level)]), "id-token");
 }
 
 #[test]

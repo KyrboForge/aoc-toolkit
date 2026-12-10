@@ -95,6 +95,11 @@ fn aoc(sandbox: &Path, target: &Path, args: &[&str]) -> String {
     let output = Command::new("/bin/bash")
         .env_clear()
         .env("PATH", env::var_os("PATH").expect("PATH is set"))
+        .envs(
+            env::var_os("LLVM_PROFILE_FILE")
+                .filter(|path| Path::new(path).is_absolute())
+                .map(|path| ("LLVM_PROFILE_FILE", path)),
+        )
         .args(["-c", r#". "$0/env.sh" && cd "$0/aoc-demo" && aoc "$@""#])
         .arg(sandbox)
         .args(args)
