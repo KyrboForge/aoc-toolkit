@@ -101,8 +101,8 @@ Below, `aoc` means that binary, and `Y`, `D`, `P` are the chosen part.
 
 1. - [ ] `aoc auth status --verify` reports an authenticated session for the
      intended account.
-2. - [ ] Wait at least a minute after step 1 (the shared coordinator spaces
-     every request by 60 seconds), then run `aoc progress --year Y --sync`,
+2. - [ ] Wait at least 3 minutes after step 1 (the shared coordinator spaces
+     every request by 180 seconds), then run `aoc progress --year Y --sync`,
      once. The part is not shown as earned. Note the "last synced" timestamp.
 3. - [ ] Note `next_progress_at` in the request state file:
      `~/Library/Caches/kyrboforge/aoc-toolkit/network/state.json` on macOS,
@@ -110,7 +110,7 @@ Below, `aoc` means that binary, and `Y`, `D`, `P` are the chosen part.
      `$XDG_CACHE_HOME` if set), or
      `%LOCALAPPDATA%\kyrboforge\aoc-toolkit\network\state.json` on Windows.
      Only calendar requests change this value.
-4. - [ ] Wait at least a minute, then run
+4. - [ ] Wait at least 3 minutes (180 seconds) after step 2, then run
      `aoc submit --year Y --day D --part P --prompt` and type your answer. This
      is the **one deliberate submission**. Review the account, edition, day,
      part and exact answer in the confirmation before typing the four-digit

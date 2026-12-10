@@ -13,13 +13,13 @@ use crate::application::progress::{DayAvailability, SolverRegistration};
 use super::{
     actions, benchmark, calendar, cards,
     components::{
-        self, Status, action_chip, dialog, filled_panel, outcome_chip, status_chip, tab_chip,
-        table_header, table_selected, take_top,
+        self, Status, action_chip, dialog, outcome_chip, status_chip, tab_chip, table_selected,
+        take_top,
     },
     dashboard,
     mouse::{self, Hit},
     palette,
-    picker::{Outcome, Overlay, Panel, Picker},
+    picker::{Outcome, Overlay, Panel, Picker, Puzzle},
     result, settings, submission, support,
     theme::Theme,
     work::{Account, Task},
@@ -60,14 +60,15 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Tas
     } else {
         2
     };
-    let notice_height =
-        if console_visible || (dashboard_visible && task.is_none() && !dashboard_notice(picker)) {
-            0
-        } else if main_screen || picker.show_help || area.height <= 14 {
-            1
-        } else {
-            2
-        };
+    let quiet =
+        (dashboard_visible || workspace_visible) && task.is_none() && !status_needed(picker);
+    let notice_height = if console_visible || quiet {
+        0
+    } else if main_screen || picker.show_help || area.height <= 14 {
+        1
+    } else {
+        2
+    };
     let max_footer = if main_screen {
         1
     } else {
@@ -179,7 +180,16 @@ fn draw_body(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Task>, bo
     }
 }
 
-fn dashboard_notice(picker: &Picker) -> bool {
+/// Whether the idle status row says something the screen above it does not.
+fn status_needed(picker: &Picker) -> bool {
+    let watch_warning = !picker.is_dashboard()
+        && picker
+            .watch
+            .as_ref()
+            .is_some_and(|watch| watch.warning.is_some());
+    if watch_warning || picker.benchmark.in_flight.is_some() {
+        return true;
+    }
     let notice = picker.notice.as_str();
     if notice.is_empty()
         || notice == "Project loaded"
@@ -198,8 +208,8 @@ fn dashboard_notice(picker: &Picker) -> bool {
     })
 }
 
-/// One status source: the latest execution outcome. READY only when it succeeded or nothing ran.
-fn idle_status<'a>(picker: &Picker, notice: &'a str) -> (Span<'static>, &'a str) {
+/// The failure chip for the latest execution; success needs no extra label.
+fn idle_status<'a>(picker: &Picker, notice: &'a str) -> (Option<Span<'static>>, &'a str) {
     let theme = picker.theme;
     match picker.history.front().map(|&(_, outcome)| outcome) {
         Some(
@@ -215,15 +225,9 @@ fn idle_status<'a>(picker: &Picker, notice: &'a str) -> (Span<'static>, &'a str)
                     notice.strip_prefix(theme.chrome(&format!("{label} · ")).as_ref())
                 })
                 .unwrap_or(notice);
-            (outcome_chip(theme, outcome), rest)
+            (Some(outcome_chip(theme, outcome)), rest)
         }
-        _ => (
-            Span::styled(
-                format!(" {} READY ", theme.icons.busy),
-                theme.surfaces.success_fill.bold(),
-            ),
-            notice,
-        ),
+        _ => (None, notice),
     }
 }
 
@@ -272,7 +276,10 @@ fn draw_status(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area
         Line::styled(status, theme.muted)
     } else {
         let (chip, status) = idle_status(picker, &status);
-        Line::from(vec![chip, Span::styled(format!("  {status}"), theme.muted)])
+        match chip {
+            Some(chip) => Line::from(vec![chip, Span::styled(format!("  {status}"), theme.muted)]),
+            None => Line::styled(status.to_owned(), theme.muted),
+        }
     };
     let warning = picker
         .watch
@@ -729,62 +736,48 @@ fn draw_workspace(frame: &mut Frame<'_>, picker: &mut Picker, task: Option<&Task
     }
     if wide {
         take_top(&mut area, 1);
-        let [season, body] = Layout::horizontal([Constraint::Length(27), Constraint::Fill(1)])
+        let [rail, body] = Layout::horizontal([Constraint::Length(20), Constraint::Fill(1)])
             .spacing(3)
             .areas(area);
-        draw_days(frame, picker, season, true);
+        draw_days(frame, picker, rail);
         draw_parts(frame, picker, task, body);
-    } else if picker.panel == Panel::Days {
-        let show_parts = area.width >= 46 && area.height >= 14;
-        let height = if show_parts {
-            if picker
-                .puzzle()
-                .is_some_and(|puzzle| result::has_attempt(picker, puzzle))
-            {
-                4
-            } else if area.height >= 20 {
-                6
-            } else {
-                5
-            }
-        } else {
-            area.height
-        };
-        draw_days(frame, picker, take_top(&mut area, height), false);
-        if show_parts {
-            draw_parts(frame, picker, task, area);
-        }
     } else {
+        // The season heading yields to the watch banner on tiny terminals.
+        let rows = if area.height >= 7 + u16::from(picker.watch.is_some()) {
+            2
+        } else {
+            1
+        };
+        draw_day_strip(frame, picker, take_top(&mut area, rows));
+        if area.height >= 14 {
+            take_top(&mut area, 1);
+        }
         draw_parts(frame, picker, task, area);
     }
 }
 
-fn draw_days(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect, wide: bool) {
+fn season_heading(picker: &Picker) -> Line<'static> {
+    let theme = picker.theme;
+    let tone = if picker.panel == Panel::Days {
+        theme.accent
+    } else {
+        theme.muted.bold()
+    };
+    Line::styled(format!("SEASON / {}", picker.year), tone)
+}
+
+/// Borderless day rail of the wide workspace.
+fn draw_days(frame: &mut Frame<'_>, picker: &mut Picker, mut area: Rect) {
     let theme = picker.theme;
     let count = picker.days.len();
-    let step = if wide && area.height >= 27 && count <= 12 {
+    let step = if area.height >= 27 && count <= 12 {
         2
     } else {
         1
     };
-    let desired = u16::try_from(count).unwrap_or_default() * step + if step == 2 { 5 } else { 3 };
-    let area = Rect {
-        height: area.height.min(desired),
-        ..area
-    };
-    let block = filled_panel(
-        theme,
-        format!(" SEASON / {} ", picker.year),
-        picker.panel == Panel::Days,
-    );
-    let mut inner = block.inner(area);
-    frame.render_widget(block, area);
-    if step == 2 {
-        take_top(&mut inner, 1);
-    }
-    let headings = table_header(theme, Line::from(" DAY  SOLVER      STARS"));
-    frame.render_widget(headings, take_top(&mut inner, 1));
-    let capacity = usize::from(inner.height / step);
+    frame.render_widget(season_heading(picker), take_top(&mut area, 1));
+    take_top(&mut area, 1);
+    let capacity = usize::from(area.height / step);
     let selected = picker.day.selected();
     let offset = picker
         .day
@@ -796,13 +789,14 @@ fn draw_days(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect, wide: bool)
     let snapshot = calendar::snapshot(picker, picker.year);
     for (index, day) in picker.days.iter().enumerate().skip(offset).take(capacity) {
         let is_selected = selected == Some(index);
+        // A ready solver is the normal case and stays blank.
         let (solver, tone) = match (day.availability, day.registration) {
-            (DayAvailability::Locked, _) => ("Locked", theme.surfaces.dim),
-            (_, SolverRegistration::Registered) => ("Ready", theme.success),
-            (_, SolverRegistration::Unregistered) => ("No solver", theme.muted),
-            (_, SolverRegistration::Unknown) => ("Unknown", theme.muted),
+            (DayAvailability::Locked, _) => ("locked", theme.surfaces.dim),
+            (_, SolverRegistration::Registered) => ("", theme.muted),
+            (_, SolverRegistration::Unregistered) => ("no solver", theme.muted),
+            (_, SolverRegistration::Unknown) => ("unknown", theme.muted),
         };
-        let row = take_top(&mut inner, step);
+        let row = take_top(&mut area, step);
         let prefix = if is_selected {
             theme.icons.highlight
         } else {
@@ -814,10 +808,10 @@ fn draw_days(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect, wide: bool)
                 if is_selected {
                     theme.accent
                 } else {
-                    ratatui::style::Style::new()
+                    theme.text()
                 },
             ),
-            Span::styled(format!("{solver:<14}"), tone),
+            Span::styled(format!("{solver:<10}"), tone),
         ];
         spans.extend(calendar::star_markers(day.day, snapshot, theme));
         let line = Line::from(spans);
@@ -830,8 +824,8 @@ fn draw_days(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect, wide: bool)
         frame.render_widget(
             line,
             Rect {
-                y: row.y + step - 1,
-                height: 1,
+                y: row.y + (row.height.saturating_sub(1)) / 2,
+                height: row.height.min(1),
                 ..row
             },
         );
@@ -839,83 +833,163 @@ fn draw_days(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect, wide: bool)
     }
 }
 
+/// Horizontal day navigator of the narrow workspace, centred on the selection.
+fn draw_day_strip(frame: &mut Frame<'_>, picker: &Picker, mut area: Rect) {
+    const CELL: u16 = 7;
+    let theme = picker.theme;
+    if area.height > 1 {
+        let mut heading = season_heading(picker);
+        let keys = Line::styled(theme.chrome("↑/↓ Day · ←/→ Year").into_owned(), theme.muted);
+        if picker.panel == Panel::Days && heading.width() + keys.width() < usize::from(area.width) {
+            append_right(&mut heading, keys, usize::from(area.width));
+        }
+        frame.render_widget(heading, take_top(&mut area, 1));
+    }
+    let row = take_top(&mut area, 1);
+    let count = picker.days.len();
+    let visible = usize::from((row.width + 1) / (CELL + 1)).max(1);
+    let selected = picker.day.selected().unwrap_or_default();
+    let first = selected
+        .saturating_sub(visible / 2)
+        .min(count.saturating_sub(visible));
+    let snapshot = calendar::snapshot(picker, picker.year);
+    let mut x = row.x;
+    for (index, day) in picker.days.iter().enumerate().skip(first).take(visible) {
+        let is_selected = index == selected;
+        let prefix = if is_selected {
+            theme.icons.highlight
+        } else {
+            "  "
+        };
+        let mut spans = vec![Span::raw(format!("{prefix}{:02} ", day.day))];
+        if day.availability == DayAvailability::Locked {
+            spans.push(Span::styled(
+                format!("{} ", theme.icons.locked),
+                theme.surfaces.dim,
+            ));
+        } else {
+            spans.extend(calendar::star_markers(day.day, snapshot, theme));
+        }
+        let cell = Rect::new(x, row.y, CELL, row.height).intersection(row);
+        let line = Line::from(spans);
+        let line = if is_selected {
+            table_selected(theme, line)
+        } else {
+            line
+        };
+        frame.render_widget(line, cell);
+        picker.mouse.region(cell, Hit::Day(index));
+        x = x.saturating_add(CELL + 1);
+    }
+}
+
+/// `Day NN · ● Input cached · Solver ready`, dropping the tail that does not fit.
+fn draw_title(frame: &mut Frame<'_>, picker: &Picker, puzzle: Puzzle, area: Rect) {
+    let theme = picker.theme;
+    let width = usize::from(area.width);
+    let sep = theme.icons.separator;
+    let day = picker.selected();
+    let (solver, solver_tone) = match day.map(|day| (day.availability, day.registration)) {
+        Some((DayAvailability::Locked, _)) => ("Locked", theme.warning),
+        Some((_, SolverRegistration::Registered)) => ("Solver ready", theme.muted),
+        Some((_, SolverRegistration::Unregistered)) => ("No solver", theme.warning),
+        _ => ("Solver unknown", theme.muted),
+    };
+    let (glyph, cache, tone) = match calendar::input_cache(picker, puzzle) {
+        Some(true) => (theme.icons.busy, "Input cached", theme.success),
+        Some(false) => (theme.icons.available, "Input not cached", theme.muted),
+        None => (theme.icons.unknown, "Input unknown", theme.muted),
+    };
+    let mut line = Line::styled(format!("Day {:02}", puzzle.1), theme.text().bold());
+    for (text, tone) in [
+        (format!("{glyph} {cache}"), tone),
+        (solver.to_owned(), solver_tone),
+    ] {
+        let part = Line::from(vec![
+            Span::styled(sep, theme.muted),
+            Span::styled(text, tone),
+        ]);
+        if line.width() + part.width() <= width {
+            line.spans.extend(part.spans);
+        }
+    }
+    if picker.watch.is_some() {
+        let chip = Line::styled(
+            format!(" {} WATCH ON ", theme.icons.watch),
+            theme.surfaces.success_fill.bold(),
+        );
+        if line.width() + chip.width() < width {
+            append_right(&mut line, chip, width);
+        }
+    }
+    frame.render_widget(line, area);
+}
+
 fn draw_parts(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, mut area: Rect) {
     let theme = picker.theme;
     let Some(puzzle) = picker.puzzle() else {
         return;
     };
-    let mut title = Line::styled("PUZZLE WORKSPACE", theme.text().bold());
-    let locked = picker
-        .selected()
-        .is_some_and(|day| day.availability == DayAvailability::Locked);
-    let cache = match calendar::input_cache(picker, puzzle) {
-        Some(true) => status_chip(theme, Status::Info, "Input cached"),
-        Some(false) => status_chip(theme, Status::Info, "Input not cached"),
-        None => status_chip(theme, Status::Info, "Input unknown"),
-    };
-    let mut right = Line::from(cache);
-    if picker.watch.is_some() {
-        right.spans.splice(
-            0..0,
-            [
-                Span::styled(
-                    format!(" {} WATCH ON ", theme.icons.watch),
-                    theme.surfaces.success_fill.bold(),
-                ),
-                Span::raw(" "),
-            ],
-        );
-    }
-    if title.width() + right.width() >= usize::from(area.width) {
-        title = Line::styled("WORKSPACE", theme.text().bold());
-    }
-    if title.width() + right.width() < usize::from(area.width) {
-        append_right(&mut title, right, usize::from(area.width));
-    }
-    let title_area = take_top(&mut area, 1);
-    frame.render_widget(title, title_area);
-    if area.height >= 24 {
+    draw_title(frame, picker, puzzle, take_top(&mut area, 1));
+    let roomy = area.height >= 16;
+    if roomy {
         take_top(&mut area, 1);
     }
-    draw_workspace_actions(frame, picker, task, take_top(&mut area, 1));
-    if locked {
+    if picker
+        .selected()
+        .is_some_and(|day| day.availability == DayAvailability::Locked)
+    {
         frame.render_widget(
             Line::styled("Puzzle has not unlocked", theme.warning),
             take_top(&mut area, 1),
         );
-    } else if area.height >= 21 {
-        take_top(&mut area, 1);
     }
     let watch = picker.watch.as_ref();
-    let show_attempt = result::has_attempt(picker, puzzle);
-    let reserve = u16::from(watch.is_some())
-        + match area.height {
-            11.. if show_attempt => 6,
-            10.. if show_attempt => 5,
-            9.. if show_attempt => 4,
-            _ => 0,
+    let gap = u16::from(roomy);
+    let mut pills = action_rows(picker, task, area.width);
+    if area.height < 12 {
+        // Tiny terminals keep the answer; the palette still lists every action.
+        pills.truncate(1);
+    }
+    let pill_rows = u16::try_from(pills.len()).unwrap_or(1);
+    let watch_rows = match watch {
+        Some(_) if area.height >= 20 => 3,
+        Some(_) => 1,
+        None => 0,
+    };
+    let attempt_rows = result::attempt_rows(picker, task, puzzle, area.width);
+    let reserve = pill_rows
+        + gap
+        + watch_rows
+        + if attempt_rows > 0 {
+            attempt_rows + gap
+        } else {
+            0
         };
+    // The answer wins when space runs out: cards keep at least their minimum.
     let card_area = Rect {
-        height: area.height.saturating_sub(reserve),
+        height: area
+            .height
+            .saturating_sub(reserve)
+            .max(area.height.min(cards::MIN_CARD_HEIGHT)),
         ..area
     };
     let used = cards::draw(frame, picker, task, puzzle, card_area);
     take_top(&mut area, used);
-    let watch_rows = if watch.is_some() {
-        if area.height >= 8 { 3 } else { 1 }
-    } else {
-        0
-    };
-    let remaining = area.height.saturating_sub(watch_rows);
-    if remaining >= 7 && used > 0 {
-        take_top(&mut area, 1);
+    if attempt_rows > 0 {
+        take_top(&mut area, gap);
+        let room = Rect {
+            height: area.height.saturating_sub(pill_rows + watch_rows + gap),
+            ..area
+        };
+        let used = result::draw_attempt(frame, picker, task, puzzle, room);
+        take_top(&mut area, used);
     }
-    let attempt_area = Rect {
-        height: area.height.saturating_sub(watch_rows),
-        ..area
-    };
-    let used = result::draw_attempt(frame, picker, task, puzzle, attempt_area);
-    take_top(&mut area, used);
+    take_top(&mut area, gap);
+    for row in pills {
+        let row_area = take_top(&mut area, 1);
+        frame.render_widget(picker.mouse.chips(row_area, row), row_area);
+    }
     if let Some(watch) = watch {
         if area.height > watch_rows {
             take_top(&mut area, 1);
@@ -974,11 +1048,22 @@ fn draw_watch_banner(
     frame.render_widget(text, row);
 }
 
-fn draw_workspace_actions(frame: &mut Frame<'_>, picker: &Picker, task: Option<&Task>, area: Rect) {
+/// The action pills, wrapped so none is dropped.
+fn action_rows(
+    picker: &Picker,
+    task: Option<&Task>,
+    width: u16,
+) -> Vec<Vec<(Span<'static>, Option<Hit>)>> {
     let theme = picker.theme;
     let context = actions::context(picker, task);
     let globals = actions::global(picker, task);
-    let run = if picker.panel == Panel::Days && area.width >= 62 {
+    let enabled = |code| {
+        context
+            .iter()
+            .chain(&globals)
+            .any(|action| action.key == code && action.unavailable.is_none())
+    };
+    let run = if picker.panel == Panel::Days && width >= 62 {
         "Run both"
     } else {
         "Run"
@@ -988,30 +1073,35 @@ fn draw_workspace_actions(frame: &mut Frame<'_>, picker: &Picker, task: Option<&
     } else {
         "Watch"
     };
-    let line = picker.mouse.chips(
-        area,
-        [
-            ('r', run),
-            ('t', "Tests"),
-            ('W', watch),
-            ('b', "Bench"),
-            ('o', "Puzzle"),
-        ]
-        .into_iter()
-        .map(|(key, label)| {
-            let code = KeyCode::Char(key);
-            let enabled = context
-                .iter()
-                .chain(&globals)
-                .any(|action| action.key == code && action.unavailable.is_none());
-            let mut chip = action_chip(theme, &key.to_string(), label, key == 'r' && enabled);
-            if !enabled {
-                chip.style = chip.style.patch(theme.surfaces.dim);
-            }
-            (chip, enabled.then_some(Hit::Key(code)))
-        }),
-    );
-    frame.render_widget(line, area);
+    let submit = enabled(KeyCode::Char('S')).then_some(('S', "Submit"));
+    let mut rows = vec![Vec::new()];
+    let mut used = 0;
+    for (key, label) in [
+        ('r', run),
+        ('t', "Tests"),
+        ('W', watch),
+        ('b', "Bench"),
+        ('o', "Puzzle"),
+    ]
+    .into_iter()
+    .chain(submit)
+    {
+        let code = KeyCode::Char(key);
+        let enabled = enabled(code);
+        let mut chip = action_chip(theme, &key.to_string(), label, key == 'r' && enabled);
+        if !enabled {
+            chip.style = chip.style.patch(theme.surfaces.dim);
+        }
+        if used > 0 && used + 1 + chip.width() > usize::from(width) {
+            rows.push(Vec::new());
+            used = 0;
+        }
+        used += usize::from(used > 0) + chip.width();
+        if let Some(row) = rows.last_mut() {
+            row.push((chip, enabled.then_some(Hit::Key(code))));
+        }
+    }
+    rows
 }
 
 pub(super) fn panel<'a>(theme: Theme, title: impl Into<Line<'a>>) -> Block<'a> {

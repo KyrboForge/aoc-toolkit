@@ -215,14 +215,15 @@ fn calendar_cells_select_the_drawn_day_at_every_size() {
 
 #[test]
 fn rows_select_without_running() {
-    for width in [60, 100] {
+    // Day rail when wide, horizontal day navigator when narrow.
+    for (width, day) in [(60, "10 ★☆"), (100, "10  no solver")] {
         let mut picker = loaded_picker();
         let frame = screen(&mut picker, width, 30);
-        assert!(click(&mut picker, None, find(&frame, "10  No solver")).is_none());
+        assert!(click(&mut picker, None, find(&frame, day)).is_none());
         assert_eq!(selected_day(&picker), 10);
         press(&mut picker, KeyCode::Enter);
         let frame = screen(&mut picker, width, 30);
-        assert!(click(&mut picker, None, find(&frame, "Part 2 ")).is_none());
+        assert!(click(&mut picker, None, find(&frame, "PART 2 ")).is_none());
         assert!(picker.panel == Panel::Parts);
         assert_eq!(picker.part.selected(), Some(1));
     }
@@ -262,7 +263,7 @@ fn clicks_during_a_task_leave_it_and_its_target_alone() {
         .draw(|frame| view::draw(frame, &mut picker, Some(&running)))
         .unwrap();
     assert!(!hits(&picker).contains(&Hit::Key(KeyCode::Char('r'))));
-    assert!(click(&mut picker, Some(&running), find(&frame, "10  No solver")).is_none());
+    assert!(click(&mut picker, Some(&running), find(&frame, "10  no solver")).is_none());
     assert!(!running.is_cancelled());
     assert!(matches!(running.request, Request::Run((2025, 12), None)));
 }

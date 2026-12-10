@@ -131,7 +131,8 @@ The transport uses the same request coordinator as input and calendar
 requests, including shared backoff on HTTP 429 and 403. It sends at most one
 POST per confirmation, follows no redirects, and reads a bounded response.
 A confirmed POST is refused immediately if another request holds the
-coordinator lock or the shared spacing or backoff window is active.
+coordinator lock or the shared spacing (180 seconds between any two
+requests) or backoff window is active.
 That refusal leaves submission history and the account cooldown unchanged.
 History reads the shared cooldown or unfinished request state from disk.
 

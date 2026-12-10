@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-pub(super) const REQUEST_INTERVAL: Duration = Duration::from_secs(60);
+pub(super) const REQUEST_INTERVAL: Duration = Duration::from_mins(3);
 
 pub(super) const PROGRESS_INTERVAL: Duration = Duration::from_mins(15);
 

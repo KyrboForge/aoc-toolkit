@@ -170,6 +170,7 @@ fn solved() -> Picker {
     let mut picker = loaded_picker();
     picker.submission.live = true;
     ran(&mut picker, &[1], 1);
+    send(&mut picker, KeyCode::Char('d'));
     picker
 }
 
@@ -959,7 +960,7 @@ fn assert_worker_display(project: &Project, root: &std::path::Path, picker: &mut
     send(picker, KeyCode::Esc);
     send(picker, KeyCode::Esc);
     let display = screen(picker, 100, 30);
-    assert!(display.contains("★?"), "{display}");
+    assert!(display.contains("★·"), "{display}");
     assert!(!root.join("toolkit/stars").exists());
     let cache = if cfg!(target_os = "macos") {
         root.join("Library/Caches")

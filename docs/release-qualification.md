@@ -145,7 +145,7 @@ All tests use synthetic data and mocked transports. No real credential store ent
 | Ignore patterns, agent instructions, packaged files, fixtures | PASS | |
 | Browser extension | PASS (code) | Requests only `nativeMessaging`; desktop registration NOT VERIFIED. |
 | Cache-first and offline reads | PASS | `returns_cached_input_without_http_client`, `failed_refresh_preserves_existing_input`, `reads_cached_progress_without_an_http_request` |
-| Request coordination | PASS | 60 s spacing, 15 min calendar interval, at least 15 min backoff on 429/403, a valid `Retry-After` honored in full across restarts (`honors_a_valid_wait_beyond_a_day_across_restart`, `an_overflowing_retry_after_saturates_instead_of_wrapping`), malformed values fall back to 15 min (`malformed_retry_after_falls_back_to_the_minimum_backoff`), no redirects or retries; `concurrent_submission_processes_do_not_queue_and_backoff_survives` |
+| Request coordination | PASS | 180 s spacing, 15 min calendar interval, at least 15 min backoff on 429/403, a valid `Retry-After` honored in full across restarts (`honors_a_valid_wait_beyond_a_day_across_restart`, `an_overflowing_retry_after_saturates_instead_of_wrapping`), malformed values fall back to 15 min (`malformed_retry_after_falls_back_to_the_minimum_backoff`), no redirects or retries; `concurrent_submission_processes_do_not_queue_and_backoff_survives`; state saved by the earlier 60 s policy still loads and is never shortened (`state_saved_by_the_sixty_second_policy_still_loads_and_is_never_shortened`) |
 | Cancellation and process-tree cleanup | PASS on macOS | An HTTP request already in flight finishes first. Linux and Windows: CI only. |
 | Real OS keychain, terminal paste and restore, hooks on Linux and Windows | NOT VERIFIED | |
 
@@ -264,24 +264,24 @@ Sources:
 - The community [automation wiki](https://www.reddit.com/r/adventofcode/wiki/faqs/automation/) and the 2018 post [Please don't spam requests to AoC](https://www.reddit.com/r/adventofcode/comments/a1qovy/please_dont_spam_requests_to_aoc/) were not readable by the agent that wrote this section. A PR reviewer read both on 2026-12-09 and reported the following. This is reviewer-read evidence, not this review's own retrieval and not maintainer approval:
   - The wiki discusses intervals of several minutes for automated statistics and 15 minutes for private leaderboard JSON, and asks for input caching and a maintainer contact.
   - The 2018 post asks tools to throttle requests to once every few minutes.
-  - Neither source explicitly endorses a 60 s spacing for explicit user-initiated operations, and neither explicitly authorizes programmatic answer submission.
+  - Neither source explicitly endorses a specific spacing for explicit user-initiated operations (the toolkit formerly used 60 s), and neither explicitly authorizes programmatic answer submission.
 - A newer 2025 reminder surfaced in search, but its full text was inaccessible. Its scope is not inferred here.
 
 | Operation | Trigger | Interval enforced | Notes |
 | --- | --- | --- | --- |
-| Input download | User command, once per missing puzzle | 60 s between any two requests, per OS user, across processes | Cached after download; an unlock 404 is remembered for up to five minutes; no polling or retry loop; `fetch --all` downloads at most one missing day per invocation. |
-| Authentication check | User command (`auth status --verify`) | Same 60 s | Never in the background. |
+| Input download | User command, once per missing puzzle | 180 s between any two requests, per OS user, across processes | Cached after download; an unlock 404 is remembered for up to five minutes; no polling or retry loop; `fetch --all` downloads at most one missing day per invocation. |
+| Authentication check | User command (`auth status --verify`) | Same 180 s | Never in the background. |
 | Calendar and star sync | User command or explicit TUI key; never scheduled | 15 min between calendar requests | Verified local progress is read without a request. |
-| Submission | One explicit, confirmed POST | 60 s spacing, per-account cooldown (at least one minute, five for unknown outcomes), at least 15 min after 429/403 | One POST, no retry, no redirects. Disabled in release builds. |
+| Submission | One explicit, confirmed POST | 180 s spacing, per-account cooldown (at least one minute, five for unknown outcomes), at least 15 min after 429/403 | One POST, no retry, no redirects. Disabled in release builds. |
 | Scheduled or statistical requests | None exist | Not applicable | There is no daemon, timer or background polling. The calendar throttle is the closest equivalent, and the toolkit runs it only when a person asks. |
 
-Conclusion: every request is user-initiated and spaced at or above the figures the toolkit documents. The calendar throttle (15 min) matches the guidance for automated statistics. The 60 s spacing for explicit user operations is shorter than "every few minutes" and is not explicitly endorsed by the sources. This is not a claim of formal compliance. The maintainer's policy decision stays PENDING.
+Conclusion: every request is user-initiated and spaced at or above the figures the toolkit documents. The calendar throttle (15 min) matches the guidance for automated statistics. The maintainer approved raising the spacing for explicit user operations from 60 s to 180 s (3 minutes) in #107 and #108, which brings it to the "every few minutes" wording; the sources do not explicitly endorse a specific figure. This is not a claim of formal compliance. Production live submission stays disabled until the separate activation GO, and the other pending decisions stay pending. State saved by earlier versions remains valid and is never shortened.
 
 ### Readiness for the controlled live validation
 
 **Verdict: CONDITIONAL GO for the maintainer-run validation in [live validation](live-validation.md); NO-GO for activation.** The code path has no known release-blocking defect. The validation can start once:
 
-1. The maintainer records the date and the decision that programmatic submission is acceptable, and whether the 60 s spacing for explicit user operations stands. Neither the community sources nor this review establish it.
+1. The maintainer records the date and the decision that programmatic submission is acceptable; neither the community sources nor this review establish it. This stays pending. The 180 s spacing for explicit user operations is already approved (#107, #108).
 2. The commit to build has green CI, and the maintainer confirms the GitHub Issues contact is public and monitored.
 3. The maintainer runs the checklist by hand with their own account. Agents and CI must not.
 

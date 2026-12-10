@@ -139,7 +139,7 @@ fn dashboard_follows_each_colour_contract() {
 #[test]
 fn workspace_success_follows_each_colour_contract() {
     for (name, env) in THEMES {
-        assert_frames(name, env, workspace_success, &["synthetic alpha", "READY"]);
+        assert_frames(name, env, workspace_success, &["synthetic alpha", "Ran OK"]);
     }
 }
 
@@ -169,11 +169,11 @@ fn status_is_distinguishable_without_colour() {
             let stale = text(&buffer(&mut stale, width, height));
             let context = format!("{name} {width}x{height}");
             assert!(
-                ready.contains("READY") && !ready.contains("STALE"),
+                ready.contains("Ran OK") && !ready.contains("STALE"),
                 "{context}"
             );
             assert!(
-                stale.contains("STALE") && !stale.contains("READY"),
+                stale.contains("STALE") && !stale.contains("Ran OK"),
                 "{context}"
             );
         }

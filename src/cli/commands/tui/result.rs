@@ -88,73 +88,168 @@ pub(super) fn draw(frame: &mut Frame<'_>, picker: &mut Picker, view: ResultView,
     );
 }
 
-pub(super) fn has_attempt(picker: &Picker, puzzle: Puzzle) -> bool {
-    picker.latest_run(puzzle).is_some()
-}
-
-pub(super) fn draw_attempt(
-    frame: &mut Frame<'_>,
+/// Rows [`draw_attempt`] needs.
+pub(super) fn attempt_rows(
     picker: &Picker,
     task: Option<&Task>,
     puzzle: Puzzle,
-    area: Rect,
+    width: u16,
 ) -> u16 {
     let Some((selection, attempt)) = picker.latest_run(puzzle) else {
         return 0;
     };
-    if area.height < 3 {
-        return 0;
-    }
-    let theme = picker.theme;
     let target = Target {
         operation: Operation::Run,
         puzzle,
         part: selection,
     };
-    let part_label = selection.map_or_else(|| "Both parts".into(), |part| format!("Part {part}"));
-    let id = attempt.id.map_or_else(String::new, |id| {
-        format!("run #{id}{}", theme.icons.separator)
-    });
+    let chips = attempt_actions(
+        picker,
+        task,
+        target,
+        attempt.id,
+        attempt.outcome != Outcome::RanOk,
+    );
+    let (_, inline) = attempt_header(picker, puzzle, selection, attempt, width, &chips);
     let diagnostics = attempt_diagnostics(attempt);
-    let actions = attempt_actions(picker, task, target, attempt.id);
-    if diagnostics.trim().is_empty() {
-        // Nothing to explain: the cards and status line already carry the outcome.
-        let mut chips = vec![(
-            Span::styled(format!("{id}{part_label}  "), theme.muted),
-            None,
-        )];
-        chips.extend(actions);
-        let line = Rect { height: 1, ..area };
-        frame.render_widget(picker.mouse.chips(line, chips), line);
-        return 1;
+    let excerpt = if diagnostics.trim().is_empty() {
+        0
+    } else {
+        let lines = Paragraph::new(plain_lines(diagnostics)).wrap(Wrap { trim: false });
+        u16::try_from(lines.line_count(width).min(3)).unwrap_or_default()
+    };
+    1 + u16::from(!inline) + excerpt
+}
+
+/// The `LAST RUN` summary, its actions and a short diagnostics excerpt.
+pub(super) fn draw_attempt(
+    frame: &mut Frame<'_>,
+    picker: &Picker,
+    task: Option<&Task>,
+    puzzle: Puzzle,
+    mut area: Rect,
+) -> u16 {
+    let Some((selection, attempt)) = picker.latest_run(puzzle) else {
+        return 0;
+    };
+    let theme = picker.theme;
+    let height = area
+        .height
+        .min(attempt_rows(picker, task, puzzle, area.width));
+    area.height = height;
+    let target = Target {
+        operation: Operation::Run,
+        puzzle,
+        part: selection,
+    };
+    let chips = attempt_actions(
+        picker,
+        task,
+        target,
+        attempt.id,
+        attempt.outcome != Outcome::RanOk,
+    );
+    let (line, inline) = attempt_header(picker, puzzle, selection, attempt, area.width, &chips);
+    let row = take_top(&mut area, 1);
+    let chip_row = if inline {
+        let x = row.x + u16::try_from(line.width()).unwrap_or(row.width);
+        frame.render_widget(line, row);
+        Rect {
+            x: x + 1,
+            width: row.right().saturating_sub(x + 1),
+            ..row
+        }
+    } else {
+        frame.render_widget(line, row);
+        take_top(&mut area, 1)
+    };
+    if !chips.is_empty() {
+        frame.render_widget(picker.mouse.chips(chip_row, chips), chip_row);
     }
-    let block =
-        filled_panel(theme, format!(" {id}{part_label} "), false).style(theme.surfaces.shell);
-    let excerpt = Paragraph::new(plain_lines(diagnostics))
+    let excerpt = Paragraph::new(plain_lines(attempt_diagnostics(attempt)))
         .wrap(Wrap { trim: false })
         .style(if attempt.outcome == Outcome::RanOk {
             theme.muted
         } else {
             theme.error
         });
-    let diagnostic_rows = if diagnostics.trim().is_empty() {
-        0
+    if !attempt_diagnostics(attempt).trim().is_empty() {
+        frame.render_widget(excerpt, area);
+    }
+    height
+}
+
+/// Columns the chips take, with the spaces before each.
+fn chips_width(chips: &[(Span<'static>, Option<Hit>)]) -> usize {
+    chips.iter().map(|(chip, _)| chip.width() + 1).sum()
+}
+
+/// The summary line, and whether the chips share its row. The line sheds its tail
+/// before the chips take a row away from the answer cards.
+fn attempt_header(
+    picker: &Picker,
+    puzzle: Puzzle,
+    selection: Selection,
+    attempt: &RunAttempt,
+    width: u16,
+    chips: &[(Span<'static>, Option<Hit>)],
+) -> (Line<'static>, bool) {
+    let chips = chips_width(chips);
+    let room = width.saturating_sub(u16::try_from(chips).unwrap_or(width));
+    let line = attempt_line(picker, puzzle, selection, attempt, room);
+    if line.width() + chips <= usize::from(width) {
+        (line, true)
     } else {
-        u16::try_from(excerpt.line_count(block.inner(area).width).min(3)).unwrap_or_default()
+        let line = attempt_line(picker, puzzle, selection, attempt, width);
+        (line, false)
+    }
+}
+
+/// `LAST RUN ✓ Ran OK · both parts · time · run #N`, dropping the tail that does not fit.
+fn attempt_line(
+    picker: &Picker,
+    puzzle: Puzzle,
+    selection: Selection,
+    attempt: &RunAttempt,
+    width: u16,
+) -> Line<'static> {
+    let theme = picker.theme;
+    let outcome = outcome_badge(theme, attempt.outcome);
+    let icon = if attempt.outcome == Outcome::RanOk {
+        theme.icons.ran
+    } else {
+        theme.icons.panicked
     };
-    let desired = 2 + diagnostic_rows + u16::from(!actions.is_empty());
-    let area = Rect {
-        height: area.height.min(desired),
-        ..area
-    };
-    let mut inner = block.inner(area);
-    frame.render_widget(block, area);
-    let reserved = u16::from(!actions.is_empty()).min(inner.height.saturating_sub(1));
-    let excerpt_height = diagnostic_rows.min(inner.height - reserved);
-    frame.render_widget(excerpt, take_top(&mut inner, excerpt_height));
-    let action_area = take_top(&mut inner, 1);
-    frame.render_widget(picker.mouse.chips(action_area, actions), action_area);
-    area.height
+    let mut line = Line::from(vec![
+        Span::styled("LAST RUN ", theme.muted.bold()),
+        Span::styled(format!("{icon} "), outcome.style),
+        outcome,
+    ]);
+    let mut tail =
+        vec![selection.map_or_else(|| "both parts".into(), |part| format!("part {part}"))];
+    if attempt.outcome == Outcome::RanOk {
+        let times: Vec<_> = [1, 2]
+            .into_iter()
+            .filter(|part| selection.is_none_or(|only| only == *part))
+            .filter_map(
+                |part| match picker.run_part(puzzle, part, Some(selection)) {
+                    Some((success, false)) => success.elapsed(),
+                    _ => None,
+                },
+            )
+            .collect();
+        if !times.is_empty() {
+            tail.push(theme.elapsed(times.into_iter().sum()));
+        }
+    }
+    tail.extend(attempt.id.map(|id| format!("run #{id}")));
+    for text in tail {
+        let span = Span::styled(format!("{}{text}", theme.icons.separator), theme.muted);
+        if line.width() + span.width() <= usize::from(width) {
+            line.spans.push(span);
+        }
+    }
+    line
 }
 
 fn attempt_diagnostics(attempt: &RunAttempt) -> &str {
@@ -173,6 +268,7 @@ fn attempt_actions(
     task: Option<&Task>,
     target: Target,
     id: Option<u64>,
+    failed: bool,
 ) -> Vec<(Span<'static>, Option<Hit>)> {
     let theme = picker.theme;
     let puzzle = target.puzzle;
@@ -190,13 +286,14 @@ fn attempt_actions(
             Some(Hit::Key(KeyCode::Char('l'))),
         ));
     }
-    if can_retry {
+    // After success the cards already offer details and `r` already reruns.
+    if can_retry && failed {
         actions.push((
             action_chip(theme, "R", "Retry", true),
             Some(Hit::Key(KeyCode::Char('R'))),
         ));
     }
-    if can_detail {
+    if can_detail && failed {
         actions.push((
             action_chip(theme, "d", "Details", false),
             Some(Hit::Key(KeyCode::Char('d'))),
@@ -245,18 +342,18 @@ fn run_lines(
                     theme.warning,
                 ));
             }
-            if let Some(elapsed) = success.elapsed() {
-                lines.push(Line::styled(
-                    format!("Time   {}", theme.elapsed(elapsed)),
-                    theme.info,
-                ));
-            }
             match success.answer() {
                 Some("") => lines.push(Line::from("Answer is empty")),
                 Some(answer) => lines.extend(plain_lines(answer)),
                 None => lines.push(Line::from(
                 "Answer unavailable. Update aoc-toolkit in the solver's Cargo.toml, then rerun.",
                 )),
+            }
+            if let Some(elapsed) = success.elapsed() {
+                lines.push(Line::styled(
+                    format!("Time   {}", theme.elapsed(elapsed)),
+                    theme.info,
+                ));
             }
         }
         lines.push(Line::default());

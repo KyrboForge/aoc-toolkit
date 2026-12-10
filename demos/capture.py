@@ -42,31 +42,32 @@ KEYS = {
     "Up": b"\x1b[A", "Down": b"\x1b[B", "Right": b"\x1b[C", "Left": b"\x1b[D",
 }
 # The "Project loaded" notice is hidden on the dashboard; wait for the loading status to clear.
-PROJECT = [("wait", r"(?s)\A(?!.*Loading project registry).*Days run")]
+PROJECT = [("wait", r"(?s)\A(?!.*Loading project registry).*unfinished")]
 DAY_1 = PROJECT + [("keys", "Tab"), ("edition", 2024), ("day", 1)]
 DAY_2 = DAY_1 + [("keys", "Down")]
-RUN = [("keys", "r"), ("wait", r"Finished 2024 / Day 01")]
+RUN = [("keys", "r"), ("wait", r"Ran OK")]
 SCENARIOS = {
     # Each entry starts a new TUI. A blank snapshot name uses the scenario's name.
     "dashboard": ("project", DAY_1 + [("keys", "Tab"), ("snapshot", "")]),
     "demo-dashboard": ("demo", [("wait", "DEMO"), ("keys", "Tab"), ("snapshot", "")]),
     "workspace": ("project", DAY_1 + RUN + [
-        ("snapshot", "results"), ("keys", "Esc"), ("snapshot", ""),
+        ("snapshot", ""), ("keys", "d"), ("wait", r"Day 01.*Result"), ("snapshot", "results"),
+        ("keys", "Esc"),
         ("keys", "t"), ("wait", r"2 passed"), ("snapshot", "tests"),
     ]),
     "stale-and-error": ("project", DAY_2 + [
-        ("edit", "working-part-two"), ("keys", "r"), ("wait", r"Finished 2024 / Day 02"),
-        ("keys", "Esc"), ("edit", "restore-day-two"), ("keys", "R"),
+        ("edit", "working-part-two"), ("keys", "r"), ("wait", r"Ran OK"),
+        ("edit", "restore-day-two"), ("keys", "R"),
         ("wait", r"Failed 2024 / Day 02"), ("snapshot", "panic-diagnostics"),
         ("keys", "Esc Enter Down"), ("snapshot", ""),
         ("keys", "Esc t"), ("wait", r"1 failed"), ("snapshot", "failing-test"),
         ("keys", "Esc"), ("edit", "compile-error"), ("keys", "r"),
         ("wait", r"Run failed|could not compile"), ("snapshot", "compile-error"),
         ("edit", "working-part-two"), ("keys", "R"),
-        ("wait", r"Finished 2024 / Day 02"), ("snapshot", "recovered"),
+        ("wait", r"Ran OK"), ("snapshot", "recovered"),
     ]),
     "watch-live-console": ("project", DAY_1 + RUN + [
-        ("keys", "Esc W"), ("wait", r"Watching"), ("keys", "l"),
+        ("keys", "W"), ("wait", r"Watching"), ("keys", "l"),
         ("edit", "watch-output"), ("wait", r"\bRunning\b"), ("snapshot", ""),
         ("wait", r"demo: counting lanterns"), ("snapshot", "watch-console-output"),
         ("keys", "Esc D"), ("wait", r"Day 01.*Result"), ("keys", "W"),
@@ -79,7 +80,7 @@ SCENARIOS = {
         ("snapshot", "benchmark-compare"),
     ]),
     "palette": ("project", DAY_1 + RUN + [
-        ("keys", "Esc :"), ("wait", "Command palette"), ("snapshot", ""),
+        ("keys", ":"), ("wait", "Command palette"), ("snapshot", ""),
     ]),
     "welcome": ("empty", [
         ("wait", "Welcome"), ("snapshot", ""),
@@ -99,10 +100,10 @@ SCENARIOS = {
         ("keys", "S"), ("wait", "Submit in your browser"), ("snapshot", ""),
     ]),
     "calendar": ("project", PROJECT + [
-        ("keys", "Left Enter"), ("wait", "PUZZLE WORKSPACE"), ("snapshot", ""),
+        ("keys", "Left Enter"), ("wait", "SEASON / "), ("snapshot", ""),
     ]),
     "mouse": ("project", DAY_1 + [
-        ("keys", "Tab"), ("click", "Puzzles"), ("wait", "PUZZLE WORKSPACE"),
+        ("keys", "Tab"), ("click", "Puzzles"), ("wait", "SEASON / "),
         ("keys", "Ctrl+K"), ("wait", "Command palette"), ("text", "test"),
         ("wait", "Run native tests"), ("snapshot", ""),
     ]),
