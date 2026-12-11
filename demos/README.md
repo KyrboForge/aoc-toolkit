@@ -130,8 +130,8 @@ Puzzles navigation to edition 2024 and day 1 before the visible scene.
 - `benchmark` turns Record off before starting, so the history remains the three fixed
   fixture records. A recorded live run would add a row with a real date and your machine.
 - `workflow` and `submit` must never press Enter on the submission dialog: Enter opens the puzzle page in the real
-  system browser. Live submission is disabled in this build and the scene advertises only
-  the fallback.
+  system browser. `record.sh` builds without live submission, so the scene advertises only
+  the fallback. Official release builds include live submission.
 - `quickstart` hides two steps: copying `Cargo.lock` so Cargo resolves offline, and
   writing the solution (the invented day 1 solver is copied in). Its `init` output shows
   the random sandbox path under `/tmp`, never a home path.

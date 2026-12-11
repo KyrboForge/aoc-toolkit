@@ -1,9 +1,10 @@
 # Answer submission
 
-Live submission is disabled in this build pending the maintainer verification
-required by [#61] and [#64]. Use the puzzle page in your browser to submit answers. The CLI gives you
-the puzzle URL before it runs a solver or prompts for an answer. Local history
-and reconciliation remain available.
+Release builds from `main`, planned as 0.1.0-rc.2, submit one answer after you
+confirm it in an interactive terminal. Releases up to 0.1.0-rc.1 and debug
+builds cannot submit: they give you the puzzle URL before running a solver or
+prompting for an answer. History and reconciliation work in every build. See
+[which builds can submit](#which-builds-can-submit).
 
 | Command | Purpose |
 | --- | --- |
@@ -149,32 +150,28 @@ removes the session environment variable from solver subprocesses and does
 not export values it reads from `.env`. A solver runs with your filesystem
 permissions and can open project files itself.
 
-## Before live submission
+## Which builds can submit
 
-`LIVE_SUBMISSION_ENABLED` is `false` in every distributed, CI and release
-build. It is fixed at compile time, with no runtime flag, environment variable
-or configuration override. A maintainer can compile a local debug build for one
-controlled check, described in [maintainer live validation](live-validation.md). The current
-decision and the conditions for enabling it are in the
-[activation plan](submission-activation.md).
-Enabling it for users needs a maintainer decision after the following, none of
-which this repository can show yet:
+`LIVE_SUBMISSION_ENABLED` is fixed at compile time, with no runtime flag,
+environment variable or configuration override. It is on in release-profile
+builds with the `cli` feature (part of the default features): GitHub release
+archives, Homebrew, the shell installer, `cargo install` and your own
+`cargo build --release`. It is off in debug builds and in the library's unit tests. The gate follows the build
+profile, so `cargo test --release` builds an `aoc` that can submit.
 
-- Maintainer verification of the privacy safeguards and their residual limits
-  ([#64]) and the explicit go/no-go in [#61].
-- A review of the current Advent of Code rules and automation guidance.
-- A monitored maintainer contact in the User-Agent for release builds.
-  The maintainer designated GitHub Issues for 0.1.0 (a maintainer decision,
-  not Advent of Code approval). The build can override it with
-  `AOC_TOOLKIT_MAINTAINER_CONTACT`.
-- Confirmation of the server behavior assumed below.
+The request interval, cooldowns and duplicate checks are local files that the
+user owns. They guard against accidents, not against a user who deletes them or
+points `HOME` or `XDG_*` at another directory. A maintainer can
+compile a debug build with it for one controlled check, described in
+[maintainer live validation](live-validation.md). The reasoning and the
+remaining conditions are in the [activation plan](submission-activation.md).
 
-Offline process tests exercise the browser fallback, the CLI flag surface,
-and normal run, test, watch and benchmark workflows. Loopback fixtures
-exercise the submission lock across processes, restart-persistent
-cooldowns, single-request behavior, and star updates. These tests use
-synthetic data. Server response wording, final-day behavior, and the live
-submission workflow still require the maintainer's live validation.
+Offline process tests exercise the terminal requirement and browser fallback,
+the CLI flag surface, and normal run, test, watch and benchmark workflows.
+Loopback fixtures exercise the submission lock across processes,
+restart-persistent cooldowns, single-request behavior, and star updates. These
+tests use synthetic data. Server response wording, final-day behavior and a real
+submission are not covered by them.
 
 | Assumed response | Classified as |
 | --- | --- |

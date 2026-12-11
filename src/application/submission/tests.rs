@@ -76,7 +76,7 @@ fn submit(
 }
 
 #[test]
-fn live_submission_is_disabled_in_normal_builds() {
+fn live_submission_is_disabled_in_test_builds() {
     const { assert!(!super::LIVE_SUBMISSION_ENABLED) }
 }
 

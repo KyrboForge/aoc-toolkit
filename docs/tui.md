@@ -235,17 +235,19 @@ static marker. An idle TUI does not redraw on a timer.
 
 ## Submission
 
-Live answer submission is disabled. The four-digit confirmation and review
-invalidation described here are on main and are absent from 0.1.0-beta.1. `S` on an unlocked puzzle or
-a run result opens a dialog that says so and shows the official puzzle URL;
-Enter opens it in your browser so you can submit there. Use Up / Down or
+Release builds from `main`, planned as 0.1.0-rc.2, can submit after you confirm;
+releases up to 0.1.0-rc.1 and debug builds cannot (see
+[which builds can submit](submission.md#which-builds-can-submit)). The
+four-digit confirmation and review invalidation described here are absent from
+0.1.0-beta.1. `S` on an unlocked puzzle or a run result opens the review. In a
+build that cannot submit, it opens a dialog that says so and shows the official
+puzzle URL; Enter opens it in your browser so you can submit there. Use Up / Down or
 `PgUp` / `PgDn` to read wrapped text on small screens.
 
 `H` shows the local submission history and cooldown for the account of the
 configured session for the year on screen, and `r` there releases a local hold on an attempt with an
 uncertain outcome after you enter the answer and the four-digit code shown in
-the review. History and reconciliation make no Advent of Code requests. When
-live submission is enabled, `S` uses the same confirmation prompt. The terminal
+the review. History and reconciliation make no Advent of Code requests. The terminal
 must fit the account, puzzle, whole answer and code before it can accept
 confirmation. Prefill requires a fresh answer with its input account from an
 eligible attempt. Press `m` to replace the prefilled answer with masked manual
@@ -429,7 +431,7 @@ colors and glyph widths can differ in your terminal.
 
 ## Known limitations
 
-- Live submission stays disabled; see [before live submission](submission.md#before-live-submission).
+- A real submission response has been checked on macOS ARM64 at most; see [maintainer live validation](live-validation.md).
 - No toasts, transitions or new-star celebration; the spinner is the only motion.
 - Result cards show one duration per part, with no separate parse time.
 - The session state is a header label; there is no session screen.

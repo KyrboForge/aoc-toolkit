@@ -269,19 +269,11 @@ jobs:
             exit 1
           fi
 
-      # `check` never links a binary, so CI cannot produce an enabled one even if the guard breaks.
-      - name: Verify live submission cannot be enabled in a release build
-        shell: bash
-        run: |
-          set -euo pipefail
-          log="$RUNNER_TEMP/live-guard.log"
-          if RUSTFLAGS="--cfg aoc_live_submission" AOC_TOOLKIT_MAINTAINER_CONTACT="ci@example.invalid" \
-            cargo +stable check --locked --release --bin aoc --target-dir "$RUNNER_TEMP/live-guard" 2> "$log"; then
-            echo "a release build accepted aoc_live_submission" >&2
-            exit 1
-          fi
-          cat "$log"
-          grep -F "aoc_live_submission is only for local debug builds, not release builds" "$log"
+      # Debug test jobs prove development builds are closed. This proves what users install
+      # (the release profile) is enabled and still needs a terminal; stdin is not one and the
+      # test asserts that nothing reaches the proxy.
+      - name: Verify release builds include live submission behind its terminal guard
+        run: cargo +stable test --locked --release --test submission_process
 
   ci-gate:
     name: CI Gate
