@@ -37,10 +37,10 @@ const MAINTAINER_CONTACT: Option<&str> = select_contact(
     APPROVED_MAINTAINER_CONTACT,
 );
 
-#[cfg(all(aoc_live_submission, debug_assertions, not(test), feature = "cli"))]
+#[cfg(feature = "cli")]
 const _: () = assert!(
-    MAINTAINER_CONTACT.is_some(),
-    "aoc_live_submission requires a valid AOC_TOOLKIT_MAINTAINER_CONTACT at build time or an approved source contact"
+    !crate::application::submission::LIVE_SUBMISSION_ENABLED || MAINTAINER_CONTACT.is_some(),
+    "live submission requires a valid AOC_TOOLKIT_MAINTAINER_CONTACT at build time or an approved source contact"
 );
 
 pub(crate) struct AocHttpClient {

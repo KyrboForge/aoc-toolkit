@@ -4,8 +4,17 @@ use std::process::Command;
 
 fn run(args: &[&str]) -> std::process::Output {
     let dir = tempfile::tempdir().unwrap();
+    // Release test runs build an `aoc` that can submit: keep it off real state and the network.
     Command::new(env!("CARGO_BIN_EXE_aoc"))
         .current_dir(dir.path())
+        .env("HOME", dir.path())
+        .env("USERPROFILE", dir.path())
+        .env("XDG_DATA_HOME", dir.path())
+        .env("XDG_CACHE_HOME", dir.path())
+        .env("HTTPS_PROXY", "http://127.0.0.1:9")
+        .env("https_proxy", "http://127.0.0.1:9")
+        .env("NO_PROXY", "")
+        .env("no_proxy", "")
         .env("SESSION_ID", "synthetic-invalid;session")
         .env("AOC_TOOLKIT_CACHE_DIR", dir.path())
         .args(args)
@@ -13,6 +22,8 @@ fn run(args: &[&str]) -> std::process::Output {
         .unwrap()
 }
 
+// Release builds are covered by `tests/submission_process.rs`.
+#[cfg(debug_assertions)]
 #[test]
 fn live_commands_fail_before_project_discovery_session_resolution_or_prompting() {
     for lead in [

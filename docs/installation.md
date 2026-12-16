@@ -2,6 +2,8 @@
 
 See [GitHub Releases](https://github.com/KyrboForge/aoc-toolkit/releases) for stable releases, release candidates and release notes. The shell installer and Cargo select stable releases by default; prereleases require an explicit choice.
 
+Which builds can submit answers is the same for every method on this page; see [answer submission](submission.md#which-builds-can-submit).
+
 ## Cargo
 
 With a current stable Rust toolchain and Cargo:

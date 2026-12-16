@@ -4,6 +4,8 @@ AOC Toolkit is an independent community project. Advent of Code and Eric Wastl h
 
 Follow the [official Advent of Code guidance](https://adventofcode.com/about) and the [community automation FAQ](https://www.reddit.com/r/adventofcode/wiki/faqs/automation/). Keep personal inputs, session cookies, answers, and full puzzle descriptions out of public repositories, logs, demos, and AI prompts. The toolkit uses original synthetic fixtures. For manually selected public examples in your own tests, follow Advent of Code's guidance and read the [privacy safeguards](privacy.md).
 
+Release builds can also [submit an answer](submission.md): one POST after you confirm it with a four-digit code in an interactive terminal. Nothing submits on its own, retries, queues or skips a cooldown. Debug builds cannot submit.
+
 ## Caching and request limits
 
 - Inputs are shared across projects and isolated by Advent of Code account. A known session binding and cached input allow reuse without an Advent of Code request or network lock. A cache miss is rechecked under the download lock before downloading. Forced refreshes also use the lock and only replace the cache after a successful download. See [cache paths](configuration.md#global-cache).
