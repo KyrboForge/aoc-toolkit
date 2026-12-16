@@ -33,7 +33,7 @@ jobs:
       - run: .github/scripts/test-verify-release-notices.sh
 
   build:
-    uses: KyrboForge/actions/.github/workflows/rust-release.yml@69849ed65c6791f46e22f1850642c5c69c823a2e # main
+    uses: KyrboForge/actions/.github/workflows/rust-release.yml@959cb11094f86d8a931cf01ffd81cb9b4c6f8468 # main
     with:
       binary: aoc
       asset-prefix: aoc-toolkit-dry-run
@@ -58,7 +58,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/release-dist
           merge-multiple: true
-      - uses: KyrboForge/actions/verify-release-assets@69849ed65c6791f46e22f1850642c5c69c823a2e # main
+      - uses: KyrboForge/actions/verify-release-assets@959cb11094f86d8a931cf01ffd81cb9b4c6f8468 # main
         with:
           directory: ${{ runner.temp }}/release-dist
           count: '6'
