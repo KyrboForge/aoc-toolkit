@@ -1,35 +1,29 @@
 # Maintainer live validation
 
 This checklist is for a **human maintainer**. It sends **one** real submission
-from a local debug build to check what synthetic tests cannot. It does not
-enable live submission for anyone else. Automated agents and CI must never
-build this binary for use, run it, hold the credentials for it or confirm a
-submission. Activation is a separate decision; see the
-[activation plan](submission-activation.md).
+from a local debug build to check what synthetic tests cannot. Automated agents
+and CI must never build this binary for use, run it, hold the credentials for it
+or confirm a submission. It is the evidence that the
+[activation plan](submission-activation.md) requires before a release that can
+submit is merged or tagged.
 
 ## How the opt-in works
 
-Live submission is compiled in only with the custom compiler flag
-`--cfg aoc_live_submission`. It is not a Cargo feature, so `--all-features` and
-default builds stay disabled, and nothing can switch it on at runtime. With the
-flag, the build fails if:
+Release-profile builds already include live submission; debug builds do not. The
+custom compiler flag `--cfg aoc_live_submission` adds it to a debug build, so
+that this check runs from an isolated target directory. It is not a Cargo
+feature, and nothing can switch it on at runtime. The build fails if:
 
-- debug assertions are off, as in any standard release build, including a plain
-  `cargo install`;
 - no valid maintainer contact is available: either a valid build-time
-  `AOC_TOOLKIT_MAINTAINER_CONTACT`, or a valid source contact (currently GitHub Issues,
-  [#107](https://github.com/KyrboForge/aoc-toolkit/issues/107));
-- the library's unit tests are being compiled, so `cargo test` fails.
+  `AOC_TOOLKIT_MAINTAINER_CONTACT`, or the valid source contact (currently GitHub
+  Issues, [#107](https://github.com/KyrboForge/aoc-toolkit/issues/107));
+- the library's unit tests are being compiled with the flag, so `cargo test`
+  fails.
 
-CI checks that normal builds are disabled and that a release build with the
-flag does not compile. The flag guards against enabling submission by accident,
-not against someone changing the build: forcing debug assertions in a release
-profile, `cargo install --debug` or editing the code would get past it.
-
-The HTTP policy and every submission safeguard are identical in this build. The
-CLI and TUI require an interactive terminal and the four-digit code shown with
-each review. A code pasted after it is shown arrives as ordinary input in the
-CLI and in the TUI on terminals without bracketed paste.
+The HTTP policy and every submission safeguard are the same as in a release
+build. The CLI and TUI require an interactive terminal and the four-digit code
+shown with each review. A code pasted after it is shown arrives as ordinary input
+in the CLI and in the TUI on terminals without bracketed paste.
 
 ## Stop conditions
 
@@ -63,7 +57,7 @@ Stop if any of these is not true.
       official community wiki, and you decided programmatic submission is
       acceptable. Record the date and your conclusion; the toolkit repository
       does not contain official text on programmatic submission.
-- [ ] You reviewed [Before live submission](submission.md#before-live-submission)
+- [ ] You reviewed [which builds can submit](submission.md#which-builds-can-submit)
       and decided to run this single validation.
 - [ ] CI is green on the commit you build, and your checkout is clean.
 - [ ] You use an **isolated build** (`--target-dir target/live-validation`) and
@@ -171,4 +165,4 @@ scrollback shows the answer; clear it. The submission history directory holds
 answer-derived data and fingerprint keys; do not attach or publish it.
 
 A passing record satisfies only the live-validation criterion. It does not
-activate submission and does not approve release.
+approve activation or a release on its own.

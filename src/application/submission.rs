@@ -18,12 +18,19 @@ pub use response::parse_response;
 pub use service::{SubmissionService, answer_from_run};
 pub use store::{SubmissionStore, SubmissionStoreError};
 
-/// Live POST is compiled in only for maintainer validation, with
-/// `RUSTFLAGS="--cfg aoc_live_submission"`. See `docs/live-validation.md`.
-pub const LIVE_SUBMISSION_ENABLED: bool = cfg!(aoc_live_submission);
-
-#[cfg(all(aoc_live_submission, not(debug_assertions)))]
-compile_error!("aoc_live_submission is only for local debug builds, not release builds");
+/// Whether this build contains live POST.
+///
+/// Builds of the `cli` feature with debug assertions off do: every official
+/// distribution (GitHub archives, Homebrew, the shell installer and
+/// `cargo install`), and also `cargo test --release`. Debug builds and the
+/// library's unit tests do not, except that maintainer validation adds it to a
+/// debug build with `RUSTFLAGS="--cfg aoc_live_submission"`.
+/// See `docs/submission-activation.md`.
+pub const LIVE_SUBMISSION_ENABLED: bool = cfg!(all(
+    feature = "cli",
+    not(test),
+    any(not(debug_assertions), aoc_live_submission)
+));
 
 #[cfg(all(aoc_live_submission, test))]
 compile_error!("aoc_live_submission must not be used in test builds");

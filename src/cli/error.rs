@@ -41,7 +41,7 @@ pub enum CliError {
     Run(#[from] RunError),
 
     #[error(
-        "Live submission is unavailable in this build pending release safety gates. Submit in your browser at https://adventofcode.com/{year}/day/{day}"
+        "Live submission is unavailable in this build. Submit in your browser at https://adventofcode.com/{year}/day/{day}"
     )]
     LiveSubmissionUnavailable { year: usize, day: usize },
 

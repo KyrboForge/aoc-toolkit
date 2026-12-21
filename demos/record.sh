@@ -51,7 +51,8 @@ if ! mkdir "$lock" 2>/dev/null; then
 fi
 lock_held=true
 
-cargo build --locked --offline --release
+# Release speed, but with live submission compiled out: recordings must never be able to send.
+CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo build --locked --offline --release
 mkdir -p docs/assets/demos docs/assets/screenshots
 for name in "$@"; do
   sandbox=$(/bin/bash demos/setup.sh "${CARGO_TARGET_DIR:-$toolkit/target}/release/aoc")

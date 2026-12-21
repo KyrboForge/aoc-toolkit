@@ -38,7 +38,7 @@ Type "W"
 Wait+Screen /Watching/
 Wait+Screen /Ran OK/
 Sleep 3500ms
-# Live submission is disabled in this build: S shows the browser fallback.
+# The recording build has no live submission (see record.sh): S shows the browser fallback.
 # Never press Enter here: it opens the puzzle page in the real system browser.
 Type "S"
 Wait+Screen /Submit in your browser/

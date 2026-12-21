@@ -2,7 +2,7 @@
 
 Evidence collected on 2026-12-09 against `main` at `0b6b287`, plus the changes in the pull request for #107 and #108 that updates this file. Statuses below that depend on that pull request hold only once it is merged. It is a snapshot: re-run the [RC checklist](#release-candidate-checklist) on the commit you tag.
 
-**Verdict: not ready to tag 0.1.0.** See [release blockers](#release-blockers). Nothing was published, tagged or sent to Advent of Code, and live answer submission stays disabled. The [activation plan](submission-activation.md) records a **NO-GO** for live submission; browser submission remains the supported route.
+**Verdict: not ready to tag 0.1.0.** See [release blockers](#release-blockers). Nothing was published, tagged or sent to Advent of Code, and that evidence was collected with live submission closed. The [activation change for 0.1.0-rc.2](#010-rc2-live-submission) enables it in release builds and is **not approved** until the open conditions in the [activation plan](submission-activation.md) are met.
 
 ## Status meanings
 
@@ -34,7 +34,7 @@ In priority order. All of them block 0.1.0; items 1 and 2 should also be settled
 | 2 | Third-party notices (#105): archives now ship `THIRD_PARTY_NOTICES.md` (`third-party-notices: required`, policy `.github/about.toml`, verified by `verify-notices` before publication). `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext` and `selectors` are MPL-2.0 only; the notice gives a Source Code Form link for each. Evidence so far: locally, the shared generator (pinned cargo-about 0.8.4, PowerShell 7.7.1 on macOS ARM64) succeeded for all six targets on the locked graph with default features and was deterministic, and the verification script and its self-test pass. CI: #114 is merged; its `release-dry-run.yml` run [48344686971](https://github.com/KyrboForge/aoc-toolkit/actions/runs/48344686971) on head `0d80507` succeeded (six archives built, dry-run verification and script self-test passed). That is a dry run without a tag: the real `release.yml` `verify-notices` job has not run. Issue #105 is still open. | PENDING | Exercise `release.yml` on the release candidate; legal review of the residual items in [releasing](releasing.md#third-party-notices). |
 | 3 | Maintainer contact ([#107](https://github.com/KyrboForge/aoc-toolkit/issues/107)). **Resolved by explicit maintainer decision:** GitHub Issues (`https://github.com/KyrboForge/aoc-toolkit/issues`) is the public, monitored contact for 0.1.0. This is not a formal Advent of Code approval of the contact method. The default User-Agent is `aoc-toolkit/<version> (https://github.com/KyrboForge/aoc-toolkit) contact: https://github.com/KyrboForge/aoc-toolkit/issues`. The source constant `APPROVED_MAINTAINER_CONTACT` in `src/client/http.rs` carries it, so `cargo install` users get it too (`release.yml` sets no variable). A valid build-time `AOC_TOOLKIT_MAINTAINER_CONTACT` (HTTPS URL or email) still overrides it, which allows a later move to a dedicated KyrboForge email. `cargo test --lib release_contact` now passes. Public reachability of the repository and issues pages was checked unauthenticated on 2026-12-09 (HTTP 200). | DECIDED (maintainer); verify again before tagging | Recheck that the Issues page is public and that the maintainer monitors it on the commit you tag. |
 | 4 | #89 (UX polish, now tracked as `[rc.1]`) and #27 (README, branding, recordings) are still open on 2026-12-09; PR #100 is merged. The TUI submission item (session-token rotation between review and send) is fixed on `main` by #112: Send rechecks the reviewed binding through `SubmissionSession::ensure_current` (`src/cli/commands/tui/submission.rs`, tests in `src/cli/commands/tui/submission/tests.rs`). | BLOCKED | Close both, then re-run the smoke checks. |
-| 5 | Live submission: no go decision, no official policy text on programmatic submission, no live validation, no independent review ([#108](https://github.com/KyrboForge/aoc-toolkit/issues/108)). | BLOCKED (NO-GO) | Not a blocker for shipping 0.1.0 with browser submission. It blocks any statement that 0.1.0 supports live submission. See the [activation plan](submission-activation.md). |
+| 5 | Live submission: no maintainer GO, no official policy text on programmatic submission, no live validation ([#108](https://github.com/KyrboForge/aoc-toolkit/issues/108)). | BLOCKED | Blocks merging and tagging the activation change. See the [activation plan](submission-activation.md). |
 | 6 | Maintainer dogfooding of rerun, watch and TUI on the release candidate, and of the published artifacts. | NOT VERIFIED | Required by #28. |
 
 ## Acceptance criteria
@@ -46,7 +46,7 @@ In priority order. All of them block 0.1.0; items 1 and 2 should also be settled
 | Clean install and upgrade | PASS on macOS ARM64 | [Installation](#installation-upgrade-and-packaging) |
 | No sensitive fixtures or packaged assets | PASS | Package list and pattern scan. |
 | Privacy guards (#64) and HTTP safeguards (#63) demonstrated | PASS with mock evidence, except the manual platform checks and the pre-tag contact recheck | [Security](#security-and-privacy) |
-| Submission safety (#61) | PASS offline with mock evidence; live path NOT VERIFIED, activation NO-GO | [Submission](#submission-safety) |
+| Submission safety (#61) | PASS offline with mock evidence; live path NOT VERIFIED, activation not approved | [Submission](#submission-safety) |
 | Green CI on the supported platforms | PASS | [Test results](#test-results) |
 | Release candidate tested before 0.1.0 | NOT VERIFIED | No RC exists. |
 | All release-blocking issues closed | FAIL | Blockers above. |
@@ -153,7 +153,7 @@ All tests use synthetic data and mocked transports. No real credential store ent
 
 ## Submission safety
 
-**Live submission is unavailable in this release. Activation is a NO-GO** (see the [activation plan](submission-activation.md)), and the maintainer decision is outstanding. 0.1.0 may ship this way. The [live validation checklist](live-validation.md) was not executed, and nothing in this review contacted Advent of Code. All gates below are mock evidence. Real response wording, redirects and server limits are NOT VERIFIED.
+**0.1.0-rc.1 and earlier cannot submit.** The activation change enables live submission in release builds; the maintainer decision is outstanding (see the [activation plan](submission-activation.md)). The [live validation checklist](live-validation.md) was not executed, and no toolkit run in this review contacted Advent of Code. All gates below are mock evidence. Real response wording, redirects and server limits are NOT VERIFIED.
 
 | Gate | Status | Evidence |
 | --- | --- | --- |
@@ -164,12 +164,12 @@ All tests use synthetic data and mocked transports. No real credential store ent
 | Unknown outcome and reconciliation | PASS | `interrupted_post_leaves_a_durable_hold`, `reconciliation_releases_only_the_matching_hold_and_keeps_cooldown_and_history` |
 | No concurrent requests | PASS | `concurrent_submission_rejects_without_queueing` |
 | One POST, no automatic retry | PASS | `one_post_has_the_exact_form_and_redirect_is_not_followed`, `ambiguous_failure_reserves_before_post_and_keeps_cooldown_without_retry` |
-| No submission from `run`, `test`, `watch`, `bench` | PASS | A plain command never submits. `run --submit` is the one explicit opt-in flag; it goes through the same closed gate, terminal requirement and confirmation (`src/cli/commands/submit.rs`). |
-| Browser fallback | PASS | `closed_gate_only_offers_the_puzzle_page`; release `submit` exits 1 and prints the puzzle URL |
+| No submission from `run`, `test`, `watch`, `bench` | PASS | A plain command never submits. `run --submit` is the one explicit opt-in flag; it goes through the same gate, terminal requirement and confirmation (`src/cli/commands/submit.rs`). |
+| Browser fallback | PASS | `closed_gate_only_offers_the_puzzle_page`; a debug `submit` exits 1 and prints the puzzle URL |
 | Verified star updates | PASS | `confirmed_stars_survive_missing_and_stale_snapshots` |
 | Account binding between review and send | PASS (mock), CLI and TUI | The CLI send rechecks the reviewed token and account binding before the POST (`src/client/submission.rs`). The TUI does the same since #112: Send calls `SubmissionSession::ensure_current` (`src/cli/commands/tui/submission.rs`, tests in `src/cli/commands/tui/submission/tests.rs`). |
-| No force, bulk, queued or background submission; no implicit submission | PASS | Process-level tests in `tests/submission_process.rs`: no such option exists, browser fallback exits 1 with zero requests, and `run`, `test`, `watch` and `bench` send nothing. |
-| Release build rejects `--cfg aoc_live_submission` | PASS | Expected compile error, rerun locally and checked in CI. The cfg gate also requires a valid contact; one is now configured, and the gate still rejects release builds. |
+| No force, bulk, queued or background submission; no implicit submission | PASS | Process-level tests in `tests/submission_process.rs`: no such option exists, non-interactive submission exits 1 with zero requests in both debug and release builds, and `run`, `test`, `watch` and `bench` send nothing. |
+| Release builds include live submission; default debug builds and library unit tests do not | PASS | `non_interactive_submission_exits_one_without_a_request` under `cargo test --release`, checked in CI; `live_submission_is_disabled_in_test_builds`. A build that can submit checks the contact at compile time. |
 | Live response wording and final-day rules | NOT VERIFIED | Needs the live checklist. |
 
 ## Smoke tests
@@ -202,7 +202,6 @@ Local, macOS ARM64, on the pull request branch based on `origin/main` (`0b6b287`
 | `cargo test-scaffold` | NOT RE-RUN on this tree: no template or scaffolding change; last PASS (32 passed) was on an earlier commit |
 | `cargo package --locked` | NOT RE-RUN on this tree: no packaging change; last PASS was on an earlier commit |
 | Per-ref pre-push audit | PASS | Each updated ref is scanned against its own remote tip only, so another ref's old tip cannot hide a commit (`pre_push_does_not_let_another_refs_old_tip_hide_a_commit_in_this_refs_range` and the existing new-ref, delete and force-rewrite cases in `tests/privacy.rs`). |
-| Release build with `--cfg aoc_live_submission` | PASS: `cargo check --release` with the flag fails with `aoc_live_submission is only for local debug builds, not release builds` |
 | `cargo test --lib release_contact` | PASS (no longer ignored) |
 
 Ignored tests are subprocess fixtures and manual checks; they were not run on their own.
@@ -222,13 +221,13 @@ Method: the implementation was read on `0b6b287` (source and tests), not only th
 - `Answer::new` accepted zero-width and bidirectional formatting characters, so the confirmed text could look different from what is sent. They are now rejected (`validates_inputs_and_hides_answers_from_debug`).
 - The monitored contact is configured and tested at unit and wire level (see blocker 3).
 
-**Verified (mock tests, code reading)**: account isolation and session binding in CLI and TUI (`SubmissionSession::ensure_current`); persisted spacing and cross-process locking; negative cache keyed by account, year and day; confirmation and the one-missing-day bound of `fetch --all`; durable holds for ambiguous POSTs with local-only reconciliation; keyed fingerprints; verified-star handling; release-build compile guard.
+**Verified (mock tests, code reading)**: account isolation and session binding in CLI and TUI (`SubmissionSession::ensure_current`); persisted spacing and cross-process locking; negative cache keyed by account, year and day; confirmation and the one-missing-day bound of `fetch --all`; durable holds for ambiguous POSTs with local-only reconciliation; keyed fingerprints; verified-star handling; release-build compile guard (since replaced by the [activation change](#010-rc2-live-submission)).
 
 **For the maintainer to decide**
 
 - `--force` bypasses the negative input cache by documented design. The request coordinator spacing still applies. Left unchanged.
 
-**Found and not fixed (low severity, accepted)**: answers such as `007` and `7` are different fingerprints (no canonical form for integers); `AlreadySolved`/`Locked` outcomes do not clear a stored fingerprint; no bounds check on plaintext integer answers; a cache-directory environment override can redirect storage; a corrupt coordinator state file offers no self-service remedy. None has a live effect while POST is disabled.
+**Found and not fixed (low severity, accepted)**: answers such as `007` and `7` are different fingerprints (no canonical form for integers); `AlreadySolved`/`Locked` outcomes do not clear a stored fingerprint; no bounds check on plaintext integer answers; cache and data directory environment variables (`AOC_TOOLKIT_CACHE_DIR`, `XDG_*`, `HOME`) can redirect storage, which also resets request spacing, cooldowns and duplicate rejection; a corrupt coordinator state file offers no self-service remedy. Submission-related items have a live effect in builds that can submit.
 
 **Not verified**
 
@@ -272,14 +271,14 @@ Sources:
 | Input download | User command, once per missing puzzle | 180 s between any two requests, per OS user, across processes | Cached after download; an unlock 404 is remembered for up to five minutes; no polling or retry loop; `fetch --all` downloads at most one missing day per invocation. |
 | Authentication check | User command (`auth status --verify`) | Same 180 s | Never in the background. |
 | Calendar and star sync | User command or explicit TUI key; never scheduled | 15 min between calendar requests | Verified local progress is read without a request. |
-| Submission | One explicit, confirmed POST | 180 s spacing, per-account cooldown (at least one minute, five for unknown outcomes), at least 15 min after 429/403 | One POST, no retry, no redirects. Disabled in release builds. |
+| Submission | One explicit, confirmed POST | 180 s spacing, per-account cooldown (at least one minute, five for unknown outcomes), at least 15 min after 429/403 | One POST, no retry, no redirects. |
 | Scheduled or statistical requests | None exist | Not applicable | There is no daemon, timer or background polling. The calendar throttle is the closest equivalent, and the toolkit runs it only when a person asks. |
 
-Conclusion: every request is user-initiated and spaced at or above the figures the toolkit documents. The calendar throttle (15 min) matches the guidance for automated statistics. The maintainer approved raising the spacing for explicit user operations from 60 s to 180 s (3 minutes) in #107 and #108, which brings it to the "every few minutes" wording; the sources do not explicitly endorse a specific figure. This is not a claim of formal compliance. Production live submission stays disabled until the separate activation GO, and the other pending decisions stay pending. State saved by earlier versions remains valid and is never shortened.
+Conclusion: every request is user-initiated and spaced at or above the figures the toolkit documents. The calendar throttle (15 min) matches the guidance for automated statistics. The maintainer approved raising the spacing for explicit user operations from 60 s to 180 s (3 minutes) in #107 and #108, which brings it to the "every few minutes" wording; the sources do not explicitly endorse a specific figure. This is not a claim of formal compliance. No release that can submit is approved until the separate activation GO, and the other pending decisions stay pending. State saved by earlier versions remains valid and is never shortened.
 
 ### Readiness for the controlled live validation
 
-**Verdict: CONDITIONAL GO for the maintainer-run validation in [live validation](live-validation.md); NO-GO for activation.** The code path has no known release-blocking defect. The validation can start once:
+**Verdict: CONDITIONAL GO for the maintainer-run validation in [live validation](live-validation.md); activation not approved.** The code path has no known release-blocking defect. The validation can start once:
 
 1. The maintainer records the date and the decision that programmatic submission is acceptable; neither the community sources nor this review establish it. This stays pending. The 180 s spacing for explicit user operations is already approved (#107, #108).
 2. The commit to build has green CI, and the maintainer confirms the GitHub Issues contact is public and monitored.
@@ -295,7 +294,7 @@ Accepted for 0.1.0, not blockers:
 - A cache override inside a project, local output and crash leftovers can hold private data.
 - Request coordination is per OS user, not across users or devices.
 - Submission history reveals past guesses.
-- While POST is disabled, the residual submission limitations in PR #97 (pasted codes, chance matches, manual entry after a mixed run, deferred Part 2 text) have no live effect.
+- Builds that can submit carry the residual limitations from PR #97: pasted codes, chance matches, manual entry after a mixed run, deferred Part 2 text.
 - Windows `.sha256` files use CRLF, so plain `shasum -c` fails on them (shared packaging action).
 
 Resolved since the previous snapshot: the per-input negative cache and the `fetch --all` confirmation now exist (see Security and privacy), so the earlier deviation from #63's wording no longer needs sign-off. A cache miss that is not an unlock 404 is still retried by the next command, at most once per persisted request window.
@@ -324,12 +323,32 @@ Outside this repository (not modified): the CRLF checksum files come from `Kyrbo
 1. Settle blockers 1 and 2.
 2. Finish #89 and #27 (#99, #100 and #112 are merged).
 3. Recheck that the GitHub Issues contact is public and monitored, and run `cargo test --lib release_contact` (#107).
-4. Read the official Advent of Code automation guidance and record the submission go/no-go (the default is NO-GO: stays disabled, #108).
+4. Read the official Advent of Code automation guidance and record the submission go/no-go (without a GO, do not merge the activation change, #108).
 5. Dogfood the TUI, watch, rerun and a real keychain on each platform you claim; install the RC artifacts.
+
+## 0.1.0-rc.2 live submission
+
+The activation change makes release-profile builds with the `cli` feature able to submit, so the published RC.2 archives, Homebrew formula, shell installer and `cargo install` all behave the same. It stays a draft until the open [activation conditions](submission-activation.md#conditions) are met.
+
+Release notes draft, to add above the generated list when tagging after a GO:
+
+```text
+Live answer submission is enabled in this release candidate.
+
+- `aoc submit`, `aoc run --submit` and the TUI send one answer after you confirm
+  it with a four-digit code in an interactive terminal. Nothing submits on its
+  own, nothing retries and there is no force option.
+- Requests are spaced 180 seconds apart and server cooldowns are respected.
+- The response handling has only been checked live for a correct answer on
+  macOS ARM64. Other outcomes are covered by mocks. Linux and Windows
+  submission is unverified. Check the puzzle page if anything looks wrong.
+- This is not approved or endorsed by Advent of Code.
+- Debug builds cannot submit.
+```
 
 ## Release candidate checklist
 
-Do not tag while any of these holds: a required check is red; `cargo audit` reports a vulnerability; a locked dependency is yanked; the package contains private data; a release build accepts `aoc_live_submission`; blocker 1 or 2 is unsettled.
+Do not tag while any of these holds: a required check is red; `cargo audit` reports a vulnerability; a locked dependency is yanked; the package contains private data; a default debug build can submit without the maintainer cfg; the build can submit without a recorded GO; blocker 1 or 2 is unsettled.
 
 - [ ] `CI Gate` and dependency audit green on the commit to tag
 - [ ] `cargo package --locked` contents reviewed
