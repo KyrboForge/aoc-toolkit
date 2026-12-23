@@ -116,7 +116,7 @@ jobs:
         with:
           cache-policy: trusted
           cache-key: features-${{ matrix.features }}
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-nextest@0.9.154
       - name: Test feature configuration and doctests
@@ -207,7 +207,7 @@ jobs:
       # The upgrade test builds this fixture offline against its own lockfile.
       - run: cargo +stable fetch --locked --manifest-path .test-fixtures/runner-v1/Cargo.toml
       - if: github.event_name != 'workflow_dispatch' || inputs.benchmark-platform == 'all' || startsWith(inputs.benchmark-mode, 'nextest')
-        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-nextest@0.9.154
       - name: Run all-feature tests and doctests
